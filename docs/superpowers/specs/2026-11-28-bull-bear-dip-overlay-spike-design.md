@@ -1,6 +1,6 @@
 # Spike: QQQ RSI(2) dip-buy sleeve as an overlay on bull_bear
 
-Date: 2026-11-28. Status: **open, rules fixed, not yet run**. Type: research spike (one throwaway script, no
+Date: 2026-11-28. Status: **closed, NO** (COVID fails all three conditions; 5Y and rank-only pass by small margins). Type: research spike (one throwaway script, no
 production code). Branch: `research/voltarget-dip-qqq` (local only).
 
 ## Intent
@@ -67,3 +67,17 @@ the curve: return over those 63 sessions, overlay A vs bull_bear 100%.
   data loader from `voltarget_dip_spike.py`.
 - Raw output to `logs/bull_bear_dip_overlay_run.txt` (git-ignored). `docs/` is excluded from git locally; spec and
   record are force-added on this local branch, as for the QQQ spike.
+
+## Results and verdict (2026-11-29): NO
+
+Record: `docs/superpowers/replays/2026-11-28-bull-bear-dip-overlay.md`. Run once, script at 126cd420.
+
+| Curve | Overlay A | A line | 70/30 | bull_bear 100% | A max DD | 70/30 max DD | Dip trades (mean) | Bar |
+|---|---|---|---|---|---|---|---|---|
+| 5Y | +325.9% | +321.8% | +289.0% | +468.5% | -18.7% | -17.9% | 68 (+0.56%) | PASS |
+| COVID | +80.6% | +95.3% | +90.2% | +136.9% | -31.3% | -27.6% | 10 (-1.44%) | FAIL (a, b, c) |
+| rank-only | +577.1% | +567.9% | +540.8% | +604.4% | -63.7% | -63.7% | 270 (+0.19%) | PASS |
+
+- In the 2020 crash the dip bought a falling QQQ and deepened the drawdown; where it passes, it is worth about the
+  same as holding ~76% bull_bear (+4 points on 5Y, +9 points over 22 years).
+- Overlay B (sleeve into the book, info only) is a different hypothesis and would need its own test.
