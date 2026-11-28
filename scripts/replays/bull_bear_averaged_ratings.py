@@ -25,11 +25,13 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import statistics
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -194,3 +196,133 @@ def run(args: argparse.Namespace) -> None:
             handle.write(json.dumps(line) + "\n")
         ins = {arm: [v["symbol"] for v in verdicts if v["verdict"] == "in"] for arm, verdicts in line["verdicts"].items()}
         print(f"  ok={line['ok']} failed={line['failed_stage']} {line['seconds']}s in={ins}", flush=True)
+
+
+# --- score --------------------------------------------------------------------------------------
+
+
+def gate(d: Sequence[float], noise: Sequence[float], t: float | None) -> list[bool]:
+    """The frozen rule's three tests."""
+    mean = statistics.mean(d)
+    return [mean > 0, t is not None and t >= 1, mean > abs(statistics.mean(noise))]
+
+
+def in_return(verdicts: Sequence[Mapping[str, Any]], rows: Mapping[str, Any]) -> float | None:
+    """The mean raw forward return of the judge's `in` stocks that have one; None with none."""
+    values = [rows[v["symbol"]].raw for v in verdicts if v["verdict"] == "in" and v["symbol"] in rows]
+    return statistics.mean(values) if values else None
+
+
+def paired(per: Sequence[Mapping[str, float | None]]) -> tuple[list[float], list[float], int]:
+    """(d, noise, reviews left out) over each review's per-arm A; a review with any arm empty is left out."""
+    full = [{arm: value for arm, value in p.items() if value is not None} for p in per]
+    full = [p for p in full if len(p) == len(ARMS)]
+    d = [p["averaged"] - (p["single-1"] + p["single-2"]) / 2 for p in full]
+    noise = [p["single-1"] - p["single-2"] for p in full]
+    return d, noise, len(per) - len(full)
+
+
+def split_by_outcome(lines: Sequence[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]], int]:
+    """(completed reviews, failed count)."""
+    done = [line for line in lines if line["ok"]]
+    return done, len(lines) - len(done)
+
+
+def _spread(calls: Mapping[str, str], rows: Mapping[str, Any], good: str, bad: str) -> float | None:
+    sides = [[rows[s].excess for s, call in calls.items() if call == label and s in rows] for label in (good, bad)]
+    return statistics.mean(sides[0]) - statistics.mean(sides[1]) if all(sides) else None
+
+
+def _fmt(values: Sequence[float | None]) -> str:
+    present = [v for v in values if v is not None]
+    return f"{statistics.mean(present):+.2%} (n={len(present)})" if present else "-"
+
+
+def _cases(line: Mapping[str, Any], side: str, field: str, source: int | str) -> dict[str, str]:
+    cases = line["averaged"][side] if source == "averaged" else line[side][source]
+    return {case["symbol"]: case[field] for case in cases}
+
+
+def _distribution(done: Sequence[Mapping[str, Any]], side: str, field: str, sources: Sequence[int | str]) -> str:
+    counts = Counter(label for line in done for source in sources for label in _cases(line, side, field, source).values())
+    total = sum(counts.values()) or 1
+    return ", ".join(f"{label} {counts[label] / total:.0%}" for label in VALUE)
+
+
+def score(_args: argparse.Namespace) -> None:
+    """The keep/drop rule and the non-gating tables, printed and written to the report."""
+    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t
+    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
+
+    sample = {record["date"]: record for record in _sample()}
+    lines = [line for line in _results() if line["date"] in sample]
+    done, failed = split_by_outcome(lines)
+    done.sort(key=lambda line: line["date"])
+    out = [
+        f"# bull_bear averaged ratings replay ({date.today()})",
+        "",
+        f"Source `{RUN_DIR.name}`: {len(sample)} reviews, {len(lines)} replayed, {len(done)} completed by all arms, {failed} failed.",
+        "",
+    ]
+    if not done:
+        raise SystemExit("no completed review: nothing to score")
+    opens, calendar = fetch_opens([list(sample.values())], today=date.today())
+    verdict_line = "Fewer than 3 scorable reviews: no verdict."
+    for horizon in (20, 5):
+        returns = forward_returns([sample[line["date"]] for line in done], opens, calendar, horizons=(horizon,))
+        rows: dict[str, dict[str, Any]] = {}
+        for row in returns.rows:
+            rows.setdefault(row.review.isoformat(), {})[row.symbol] = row
+        per = [{arm: in_return(line["verdicts"][arm], rows.get(line["date"], {})) for arm in ARMS} for line in done]
+        d, noise, left_out = paired(per)
+        t = newey_west_t(d, lags=3 if horizon == 20 else 0) if len(d) > 2 else None
+        out += [f"## Horizon {horizon} sessions", ""]
+        out += [f"- {arm} judge `in` return: {_fmt([p[arm] for p in per])}" for arm in ARMS]
+        if len(d) >= 3:
+            out.append(f"- d {statistics.mean(d):+.2%} (t {t:+.2f}), rerun noise {statistics.mean(noise):+.2%}, n={len(d)}, left out {left_out}")
+        for side, field, good, bad in (("bull", "conviction", "high", "low"), ("bear", "risk", "low", "high")):
+            for source, name in ((0, "run 1"), (1, "run 2"), (2, "run 3"), ("averaged", "averaged")):
+                spreads = [_spread(_cases(line, side, field, source), rows.get(line["date"], {}), good, bad) for line in done]
+                out.append(f"- {side} {good} - {bad} excess, {name}: {_fmt(spreads)}")
+        if horizon == 20 and len(d) >= 3:
+            tests = gate(d, noise, t)
+            result = "VOID (too many failed reviews)" if failed > MAX_FAILED else ("KEEP" if all(tests) else "DROP")
+            verdict_line = f"Gate (20 sessions): tests {tests} -> **{result}**"
+        if horizon == 5:
+            for arm in ARMS:
+                book = math.prod(1 + (p[arm] or 0.0) for p in per) - 1  # an empty week counts as flat
+                out.append(f"- {arm} compounded weekly `in` book: {book:+.1%}")
+        out.append("")
+    out.append("## Books and ratings")
+    out.append("")
+    for arm in ARMS:
+        ins = [sum(v["verdict"] == "in" for v in line["verdicts"][arm]) for line in done]
+        out.append(f"- {arm}: mean `in` count {statistics.mean(ins):.1f}")
+    for arm in ARMS[1:]:
+        same = [base[v["symbol"]] == v["verdict"] for line in done for base in [{v["symbol"]: v["verdict"] for v in line["verdicts"]["single-1"]}] for v in line["verdicts"][arm]]
+        out.append(f"- verdict agreement of {arm} with single-1: {sum(same) / len(same):.0%} of {len(same)}")
+    for side, field in (("bull", "conviction"), ("bear", "risk")):
+        out.append(f"- {side} labels, single runs: {_distribution(done, side, field, (0, 1, 2))}")
+        out.append(f"- {side} labels, averaged: {_distribution(done, side, field, ('averaged',))}")
+        splits = sum(case["split"] for line in done for case in line["averaged"][side])
+        out.append(f"- {side} split cases (argument from a run rated a level away): {splits}")
+    out += ["", verdict_line]
+    text = "\n".join(out) + "\n"
+    print(text)
+    REPORT.write_text(text, encoding="utf-8")
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Parse the subcommand and run it."""
+    parser = argparse.ArgumentParser(description="bull_bear averaged ratings replay")
+    sub = parser.add_subparsers(required=True)
+    p_run = sub.add_parser("run")
+    p_run.add_argument("--limit", type=int, default=None)
+    p_run.set_defaults(func=run)
+    sub.add_parser("score").set_defaults(func=score)
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

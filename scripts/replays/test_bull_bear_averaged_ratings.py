@@ -76,3 +76,47 @@ def test_judge_context_shows_labels_and_text_only() -> None:
     assert first["previous_verdict"] == {"verdict": "in"} and "previous_verdict" not in second
     assert context["constraints"] == {"max_in": 10, "reason_max_chars": 300}
     assert context["current_datetime"] == logged["current_datetime"]
+
+
+@pytest.mark.parametrize(
+    ("d", "noise", "t", "expected"),
+    [
+        ([0.01, 0.02], [0.001, -0.001], 1.2, [True, True, True]),
+        ([0.01, 0.02], [0.03, 0.03], 1.2, [True, True, False]),
+        ([0.01, 0.02], [-0.03, -0.03], 1.0, [True, True, False]),
+        ([-0.01, 0.0], [0.0, 0.0], None, [False, False, False]),
+    ],
+)
+def test_gate(d: list[float], noise: list[float], t: float | None, expected: list[bool]) -> None:
+    """The frozen rule: positive mean, t at least 1, mean beyond the size of the rerun noise."""
+    assert ar.gate(d, noise, t) == expected
+
+
+def test_in_return_is_none_without_an_in_stock() -> None:
+    """An arm that puts nothing in has no return, not a zero one."""
+    rows = {"A": SimpleNamespace(raw=0.05), "B": SimpleNamespace(raw=-0.01)}
+
+    assert ar.in_return([{"symbol": "A", "verdict": "in"}, {"symbol": "B", "verdict": "in"}], rows) == pytest.approx(0.02)
+    assert ar.in_return([{"symbol": "A", "verdict": "out"}], rows) is None
+
+
+def test_paired_leaves_out_a_review_with_an_empty_arm() -> None:
+    """The d series is averaged minus the mean of the two singles; a review with any arm empty is counted, not zeroed."""
+    per = [
+        {"single-1": 0.02, "single-2": 0.04, "averaged": 0.05},
+        {"single-1": 0.02, "single-2": None, "averaged": 0.05},
+    ]
+
+    d, noise, left_out = ar.paired(per)
+
+    assert d == [pytest.approx(0.02)] and noise == [pytest.approx(-0.02)] and left_out == 1
+
+
+def test_split_by_outcome_counts_failed_reviews_toward_void() -> None:
+    """A failed review is never scored and counts toward the void limit."""
+    lines = [{"date": f"d{i}", "ok": i >= 6} for i in range(10)]
+
+    done, failed = ar.split_by_outcome(lines)
+
+    assert [line["date"] for line in done] == ["d6", "d7", "d8", "d9"] and failed == 6
+    assert failed > ar.MAX_FAILED
