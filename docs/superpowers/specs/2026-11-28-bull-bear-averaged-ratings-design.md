@@ -1,6 +1,21 @@
 # bull_bear: averaged bull and bear ratings, a judge replay
 
-Date: 2026-11-28. Status: design, rule fixed before any replay result.
+Date: 2026-11-28. Status: **FAILED, not kept** (see Outcome). The rule was fixed before any replay result.
+
+## Outcome (2026-11-28)
+
+Cancelled by the user at 64 of 109 reviews (through 2025-11-18): not worth the GPU electricity for so uncertain a
+result. The frozen rule was never applied to the full run; marking the test failed is the user's decision. Interim
+numbers when stopped, with all three tests failing:
+
+| Horizon | d (averaged - singles) | Rerun noise | Student t | Newey-West(3) t |
+|---|---|---|---|---|
+| 20 sessions (gate) | -0.29% | -0.05% | -1.06 | -1.07 |
+| 5 sessions | -0.14% | -0.19% | -1.80 | - |
+
+20-session `in` returns: 5.10% and 5.16% (single arms), 4.84% (averaged). The three runs agreed on 71% of bull and 72%
+of bear ratings, almost never gave one stock both low and high, and the averaged book differed from a single arm's by
+under one stock per review. A weak hint that averaging does worse, not proof. About 550 s per review.
 
 ## Intent
 

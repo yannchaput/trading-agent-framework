@@ -44,12 +44,12 @@ def _load(name: str) -> Any:
     return module
 
 
-v1 = _load("bull_bear_bear_balance")  # parse_log, _server_up, _load_env, ServerDown, MAIN
 anon = _load("bull_bear_anonymized")  # _Debate: bull, bear and judge built as the strategy builds them
+v1 = anon.v1  # parse_log, _server_up, _load_env, ServerDown, MAIN: the one copy, so `_Debate` raises this ServerDown
 
 RUN_DIR = v1.MAIN / "logs/bull_bear/backtesting/2026-11-14_075902_backtesting"
 REVIEWS_EXPECTED = 109
-# `anon` loads its own copy of v1 and sets its review count; this copy is ours.
+# `anon` set the count of its own source run; this overrides it.
 vars(v1)["REVIEWS_EXPECTED"] = REVIEWS_EXPECTED
 RESULTS = v1.MAIN / "docs/superpowers/replays/data/averaged_ratings_results.jsonl"  # docs/ is local only: kept in the main checkout
 REPORT = v1.MAIN / "docs/superpowers/replays/2026-11-28-bull-bear-averaged-ratings.md"
@@ -157,8 +157,7 @@ def replay_review(day: str, logged: Mapping[str, Any]) -> dict[str, Any]:
         line["ok"] = True
     except _StageFailed:
         pass
-    finally:
-        line["seconds"] = round(time.monotonic() - started, 1)
+    line["seconds"] = round(time.monotonic() - started, 1)
     return line
 
 
@@ -169,7 +168,9 @@ def _results() -> list[dict[str, Any]]:
 
 
 def _sample() -> list[dict[str, Any]]:
-    return [record for record in v1.read_reviews(RUN_DIR / "reviews.jsonl") if not record.get("abandoned") and record.get("debate_set")]
+    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import scored_reviews
+
+    return scored_reviews(v1.read_reviews(RUN_DIR / "reviews.jsonl"))
 
 
 def run(args: argparse.Namespace) -> None:
@@ -189,7 +190,7 @@ def run(args: argparse.Namespace) -> None:
         print(f"{datetime.now().strftime('%H:%M:%S')} {day} ...", flush=True)
         try:
             line = replay_review(day, judge_log[day]["context"])
-        except anon.v1.ServerDown as exc:  # raised by anon's `_Debate`, whose copy of v1 is not ours
+        except v1.ServerDown as exc:
             raise SystemExit(f"the LLM server went down during {day}: nothing recorded ({exc})") from exc
         line["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
         with RESULTS.open("a", encoding="utf-8") as handle:
@@ -308,7 +309,10 @@ def score(_args: argparse.Namespace) -> None:
         ins = [sum(v["verdict"] == "in" for v in line["verdicts"][arm]) for line in done]
         out.append(f"- {arm}: mean `in` count {statistics.mean(ins):.1f}")
     for arm in ARMS[1:]:
-        same = [base[v["symbol"]] == v["verdict"] for line in done for base in [{v["symbol"]: v["verdict"] for v in line["verdicts"]["single-1"]}] for v in line["verdicts"][arm]]
+        same = []
+        for line in done:
+            base = {v["symbol"]: v["verdict"] for v in line["verdicts"]["single-1"]}
+            same += [base[v["symbol"]] == v["verdict"] for v in line["verdicts"][arm]]
         out.append(f"- verdict agreement of {arm} with single-1: {sum(same) / len(same):.0%} of {len(same)}")
     for side, field in (("bull", "conviction"), ("bear", "risk")):
         out.append(f"- {side} labels, single runs: {_distribution(done, side, field, (0, 1, 2))}")
