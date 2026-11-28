@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,7 +12,6 @@ from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.strategies.sector_pods import SectorPodsStrategy
-from trading_agent_framework.strategies.sector_pods.agent_sector_pods import _size
 from trading_agent_framework.strategies.sector_pods.graph import SectorPodsReview
 from trading_agent_framework.strategies.sector_pods.pods import PODS
 from trading_agent_framework.strategies.sector_pods.store import WeekState
@@ -173,48 +170,6 @@ def test_three_escaped_errors_do_not_abort_a_paper_run(tmp_path: Path) -> None:
         strategy.on_trading_iteration()
 
     assert strategy._store is not None and strategy._store.load().abandoned_streak == 4 and graph.invocations == 4
-
-
-def _order_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [record.getMessage() for record in caplog.records if "order" in record.getMessage()]
-
-
-def test_a_new_order_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    strategy, _ = _strategy(tmp_path)
-    order = strategy.create_order("XLK", Decimal("7.842749"), "sell")
-
-    with caplog.at_level(logging.INFO):
-        strategy.on_new_order(order)
-
-    (line,) = _order_lines(caplog)
-    assert "new order: sell 7.842749 XLK" in line and order.identifier in line
-
-
-def test_a_partial_fill_is_logged_with_its_size_price_and_the_orders_size(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    strategy, _ = _strategy(tmp_path)
-    order = strategy.create_order("XLV", 10, "buy")
-
-    with caplog.at_level(logging.INFO):
-        strategy.on_partially_filled_order(None, order, Decimal("77.5"), Decimal(4), 1)
-
-    (line,) = _order_lines(caplog)
-    assert "order partially filled: buy 4 of 10 XLV @ $77.50" in line and order.identifier in line
-
-
-def test_a_full_fill_is_logged_with_its_size_price_and_the_orders_size(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    strategy, _ = _strategy(tmp_path)
-    order = strategy.create_order("XLK", Decimal("7.842749"), "sell")
-
-    with caplog.at_level(logging.INFO):
-        strategy.on_filled_order(None, order, Decimal("96.84"), Decimal("7.842749"), 1)
-
-    (line,) = _order_lines(caplog)
-    assert "order filled: sell 7.842749 of 7.842749 XLK @ $96.84" in line and order.identifier in line
-
-
-def test_a_notional_order_has_no_share_count_to_log() -> None:
-    assert _size(None) == "?"
-    assert _size(Decimal("10.500")) == "10.5"
 
 
 def test_factory_builds_sector_pods() -> None:

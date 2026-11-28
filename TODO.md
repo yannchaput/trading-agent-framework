@@ -83,8 +83,8 @@ From the 2026-11-24 assessment (docs/), ranked by priority:
 6. ~~Score variants on the no-LLM book (shared with cross_momentum): vol-scaled or residual momentum, 52-week-high proximity, skip the last month in R(3). Rule fixed first, one untouched holdout window.~~ => NONE KEPT (2026-11-28, `scripts/bull_bear/score_variants.py`, rule: higher CAGR and Sharpe no lower on 2005-2015 and 2016-2026): on the simple weekly top 10, high_52w, residual and r3_skip fail; vol_scaled passes but fails both windows under bull_bear's book rules (CAGR -1.1% vs 0.5%, 27.9% vs 30.7%). Today's score stays.
 7. ~~Average 2-3 bull/bear ratings per stock (majority vote), the one idea left open by the judge-signal study; GPU replay with a rule fixed first.~~
 8. Point-in-time sector: SEC SIC code instead of yfinance's sector of today.
-9. Move the run history out of `bull_bear/CLAUDE.md` (31 KB loaded every session) into `docs/`, keep the rules.
-10. Move the order-logging hooks copied in bull_bear and sector_pods to `strategies/common`.
+9. ~~Move the run history out of `bull_bear/CLAUDE.md` (31 KB loaded every session) into `docs/`, keep the rules.~~
+10. ~~Move the order-logging hooks copied in bull_bear and sector_pods to `strategies/common`.~~
 
 * ~~Test with news off~~
 * ~~Refactor bull bear into Langgraph like "pod_sectors"~~

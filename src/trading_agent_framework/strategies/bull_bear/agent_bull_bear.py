@@ -12,7 +12,6 @@ from __future__ import annotations
 import calendar
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
-from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -22,10 +21,7 @@ from trading_agent_framework.agents.tools.text import text_tools
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
-from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.order import Order
-from trading_agent_framework.entities.position import Position
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.strategies.bull_bear.fundamentals import SecFundamentals
 from trading_agent_framework.strategies.bull_bear.graph import BullBearReview
@@ -37,6 +33,7 @@ from trading_agent_framework.strategies.bull_bear.state import StateStore
 from trading_agent_framework.strategies.common.batch_us_stock_universe import ensure_universe_history
 from trading_agent_framework.strategies.common.daily_bars import DailyBars, GateBars, YahooBars
 from trading_agent_framework.strategies.common.news import require_news_provider
+from trading_agent_framework.strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_framework.strategies.common.rebalancer import Rebalancer
 from trading_agent_framework.strategies.common.run_log import RunLog
 from trading_agent_framework.strategies.common.sector_provider import SectorProvider
@@ -54,12 +51,7 @@ if TYPE_CHECKING:
 _RESEARCH_TOOLS = {"search_news", "get_income_statement", "get_balance_sheet"}
 
 
-def _size(quantity: Decimal | None) -> str:
-    """A share count for a log line: `10`, `7.842749`; `?` for a notional order, which has none."""
-    return "?" if quantity is None else f"{quantity.normalize():f}"
-
-
-class BullBearStrategy(Strategy):
+class BullBearStrategy(OrderLoggingStrategy):
     """One review a week (see `BullBearReview`); every other session's iteration returns at once."""
 
     sleeptime = "1D"
@@ -227,40 +219,6 @@ class BullBearStrategy(Strategy):
         outcome = self.review.run()
         if not outcome.completed and self.is_backtesting and outcome.abandoned_streak >= self.settings.max_consecutive_abandoned:
             raise FatalStrategyError(f"{outcome.abandoned_streak} reviews abandoned in a row, aborting the backtest (see the log for the stage and the error)")
-
-    # --- order events: logged here only (the base hooks and the executor stay silent for the other strategies) -------
-
-    def on_new_order(self, order: Order) -> None:
-        """Log a newly accepted order.
-
-        Args:
-            order: The order the broker accepted.
-        """
-        self.log_info(f"new order: {order.side.value} {_size(order.quantity)} {order.asset.symbol} ({order.order_type.value}, id {order.identifier})")
-
-    def on_partially_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
-        """Log a partial fill.
-
-        Args:
-            position: The position after the fill, or None if there is none.
-            order: The order that was partially filled.
-            price: Price of this fill.
-            quantity: Quantity of this fill.
-            multiplier: Contract multiplier (1 for stocks).
-        """
-        self.log_info(f"order partially filled: {order.side.value} {_size(quantity)} of {_size(order.quantity)} {order.asset.symbol} @ ${price:.2f} (id {order.identifier})")
-
-    def on_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
-        """Log a complete fill.
-
-        Args:
-            position: The position after the fill, or None if there is none.
-            order: The order that was filled.
-            price: Price of the last fill.
-            quantity: Quantity of the last fill.
-            multiplier: Contract multiplier (1 for stocks).
-        """
-        self.log_info(f"order filled: {order.side.value} {_size(quantity)} of {_size(order.quantity)} {order.asset.symbol} @ ${price:.2f} (id {order.identifier})")
 
     def _market_date(self) -> date:
         return self.clock.now().astimezone(MARKET_TZ).date()

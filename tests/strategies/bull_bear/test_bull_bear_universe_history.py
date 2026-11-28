@@ -20,6 +20,7 @@ from tests.strategies.bull_bear.test_bull_bear_strategy import _FakeAgents
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.core import Strategy
 from trading_agent_framework.strategies.bull_bear import agent_bull_bear
 from trading_agent_framework.strategies.bull_bear.agent_bull_bear import BullBearStrategy
 from trading_agent_framework.strategies.common import batch_us_stock_universe as batch
@@ -136,7 +137,7 @@ class Recorder:
 def _recorder(monkeypatch: pytest.MonkeyPatch, error: Exception | None = None) -> Recorder:
     recorder = Recorder(error)
     monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", recorder.ensure)
-    monkeypatch.setattr(agent_bull_bear.Strategy, "run_backtesting", lambda self, **kwargs: recorder.run(self, **kwargs))
+    monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: recorder.run(self, **kwargs))
     return recorder
 
 
