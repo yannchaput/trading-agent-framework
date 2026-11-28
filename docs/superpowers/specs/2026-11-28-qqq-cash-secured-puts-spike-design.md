@@ -1,6 +1,6 @@
 # Spike: QQQ cash-secured puts (the wheel) as a paid re-entry after falls
 
-Date: 2026-11-28. Status: **open, rules fixed, not yet run**. Type: research spike (one throwaway script, modelled
+Date: 2026-11-28. Status: **closed, NO on dev** (G and U fail (a); the 2016-2026 test window is unused). Type: research spike (one throwaway script, modelled
 option prices, no production code). Branch: `research/qqq-cash-secured-puts` (local only, from `main`).
 
 ## Intent
@@ -107,3 +107,17 @@ Real account size for one contract: 100 x the 0.25-delta strike on the last sess
   run = T-bills, causality: changing prices after day k leaves the account up to k unchanged), `dev`, `test`.
   No new dependency. Run: `uv run python scripts/regime/qqq_csp_spike.py <mode>`; raw output to `logs/`.
 - `docs/` is excluded from git locally; spec and record are force-added on this local branch.
+
+## Results and verdict (2026-11-29): NO on dev, test not run
+
+Record: `docs/superpowers/replays/2026-11-28-qqq-cash-secured-puts.md`. Dev 2002-01-28 to 2015-12-31, script at
+3124b876.
+
+| Variant | Total | A line (same avg delta) | Max DD | QQQ max DD | Losing years | Avg delta | Bar |
+|---|---|---|---|---|---|---|---|
+| G (VXN-gated) | +27.2% | +34.8% (9%) | -33.6% | -53.4% | 1 | 9% | FAIL (a) |
+| U (always) | +28.6% | +90.6% (39%) | -40.8% | -53.4% | 2 | 39% | FAIL (a) |
+
+QQQ buy-and-hold +215.4%, T-bills +19.5%. At IV x 0.85 (info): G +10.2%, U -18.0%. The wheel keeps most of the
+downside (2008: U -31.7%) and gives away the rebounds through the calls; assignment comes before the bottom. One real
+contract today needs about $60,700 (0.25-delta strike ~607 on the 2026-11-27 snapshot).
