@@ -1,6 +1,6 @@
 # Spike: vol-scaled core + RSI(2) dip-buy overlay on QQQ
 
-Date: 2026-11-28. Status: **open, rules fixed, not yet run**. Type: research spike (one throwaway script, no
+Date: 2026-11-28. Status: **closed, GO on the bar (dev and held-out PASS), with large caveats; held-out spent**. Type: research spike (one throwaway script, no
 production code). Branch: `research/voltarget-dip-qqq` (local only).
 
 ## Intent
@@ -87,3 +87,17 @@ the held-out window is.
 - Run: `uv run python scripts/regime/voltarget_dip_spike.py <mode>`. Raw output to `logs/` (git-ignored).
 - `docs/` is excluded from git locally (`.git/info/exclude`, since 9f98e6c0); the brief asked to commit spec and
   record, so they are force-added on this local research branch only.
+
+## Results and verdict (2026-11-29): GO on the bar, caveats below
+
+Record: `docs/superpowers/replays/2026-11-28-voltarget-dip-qqq.md`. Nothing changed between dev and held-out (script
+frozen at 67ef2ef8).
+
+| Window | Rule | A line | QQQ | vt alone | dip alone | Rule max DD | QQQ max DD | Dip trades (mean) | Bar |
+|---|---|---|---|---|---|---|---|---|---|
+| dev 2006-01-03 to 2026-11-27 | +1362.8% | +1224.8% | +1746.5% | +1233.9% | +170.7% | -34.4% | -53.4% | 255 (+0.31%) | PASS |
+| held-out 1999-04-08 to 2005-12-30 | +46.8% | -3.3% | -26.2% | +21.6% | +99.6% | -52.7% | -83.0% | 103 (+0.62%) | PASS |
+
+- The core cuts the drawdown, the dip adds the return; on held-out the dip alone beats the combined rule.
+- The re-entry problem is not solved: the rule trails buy-and-hold over the 63 sessions after 21 of 26 fall troughs.
+- Bar (b) is weak on held-out (-52.7% passes against -83.0%). One more session of lag costs 88 points on dev.
