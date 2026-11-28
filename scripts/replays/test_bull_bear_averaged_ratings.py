@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -52,3 +53,26 @@ def test_averaged_cases_needs_every_symbol_in_every_run() -> None:
     """A symbol missing from a run is an error, never silently dropped."""
     with pytest.raises(KeyError):
         ar.averaged_cases([{"A": {"conviction": "low", "argument": "x"}}, {}], "conviction")
+
+
+def test_judge_context_shows_labels_and_text_only() -> None:
+    """The judge sees labels and arguments, never the `split` flag, and a previous verdict only where one was logged."""
+    logged = {
+        "current_datetime": "2025-01-07T12:00:00-05:00",
+        "stocks": [
+            {"fact_sheet": {"symbol": "A"}, "note": "n1", "previous_verdict": {"verdict": "in"}, "bull": {}, "bear": {}},
+            {"fact_sheet": {"symbol": "B"}, "note": "n2", "bull": {}, "bear": {}},
+        ],
+    }
+    bull = {s: {"symbol": s, "conviction": "medium", "argument": "up", "split": True} for s in "AB"}
+    bear = {s: {"symbol": s, "risk": "low", "concern": "none", "argument": "down", "split": False} for s in "AB"}
+    params = SimpleNamespace(max_book_size=10, reason_max_chars=300)
+
+    context = ar.judge_context(logged, bull, bear, params)
+
+    first, second = context["stocks"]
+    assert first["bull"] == {"conviction": "medium", "argument": "up"}
+    assert first["bear"] == {"risk": "low", "concern": "none", "argument": "down"}
+    assert first["previous_verdict"] == {"verdict": "in"} and "previous_verdict" not in second
+    assert context["constraints"] == {"max_in": 10, "reason_max_chars": 300}
+    assert context["current_datetime"] == logged["current_datetime"]
