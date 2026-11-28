@@ -120,3 +120,18 @@ def test_split_by_outcome_counts_failed_reviews_toward_void() -> None:
 
     assert [line["date"] for line in done] == ["d6", "d7", "d8", "d9"] and failed == 6
     assert failed > ar.MAX_FAILED
+
+
+@pytest.mark.parametrize(
+    ("replayed", "failed", "tests", "expected"),
+    [
+        (40, 0, [True, True, True], "NOT FINISHED"),
+        (109, 6, [], "VOID"),
+        (109, 0, [], "NO VERDICT"),
+        (109, 5, [True, True, True], "KEEP"),
+        (109, 0, [True, False, True], "DROP"),
+    ],
+)
+def test_verdict_needs_the_whole_run(replayed: int, failed: int, tests: list[bool], expected: str) -> None:
+    """No KEEP or DROP before every review is replayed; too many failures void the replay even with nothing to test."""
+    assert ar.verdict(replayed=replayed, total=109, failed=failed, tests=tests).startswith(expected)

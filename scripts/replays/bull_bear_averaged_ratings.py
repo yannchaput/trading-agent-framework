@@ -207,6 +207,17 @@ def gate(d: Sequence[float], noise: Sequence[float], t: float | None) -> list[bo
     return [mean > 0, t is not None and t >= 1, mean > abs(statistics.mean(noise))]
 
 
+def verdict(*, replayed: int, total: int, failed: int, tests: Sequence[bool]) -> str:
+    """The gate's outcome; `tests` is empty with too few scorable reviews. No early verdict on a partial run."""
+    if replayed < total:
+        return f"NOT FINISHED ({replayed} of {total} reviews replayed)"
+    if failed > MAX_FAILED:
+        return "VOID (too many failed reviews)"
+    if not tests:
+        return "NO VERDICT (fewer than 3 scorable reviews)"
+    return "KEEP" if all(tests) else "DROP"
+
+
 def in_return(verdicts: Sequence[Mapping[str, Any]], rows: Mapping[str, Any]) -> float | None:
     """The mean raw forward return of the judge's `in` stocks that have one; None with none."""
     values = [rows[v["symbol"]].raw for v in verdicts if v["verdict"] == "in" and v["symbol"] in rows]
@@ -267,7 +278,7 @@ def score(_args: argparse.Namespace) -> None:
     if not done:
         raise SystemExit("no completed review: nothing to score")
     opens, calendar = fetch_opens([list(sample.values())], today=date.today())
-    verdict_line = "Fewer than 3 scorable reviews: no verdict."
+    tests: list[bool] = []
     for horizon in (20, 5):
         returns = forward_returns([sample[line["date"]] for line in done], opens, calendar, horizons=(horizon,))
         rows: dict[str, dict[str, Any]] = {}
@@ -286,8 +297,6 @@ def score(_args: argparse.Namespace) -> None:
                 out.append(f"- {side} {good} - {bad} excess, {name}: {_fmt(spreads)}")
         if horizon == 20 and len(d) >= 3:
             tests = gate(d, noise, t)
-            result = "VOID (too many failed reviews)" if failed > MAX_FAILED else ("KEEP" if all(tests) else "DROP")
-            verdict_line = f"Gate (20 sessions): tests {tests} -> **{result}**"
         if horizon == 5:
             for arm in ARMS:
                 book = math.prod(1 + (p[arm] or 0.0) for p in per) - 1  # an empty week counts as flat
@@ -306,7 +315,7 @@ def score(_args: argparse.Namespace) -> None:
         out.append(f"- {side} labels, averaged: {_distribution(done, side, field, ('averaged',))}")
         splits = sum(case["split"] for line in done for case in line["averaged"][side])
         out.append(f"- {side} split cases (argument from a run rated a level away): {splits}")
-    out += ["", verdict_line]
+    out += ["", f"Gate (20 sessions): tests {tests} -> **{verdict(replayed=len(lines), total=len(sample), failed=failed, tests=tests)}**"]
     text = "\n".join(out) + "\n"
     print(text)
     REPORT.write_text(text, encoding="utf-8")
