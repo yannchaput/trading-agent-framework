@@ -47,25 +47,37 @@
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-@pytest.mark.parametrize(("ratings", "label"), [
-    (("low", "low", "low"), "low"), (("low", "low", "medium"), "low"),
-    (("low", "medium", "medium"), "medium"), (("low", "low", "high"), "medium"),
-    (("medium", "high", "high"), "high"), (("low", "high", "high"), "medium"),
-    (("high", "high", "high"), "high"),
-])
-def test_average_label(ratings, label): assert ar.average_label(ratings) == label
+@pytest.mark.parametrize(
+    ("ratings", "label"),
+    [
+        (("low", "low", "low"), "low"),
+        (("low", "low", "medium"), "low"),
+        (("low", "medium", "medium"), "medium"),
+        (("low", "low", "high"), "medium"),
+        (("medium", "high", "high"), "high"),
+        (("low", "high", "high"), "medium"),
+        (("high", "high", "high"), "high"),
+    ],
+)
+def test_average_label(ratings, label):
+    assert ar.average_label(ratings) == label
+
 
 def test_representative_is_nearest_the_mean_ties_to_earliest():
-    assert ar.representative(("low", "medium", "medium")) == 1   # mean 1.67
-    assert ar.representative(("low", "low", "high")) == 0        # mean 1.67: low is 0.67 away, high 1.33
-    assert ar.representative(("low", "high", "medium")) == 2     # mean 2: exact
+    assert ar.representative(("low", "medium", "medium")) == 1  # mean 1.67
+    assert ar.representative(("low", "low", "high")) == 0  # mean 1.67: low is 0.67 away, high 1.33
+    assert ar.representative(("low", "high", "medium")) == 2  # mean 2: exact
     assert ar.representative(("high", "low", "medium")) == 2
 
+
 def test_averaged_cases_keeps_the_representative_text_and_flags_splits():
-    runs = [{"A": {"risk": "low", "concern": "valuation", "argument": "a1"}},
-            {"A": {"risk": "low", "concern": "valuation", "argument": "a2"}},
-            {"A": {"risk": "high", "concern": "fundamentals", "argument": "a3"}}]
+    runs = [
+        {"A": {"risk": "low", "concern": "valuation", "argument": "a1"}},
+        {"A": {"risk": "low", "concern": "valuation", "argument": "a2"}},
+        {"A": {"risk": "high", "concern": "fundamentals", "argument": "a3"}},
+    ]
     assert ar.averaged_cases(runs, "risk") == {"A": {"risk": "medium", "concern": "valuation", "argument": "a1", "split": True}}
+
 
 def test_averaged_cases_needs_every_symbol_in_every_run():
     with pytest.raises(KeyError):
@@ -127,6 +139,7 @@ def test_gate():
     assert ar.gate([0.01, 0.02], [0.001, -0.001], 1.2) == [True, True, True]
     assert ar.gate([0.01, 0.02], [0.03, 0.03], 1.2) == [True, True, False]
     assert ar.gate([-0.01, 0.0], [0.0, 0.0], None) == [False, False, False]
+
 
 def test_in_return_is_none_without_an_in_stock():
     rows = {"A": SimpleNamespace(raw=0.05), "B": SimpleNamespace(raw=-0.01)}
