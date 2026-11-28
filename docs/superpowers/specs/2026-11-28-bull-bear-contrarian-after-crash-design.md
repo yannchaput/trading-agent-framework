@@ -1,6 +1,6 @@
 # Spike: bull_bear's rank book buys the biggest losers for a while after a crash
 
-Date: 2026-11-28. Status: **open, rules fixed, not yet run**. Type: research spike (one script importing
+Date: 2026-11-28. Status: **closed, NO** (C1 fails development; C2 passes development, ties `today` on the holdout; step 2 not reached). Type: research spike (one script importing
 `scripts/bull_bear/score_variants.py`, no production code). Branch: `research/bull-bear-contrarian-after-crash`
 (local only, from `main`).
 
@@ -66,3 +66,19 @@ only the variants that pass development run the holdout.
   machines on synthetic SPY series; the mode reads only closes before the trade day. Ruff clean. Run once; raw output
   to `logs/bull_bear_contrarian_after_crash.txt` (git-ignored).
 - `docs/` is excluded from git locally; spec and record are force-added on this local branch.
+
+## Results and verdict (2026-11-29): NO
+
+Record: `docs/superpowers/replays/2026-11-28-bull-bear-contrarian-after-crash.md`. Run once, script at a30b9992.
+Sanity: `today` development CAGR -2.24% = stress curve.
+
+| Window | Book | CAGR | Sharpe | Max DD | Contrarian sessions | Result |
+|---|---|---|---|---|---|---|
+| dev 2005-2015 | today | -2.2% | 0.12 | -78.9% | 0 | |
+| | C1 | -4.4% | 0.06 | -83.2% | 189 | FAIL |
+| | C2 | -0.9% | 0.16 | -75.4% | 72 | pass |
+| holdout 2016-2026 | today | 22.8% | 0.69 | -47.9% | 0 | |
+| | C2 | 22.8% | 0.69 | -47.9% | 4 | FAIL (CAGR not higher) |
+
+C1 fired early in 2008 and then stayed disarmed through the 2009 bottom. C2's edge is the March 2009 rebound alone
+(+33.4% vs +8.1% over 63 sessions); it never acts in 2016-2026. Step 2 (real book rules) not run.
