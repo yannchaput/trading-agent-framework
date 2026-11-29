@@ -200,6 +200,7 @@ def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=N
                 real = prices(day, sp["short_k"], sp["short_k"] - sp["width"], sp["expiry"], False)
                 mid = sp["last"] if real is None else min(max(real, 0.0), sp["width"])
             sp["last"] = mid
+            delta_dollars += -sp["n"] * 100 * delta * spot  # held during this session, even if it exits at the close
             reason = "stop" if mid >= STOP_MULT * sp["sold"] else "take" if mid <= TAKE_MULT * sp["sold"] else "dte" if (sp["expiry"] - day).days <= EXIT_DTE else None
             if reason:
                 cash -= sp["n"] * (100 * mid + CLOSE_COST)
@@ -207,7 +208,6 @@ def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=N
                 continue
             remaining.append(sp)
             liability += sp["n"] * 100 * mid
-            delta_dollars += -sp["n"] * 100 * delta * spot
         open_spreads = remaining
         equity = cash - liability
         scale = yield day, equity / prev_equity - 1, delta_dollars / equity
@@ -563,6 +563,10 @@ def run_mode() -> None:
     spy = df.SPY.reindex(index)
     wins = windows(spy)
     last = index[-1]
+    report = regime_report(df, wins)
+    lines = {name: a_line(r, spy_ret, cash_ret) for name, r in rows.items()}
+    RUN_DONE.parent.mkdir(parents=True, exist_ok=True)
+    RUN_DONE.write_text(f"run through {last}\n")  # before any result is shown: the rules are frozen from here
     print(f"run {index[0]} -> {last}: {len(wins)} windows, {sum(w['scored'] for w in wins)} scored; K_ATM {K_ATM} SKEW {SKEW}")
 
     results = {}
@@ -572,7 +576,7 @@ def run_mode() -> None:
         m = metrics(ret)
         extra = ""
         if name in rows:
-            line = metrics(a_line(rows[name], spy_ret, cash_ret))
+            line = metrics(lines[name])
             results[name] = {"score": score(ret, spy_ret, wins), "m": m, "a": line}
             extra = f"{rows[name].exposure.mean():>7.2f}{_pct(line['total']):>10}{_pct(line['mdd']):>9}"
         print(f"{name:10}{_pct(m['total']):>10}{_pct(m['cagr']):>8}{_pct(m['mdd']):>8}{m['sharpe']:>8.2f}{_pct(m['worst_year']) + ' (' + str(m['worst_year_at']) + ')':>16}{extra}")
@@ -600,7 +604,6 @@ def run_mode() -> None:
     for name in ("P+K", "R+K"):
         print(f"{name:10}sessions at half size: {int(rows[name].half.sum())} of {len(rows[name])}")
 
-    report = regime_report(df, wins)
     print("\n== regime ==")
     print({k: f"{v:.0%}" for k, v in report["shares"].items()}, f"flips per year {report['flips_per_year']:.1f}")
     for row in report["table"]:
@@ -611,7 +614,6 @@ def run_mode() -> None:
         print(f"peak {row['peak']} low {row['trough']} | " + " | ".join(cells))
     print(f"compared windows: {report['compared']}; medians (sessions): {report['medians']}")
     print(f"paper regime enough: {'YES' if report['enough'] else 'NO'}")
-    RUN_DONE.write_text(f"run through {last}\n")
 
 
 def implied_vol(price: float, spot: float, strike: float, years: float, rate: float) -> float:
@@ -746,6 +748,27 @@ def real_prices(lookup):
     return prices
 
 
+def model_twin(df: pd.DataFrame, market, k_atm: float, skew: float):
+    """Model-price `prices` that refuses the entries `market` could not trade, so both runs hold the same ones."""
+
+    def prices(day: date, short_k: float, long_k: float, expiry: date, entry: bool) -> float | None:
+        if entry:
+            traded = market(day, short_k, long_k, expiry, True)
+            if traded is None or not 0 < traded < short_k - long_k:
+                return None
+        i = df.index.get_loc(day)
+        years, rate = (expiry - day).days / 365, df.IRX.iloc[i] / 100
+        return spread_mid(df.SPY.iloc[i], short_k, short_k - long_k, df.VIX.iloc[i], years, rate, k_atm, skew)[0]
+
+    return prices
+
+
+def credit_ratios(entries: list[dict]) -> pd.DataFrame:
+    """Real / model credit (and the regime) of the entries a spread could be opened on."""
+    rows = [{"ratio": e["real"] / e["model"], "state": e["state"]} for e in entries if e["real"] is not None and 0 < e["real"] < e["width"]]
+    return pd.DataFrame(rows, columns=["ratio", "state"])
+
+
 def real_mode() -> None:
     """A1 and A2 from 2024-02 on real option bar closes vs the same rounded contracts at model prices."""
     if K_ATM is None or SKEW is None:
@@ -769,19 +792,20 @@ def real_mode() -> None:
             years, rate = (expiry - day).days / 365, df.IRX.iloc[i] / 100
             model = spread_mid(df.SPY.iloc[i], short_k, short_k - long_k, df.VIX.iloc[i], years, rate, K_ATM, SKEW)[0]
             state = regime(df.VIX.iloc[i - 1], df.VIX3M.iloc[i - 1])
-            entries[(day, short_k, long_k, expiry)] = {"real": value, "model": model, "state": state}
+            entries[(day, short_k, long_k, expiry)] = {"real": value, "model": model, "width": short_k - long_k, "state": state}
         return value
 
     for variant in ("A1", "A2"):
         print(f"\n== {variant} from {REAL_START} to {last} ==")
-        for label, prices in (("real", recorded), ("model", None)):
+        for label, prices in (("real", recorded), ("model", model_twin(df, market, K_ATM, SKEW))):
             out, counts = drive(sleeve_a(df, variant, K_ATM, SKEW, prices=prices, grid=True, start=REAL_START))
             m = metrics(out.ret)
             print(f"{label:6} total {_pct(m['total'])}, max DD {_pct(m['mdd'])}, Sharpe {m['sharpe']:.2f}, {counts}")
 
-    traded = [e for e in entries.values() if e["real"] is not None and e["real"] > 0]
-    ratios = pd.DataFrame([{"ratio": e["real"] / e["model"], "state": e["state"]} for e in traded])
-    print(f"\n== entry credit real / model ({len(traded)} of {len(entries)} attempted entries priced) ==")
+    ratios = credit_ratios(list(entries.values()))
+    if not len(ratios):
+        sys.exit(f"no entry could be priced ({len(entries)} attempted): the real-bar gate cannot be judged")
+    print(f"\n== entry credit real / model ({len(ratios)} of {len(entries)} attempted entries priced) ==")
     for name, group in [("all", ratios)] + list(ratios.groupby("state")):
         quartiles = group.ratio.quantile([0.25, 0.5, 0.75])
         print(f"{name:9} n={len(group):3}  q25 {quartiles[0.25]:.2f}  median {quartiles[0.5]:.2f}  q75 {quartiles[0.75]:.2f}")
@@ -1021,6 +1045,57 @@ def check_fit_smile() -> None:
     assert abs(k_atm - 0.9) < 1e-4 and abs(skew + 0.8) < 1e-3 and rmse < 1e-4, (k_atm, skew, rmse)
 
 
+def check_exposure_counts_held_sessions() -> None:
+    """A spread counts in every session it is held through, the exit session included, as B and C weights do."""
+    calm = check_frame([500.0] * 40)
+    opened = []
+
+    def prices(day: date, short_k: float, long_k: float, expiry: date, entry: bool) -> float | None:
+        if entry:
+            if opened:
+                return None
+            opened.append(day)
+            return 1.0
+        return 0.4 if day >= calm.index[calm.index.get_loc(opened[0]) + 5] else 1.0
+
+    out, counts = drive(sleeve_a(calm, "A1", 0.9, -1.0, prices=prices))
+    entry = calm.index.get_loc(opened[0])
+    assert counts["take"] == 1 and list(out.index[out.exposure > 0]) == list(calm.index[entry + 1 : entry + 6]), out.exposure[out.exposure > 0]
+
+
+def check_model_twin_and_ratios() -> None:
+    """The model run takes only the entries the real run could take; the credit ratios use the same entries."""
+    calm = check_frame([500.0] * 40)
+    day, expiry = calm.index[10], calm.index[10] + timedelta(38)
+    model = spread_mid(500.0, 480.0, 8, 20.0, (expiry - day).days / 365, 0.04, 0.9, -1.0)[0]
+    for market_value, expected in ((None, None), (9.0, None), (0.0, None), (1.0, model)):
+        twin = model_twin(calm, lambda *_, v=market_value: v, 0.9, -1.0)
+        assert twin(day, 480.0, 472.0, expiry, True) == expected, market_value
+    assert model_twin(calm, lambda *_: None, 0.9, -1.0)(day, 480.0, 472.0, expiry, False) == model
+    entries = [{"real": r, "model": 2.0, "width": 8, "state": "CALM"} for r in (None, 9.0, -0.1, 1.0)]
+    assert list(credit_ratios(entries).ratio) == [0.5]
+    assert len(credit_ratios([])) == 0
+
+
+def check_run_guard_before_output() -> None:
+    """A crash in the last report must leave nothing printed, so `run` cannot be repeated after seeing results."""
+    frame = check_frame([300.0 * 1.0003**i for i in range(700)])
+    saved = {k: globals()[k] for k in ("load", "K_ATM", "SKEW", "RUN_DONE", "regime_report")}
+
+    def broken(*_):
+        raise RuntimeError("boom")
+
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+        globals().update(load=lambda: frame, K_ATM=0.9, SKEW=-1.0, RUN_DONE=Path(tmp) / "done", regime_report=broken)
+        try:
+            run_mode()
+        except RuntimeError:
+            pass
+        finally:
+            globals().update(saved)
+    assert out.getvalue() == "", out.getvalue()[:300]
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -1039,6 +1114,9 @@ def check() -> None:
     check_implied_vol()
     check_real_prices()
     check_fit_smile()
+    check_exposure_counts_held_sessions()
+    check_model_twin_and_ratios()
+    check_run_guard_before_output()
     print("check ok")
 
 
