@@ -4,7 +4,7 @@ Design (rules fixed before running): docs/superpowers/specs/2026-11-29-vix-three
 
 Run:
   uv run python scripts/regime/vix_three_sleeves_spike.py check   # self-checks on synthetic series (no network)
-  uv run python scripts/regime/vix_three_sleeves_spike.py anchor  # K_ATM / SKEW from one SPY put chain (Alpaca)
+  uv run python scripts/regime/vix_three_sleeves_spike.py anchor [quotes.csv expiry]  # K_ATM / SKEW from one SPY put chain
   uv run python scripts/regime/vix_three_sleeves_spike.py run     # 2008 -> last session, once
   uv run python scripts/regime/vix_three_sleeves_spike.py real    # Sleeve A on real option bars from 2024 (Alpaca)
 """
@@ -31,9 +31,9 @@ CACHE = REPO / "cache" / "regime"
 DATA = CACHE / "three_sleeves_yahoo.parquet"
 START, DOWNLOAD_FROM = date(2008, 1, 2), "2006-01-01"
 
-# Option model (K_ATM and SKEW are set from the `anchor` mode's SPY chain, before `run`)
-K_ATM: float | None = None
-SKEW: float | None = None
+# Option model: `anchor` on 29 SPY puts (2026-12-31 expiry, Tastytrade mids at the 2026-11-27 close; RMSE 0.13 vol points)
+K_ATM: float | None = 0.8433
+SKEW: float | None = -0.8873
 Q, FLOOR = 0.013, 0.5
 EXPIRY_TARGET, EXPIRY_MIN, EXPIRY_MAX = 38, 30, 45
 ETFS = ("SPY", "QQQ", "RSP", "SSO")
@@ -634,15 +634,20 @@ def option_client():
     return OptionHistoricalDataClient(credentials.api_key, credentials.api_secret)
 
 
-def anchor_mode() -> None:
-    """Fit K_ATM and SKEW to the OPRA SPY put chain of the latest completed session; print them with the fit error."""
+def fit_smile(mids: dict[float, float], spot: float, vix: float, rate: float, years: float) -> tuple[float, float, float, float]:
+    """(K_ATM, SKEW, ATM IV, RMSE): a line of the puts' implied vols in log-moneyness."""
+    strikes = np.array(sorted(mids))
+    ivs = np.array([implied_vol(mids[k], spot, k, years, rate) for k in strikes])
+    skew, intercept = np.polyfit(np.log(strikes / spot), ivs, 1)
+    rmse = float(np.sqrt(np.mean((intercept + skew * np.log(strikes / spot) - ivs) ** 2)))
+    return float(intercept / (vix / 100)), float(skew), float(intercept), rmse
+
+
+def alpaca_mids(spot: float, expiry: date) -> dict[float, float]:
+    """Bid/ask mids of the OPRA SPY put chain from 80% of spot to spot."""
     from alpaca.data.enums import OptionsFeed
     from alpaca.data.requests import OptionChainRequest
 
-    df = load()
-    session = df.index[-1]
-    spot, vix, rate = float(df.SPY.iloc[-1]), float(df.VIX.iloc[-1]), float(df.IRX.iloc[-1]) / 100
-    expiry = expiry_for(session)
     request = OptionChainRequest(
         underlying_symbol="SPY",
         feed=OptionsFeed.OPRA,
@@ -651,27 +656,38 @@ def anchor_mode() -> None:
         strike_price_gte=0.8 * spot,
         strike_price_lte=spot,
     )
-    chain = option_client().get_option_chain(request)
-    years = (expiry - session).days / 365
-    quotes = {}
-    for symbol, snapshot in chain.items():
+    mids = {}
+    for symbol, snapshot in option_client().get_option_chain(request).items():
         quote = snapshot.latest_quote
         if quote and quote.bid_price > 0 and quote.ask_price > 0:
-            quotes[int(symbol[-8:]) / 1000] = ((quote.bid_price + quote.ask_price) / 2, quote.timestamp)
-    if len(quotes) < 10:
-        sys.exit(f"only {len(quotes)} usable quotes in the {expiry} chain")
-    strikes = np.array(sorted(quotes))
-    ivs = np.array([implied_vol(quotes[k][0], spot, k, years, rate) for k in strikes])
-    skew, intercept = np.polyfit(np.log(strikes / spot), ivs, 1)
-    k_atm = intercept / (vix / 100)
-    rmse = float(np.sqrt(np.mean((intercept + skew * np.log(strikes / spot) - ivs) ** 2)))
-    print(f"session {session} (SPY {spot:.2f}, VIX {vix:.2f}, IRX {rate:.4f}), expiry {expiry}, {len(strikes)} puts {strikes[0]:.0f}-{strikes[-1]:.0f}")
-    print(f"quote timestamps {min(q[1] for q in quotes.values())} .. {max(q[1] for q in quotes.values())}")
-    print(f"K_ATM = {k_atm:.4f}  SKEW = {skew:.4f}  (ATM IV {intercept:.4f}, RMSE {rmse * 100:.2f} vol points)")
+            mids[int(symbol[-8:]) / 1000] = (quote.bid_price + quote.ask_price) / 2
+    return mids
+
+
+def csv_mids(path: Path) -> dict[float, float]:
+    """Bid/ask mids from a saved quote file (columns strike, bid, ask; `#` lines are notes)."""
+    quotes = pd.read_csv(path, comment="#")
+    return {float(r.strike): (r.bid + r.ask) / 2 for r in quotes.itertuples() if r.bid > 0 and r.ask > 0}
+
+
+def anchor_mode(quotes: Path | None = None, expiry: date | None = None) -> None:
+    """Fit K_ATM and SKEW to one SPY put chain (a quote file, else Alpaca's OPRA feed) and print the fit error."""
+    df = load()
+    session = df.index[-1]
+    spot, vix, rate = float(df.SPY.iloc[-1]), float(df.VIX.iloc[-1]), float(df.IRX.iloc[-1]) / 100
+    expiry = expiry or expiry_for(session)
+    mids = csv_mids(quotes) if quotes else alpaca_mids(spot, expiry)
+    if len(mids) < 10:
+        sys.exit(f"only {len(mids)} usable quotes in the {expiry} chain")
+    years = (expiry - session).days / 365
+    k_atm, skew, atm_iv, rmse = fit_smile(mids, spot, vix, rate, years)
+    strikes = np.array(sorted(mids))
+    print(f"session {session} (SPY {spot:.2f}, VIX {vix:.2f}, IRX {rate:.4f}), expiry {expiry}, {len(strikes)} puts {strikes[0]:.0f}-{strikes[-1]:.0f}, quotes from {quotes or 'Alpaca OPRA'}")
+    print(f"K_ATM = {k_atm:.4f}  SKEW = {skew:.4f}  (ATM IV {atm_iv:.4f}, RMSE {rmse * 100:.2f} vol points)")
     target = put_strike(SHORT_DELTA, spot, vix, years, rate, k_atm, skew)
     listed = float(strikes[np.argmin(abs(strikes - target))])
     model = bs(spot, listed, vol(spot, listed, vix, k_atm, skew), years, rate)[0]
-    print(f"16-delta put {listed:.0f}: model {model:.2f}, mid {quotes[listed][0]:.2f}")
+    print(f"16-delta put {listed:.0f}: model {model:.2f}, mid {mids[listed]:.2f}")
 
 
 REAL_START, CREDIT_GATE = date(2024, 2, 1), 0.80
@@ -997,6 +1013,14 @@ def check_real_prices() -> None:
     assert late.index[0] == calm.index[30]
 
 
+def check_fit_smile() -> None:
+    """Quotes priced by the model give its K_ATM and SKEW back."""
+    years = 34 / 365
+    mids = {k: bs(728.0, k, vol(728.0, k, 20.0, 0.9, -0.8), years, 0.04)[0] for k in range(600, 726, 5)}
+    k_atm, skew, _, rmse = fit_smile(mids, 728.0, 20.0, 0.04, years)
+    assert abs(k_atm - 0.9) < 1e-4 and abs(skew + 0.8) < 1e-3 and rmse < 1e-4, (k_atm, skew, rmse)
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -1014,6 +1038,7 @@ def check() -> None:
     check_run_smoke()
     check_implied_vol()
     check_real_prices()
+    check_fit_smile()
     print("check ok")
 
 
@@ -1023,7 +1048,8 @@ def main() -> None:
     if mode == "check":
         check()
     elif mode == "anchor":
-        anchor_mode()
+        quotes = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+        anchor_mode(quotes, date.fromisoformat(sys.argv[3]) if len(sys.argv) > 3 else None)
     elif mode == "real":
         real_mode()
     elif mode == "run":
