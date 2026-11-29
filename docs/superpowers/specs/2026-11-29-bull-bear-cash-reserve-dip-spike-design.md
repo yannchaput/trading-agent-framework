@@ -1,6 +1,6 @@
 # Spike: bull_bear keeps a cash reserve and spends it on QQQ panic days into its own book
 
-Date: 2026-11-29. Status: **open, rules fixed, not yet run**. Type: research spike (one script, no production code).
+Date: 2026-11-29. Status: **closed, GO on the bar** (R = 20% passes 5Y and rank-only; COVID, not judged, fails), with caveats. Type: research spike (one script, no production code).
 Branch: `research/bull-bear-cash-reserve-dip` (local only, from `main` d41eef7d).
 
 ## Intent
@@ -59,3 +59,16 @@ vs the rule per curve.
   on equals the fixed mix; lag asserted) and `run` (once). Ruff clean. Raw output to
   `logs/bull_bear_cash_reserve_dip_run.txt`. `docs/` is git-ignored: spec and record force-added on this local branch,
   untracked before any PR, copied to the main checkout.
+
+## Results and verdict (2026-11-29): GO on the bar, with caveats
+
+Record: `docs/superpowers/replays/2026-11-29-bull-bear-cash-reserve-dip.md`. Run once, script at 04014b45.
+
+| Curve | bull_bear 100% | Rule R = 20% | A line | bull_bear max DD | Rule max DD | Bar |
+|---|---|---|---|---|---|---|
+| 5Y (judged) | +468.5% | +448.9% | +368.5% | -25.2% | -21.6% | PASS (a, b, c) |
+| rank-only (judged) | +604.4% | +722.3% | +596.2% | -78.9% | -71.6% | PASS (a, b, c) |
+| COVID (not judged) | +136.9% | +93.6% | +108.9% | -37.7% | -34.3% | fails a, c |
+
+Caveats: the gain's size swings with one session of lag (-22 points 5Y, +139 rank-only); COVID shows the loss in a
+fast crash (10 dips, -2.33% each); R = 30% was seen first; no untouched window.
