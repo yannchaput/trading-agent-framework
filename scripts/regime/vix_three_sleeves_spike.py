@@ -28,6 +28,12 @@ SKEW: float | None = None
 Q, FLOOR = 0.013, 0.5
 EXPIRY_TARGET, EXPIRY_MIN, EXPIRY_MAX = 38, 30, 45
 ETFS = ("SPY", "QQQ", "RSP", "SSO")
+CAPITAL = 100_000.0
+
+# Sleeve A
+SHORT_DELTA, RISK_FULL, RISK_CALM, RISK_CAP, IV_RANK_MIN = -0.16, 0.05, 0.025, 0.20, 0.25
+STOP_MULT, TAKE_MULT, EXIT_DTE = 3.0, 0.5, 21
+OPEN_COST, CLOSE_COST = 2 * (5 + 1.00 + 0.10), 2 * (5 + 0.10)  # $ per spread contract (two legs)
 
 
 def load() -> pd.DataFrame:
@@ -122,6 +128,105 @@ def expiry_for(today: date) -> date:
     return min(fridays, key=lambda d: abs((d - today).days - EXPIRY_TARGET))
 
 
+def real_expiry(friday: date, sessions: set[date]) -> date:
+    """The listed expiry: the Thursday before when a Friday that is inside the data was no session."""
+    if friday not in sessions and friday <= max(sessions):
+        return friday - timedelta(1)
+    return friday
+
+
+def drive(gen) -> tuple[pd.DataFrame, dict]:
+    """Run one sleeve alone at full size: its per-session return and exposure, and its trade counts."""
+    rows = [next(gen)]
+    while True:
+        try:
+            rows.append(gen.send(1.0))
+        except StopIteration as done:
+            frame = pd.DataFrame([r[1:] for r in rows], index=[r[0] for r in rows], columns=["ret", "exposure"])
+            return frame, done.value
+
+
+def run_sessions(df: pd.DataFrame) -> list[int]:
+    """Positions in `df` of the sessions a sleeve trades; earlier rows only feed the lookbacks."""
+    return [i for i, d in enumerate(df.index) if d >= START]
+
+
+def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=None, grid: bool = False):
+    """SPY put credit spreads (A1 paper, A2 also in STRESS once VIX is off its 5-day high).
+
+    A generator yielding (date, return, SPY-equivalent exposure) per session and receiving the size scale that
+    applies to that session's close decisions; returns the trade counts. `prices(day, short_k, long_k, expiry,
+    entry)` replaces model spread values (None: no usable bar); `grid` rounds strikes to $1.
+    """
+    spy, vix, ratio_base, irx = df.SPY.to_numpy(), df.VIX.to_numpy(), df.VIX3M.to_numpy(), df.IRX.to_numpy()
+    low, high = df.VIX.rolling(252, min_periods=2).min(), df.VIX.rolling(252, min_periods=2).max()
+    rank = ((df.VIX - low) / (high - low)).fillna(0.0).to_numpy()
+    vix_high5 = df.VIX.rolling(5, min_periods=1).max().to_numpy()
+    days = list(df.index)
+    cash, prev_equity, open_spreads = CAPITAL, CAPITAL, []
+    counts = dict.fromkeys(("opened", "stop", "take", "dte", "skipped"), 0) | {"max_open_risk": 0.0}
+    sessions = run_sessions(df)
+    for n_session, i in enumerate(sessions):
+        day, spot, rate = days[i], spy[i], irx[i] / 100
+        if n_session:
+            cash *= 1 + irx[sessions[n_session - 1]] / 100 / 252
+        liability, delta_dollars, remaining = 0.0, 0.0, []
+        for sp in open_spreads:
+            years = (sp["expiry"] - day).days / 365
+            mid, delta = spread_mid(spot, sp["short_k"], sp["width"], vix[i], years, rate, k_atm, skew)
+            if prices is not None:
+                real = prices(day, sp["short_k"], sp["short_k"] - sp["width"], sp["expiry"], False)
+                mid = sp["last"] if real is None else min(max(real, 0.0), sp["width"])
+            sp["last"] = mid
+            reason = "stop" if mid >= STOP_MULT * sp["sold"] else "take" if mid <= TAKE_MULT * sp["sold"] else "dte" if (sp["expiry"] - day).days <= EXIT_DTE else None
+            if reason:
+                cash -= sp["n"] * (100 * mid + CLOSE_COST)
+                counts[reason] += 1
+                continue
+            remaining.append(sp)
+            liability += sp["n"] * 100 * mid
+            delta_dollars += -sp["n"] * 100 * delta * spot
+        open_spreads = remaining
+        equity = cash - liability
+        scale = yield day, equity / prev_equity - 1, delta_dollars / equity
+        prev_equity = equity
+
+        new_week = i == 0 or days[i - 1].isocalendar()[:2] != day.isocalendar()[:2]
+        if not new_week or i == 0:
+            continue
+        state, risk = regime(vix[i - 1], ratio_base[i - 1]), None
+        if state == "ELEVATED" or (state == "STRESS" and variant == "A2" and vix[i - 1] < vix_high5[i - 1]):
+            risk = RISK_FULL
+        elif state == "CALM" and rank[i - 1] >= IV_RANK_MIN:
+            risk = RISK_CALM
+        if risk is None:
+            continue
+        expiry = expiry_for(day)
+        if grid:
+            expiry = real_expiry(expiry, set(days))
+        years = (expiry - day).days / 365
+        width = spread_width(spot)
+        short_k = put_strike(SHORT_DELTA, spot, vix[i], years, rate, k_atm, skew)
+        if grid:
+            short_k = round(short_k)
+        sold = spread_mid(spot, short_k, width, vix[i], years, rate, k_atm, skew)[0]
+        if prices is not None:
+            sold = prices(day, short_k, short_k - width, expiry, True)
+        if sold is None or not 0 < sold < width:
+            counts["skipped"] += 1
+            continue
+        open_risk = sum((sp["width"] - sp["sold"]) * 100 * sp["n"] for sp in open_spreads)
+        budget = min(equity * risk * scale, equity * RISK_CAP * scale - open_risk)
+        if budget <= 0:
+            continue
+        contracts = budget / ((width - sold) * 100)
+        cash += contracts * (100 * sold - OPEN_COST)
+        open_spreads.append({"short_k": short_k, "width": width, "expiry": expiry, "n": contracts, "sold": sold, "last": sold})
+        counts["opened"] += 1
+        counts["max_open_risk"] = max(counts["max_open_risk"], (open_risk + budget) / equity)
+    return counts
+
+
 def check_frame(spy: list[float], vix: float | list[float] = 20.0, vix3m: float | list[float] = 23.0) -> pd.DataFrame:
     """A synthetic daily frame: every ETF follows `spy`, opens equal the previous close, IRX is 4%."""
     n = len(spy)
@@ -180,12 +285,46 @@ def check_gap() -> None:
     raise AssertionError("a 6-session VIX3M gap must raise")
 
 
+def check_sleeve_a() -> None:
+    """Take-profit on a calm tape, nothing in STRESS (A1 = T-bills), the stop on a slide, and no look-ahead."""
+    calm = check_frame([500.0 * 1.002**i for i in range(300)])
+    out, counts = drive(sleeve_a(calm, "A1", 0.9, -1.0))
+    assert counts["take"] > 0 and counts["stop"] == 0, counts
+    assert 0 < counts["max_open_risk"] <= 0.2 + 1e-9, counts
+    assert out.exposure.max() > 0
+
+    stressed = check_frame([500.0] * 300, vix=40.0, vix3m=35.0)
+    out, counts = drive(sleeve_a(stressed, "A1", 0.9, -1.0))
+    assert counts["opened"] == 0
+    total = (1 + out.ret).prod() - 1
+    assert abs(total - ((1 + 0.04 / 252) ** 299 - 1)) < 1e-12, total
+    assert drive(sleeve_a(stressed, "A2", 0.9, -1.0))[1]["opened"] == 0  # VIX never below its 5-day high
+
+    slide = [500.0] * 12 + [500.0 * 0.985**i for i in range(1, 21)] + [370.0] * 20
+    assert drive(sleeve_a(check_frame(slide), "A1", 0.9, -1.0))[1]["stop"] >= 1
+
+    altered = calm.copy()
+    altered.iloc[201:, altered.columns.get_loc("SPY")] *= 2
+    first = drive(sleeve_a(calm, "A1", 0.9, -1.0))[0].ret.iloc[:201]
+    second = drive(sleeve_a(altered, "A1", 0.9, -1.0))[0].ret.iloc[:201]
+    assert (first == second).all()
+
+
+def check_real_expiry() -> None:
+    """A Friday holiday moves the expiry to the Thursday; a future Friday beyond the data stays."""
+    sessions = {date(2025, 4, 17), date(2025, 4, 21)}
+    assert real_expiry(date(2025, 4, 18), sessions) == date(2025, 4, 17)
+    assert real_expiry(date(2025, 4, 25), sessions) == date(2025, 4, 25)
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
     check_spread()
     check_expiry()
     check_gap()
+    check_sleeve_a()
+    check_real_expiry()
     print("check ok")
 
 
