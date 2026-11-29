@@ -35,6 +35,11 @@ SHORT_DELTA, RISK_FULL, RISK_CALM, RISK_CAP, IV_RANK_MIN = -0.16, 0.05, 0.025, 0
 STOP_MULT, TAKE_MULT, EXIT_DTE = 3.0, 0.5, 21
 OPEN_COST, CLOSE_COST = 2 * (5 + 1.00 + 0.10), 2 * (5 + 0.10)  # $ per spread contract (two legs)
 
+# Sleeves B and C
+SLIPPAGE, LEVERAGE_FEE = 0.0005, 0.0095
+RSI_ENTRY, RSI_EXIT, MAX_HELD, ATR_STOP = 10, 70, 5, 2.0
+MOMENTUM, VOL_SESSIONS, VOL_MAX = 63, 20, 0.25
+
 
 def load() -> pd.DataFrame:
     """Adjusted OHLC of the ETFs and ^VIX, ^VIX3M, ^IRX (percent), VIXY closes on SPY's sessions, cached once."""
@@ -227,6 +232,122 @@ def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=N
     return counts
 
 
+def rsi2(close: pd.Series) -> pd.Series:
+    """RSI(2), Wilder smoothing (exponential averages of gains and losses, alpha 1/2)."""
+    change = close.diff()
+    gain = change.clip(lower=0).ewm(alpha=0.5, adjust=False).mean()
+    loss = (-change.clip(upper=0)).ewm(alpha=0.5, adjust=False).mean()
+    return 100 - 100 / (1 + gain / loss)
+
+
+def atr14(df: pd.DataFrame) -> pd.Series:
+    """SPY's 14-session average true range, Wilder smoothing."""
+    prev = df.SPY.shift()
+    true_range = pd.concat([df.SPY_high - df.SPY_low, (df.SPY_high - prev).abs(), (df.SPY_low - prev).abs()], axis=1).max(axis=1)
+    return true_range.ewm(alpha=1 / 14, adjust=False).mean()
+
+
+def two_x(r: float, irx: float) -> float:
+    """A synthetic 2x daily return: twice the asset, less financing and fee on the borrowed unit."""
+    return 2 * r - (irx / 100 + LEVERAGE_FEE) / 252
+
+
+def held_return(prev_close: float, open_: float, close: float, old_w: float, new_w: float, cash_r: float, cost: float = SLIPPAGE) -> float:
+    """One session with a fill at the open: the old weight earns overnight, the new weight the day, the rest cash."""
+    if old_w == new_w:
+        return new_w * (close / prev_close - 1) + (1 - new_w) * cash_r
+    moved = (1 + old_w * (open_ / prev_close - 1)) * (1 + new_w * (close / open_ - 1)) - 1
+    return moved + (1 - new_w) * cash_r - cost * abs(new_w - old_w)
+
+
+def sleeve_b(df: pd.DataFrame, variant: str):
+    """RSI(2) dip buying (B1 with the RSP trend filter, B2 without; `-SSO` holds SSO). Same protocol as `sleeve_a`."""
+    asset = "SSO" if variant.endswith("SSO") else "SPY"
+    rsp_filter = variant.startswith("B1")
+    rsi, atr = rsi2(df.SPY).to_numpy(), atr14(df).to_numpy()
+    rsp_sma = df.RSP.rolling(200).mean().to_numpy()
+    vix, vix3m, irx = df.VIX.to_numpy(), df.VIX3M.to_numpy(), df.IRX.to_numpy()
+    vix_high5 = df.VIX.rolling(5, min_periods=1).max().to_numpy()
+    spy, rsp, close, open_ = df.SPY.to_numpy(), df.RSP.to_numpy(), df[asset].to_numpy(), df[f"{asset}_open"].to_numpy()
+    spy_open, days = df.SPY_open.to_numpy(), list(df.index)
+    leverage = 2 if asset == "SSO" else 1
+    counts = dict.fromkeys(("trades", "rsi_exit", "time_exit", "stop_exit"), 0)
+    sessions = run_sessions(df)
+    weight, target, entry, held, stop_level = 0.0, 0.0, False, 0, 0.0
+    for k, i in enumerate(sessions):
+        ret = 0.0
+        if k:
+            prev = sessions[k - 1]
+            ret = held_return(close[prev], open_[i], close[i], weight, target, irx[prev] / 100 / 252)
+            if entry and weight == 0 and target > 0:
+                counts["trades"] += 1
+                held, stop_level = 0, spy_open[i] - ATR_STOP * atr[prev]
+            weight = target
+        if weight > 0:
+            held += 1
+        scale = yield days[i], ret, weight * leverage
+
+        exiting = False
+        if weight > 0:
+            reason = "rsi_exit" if rsi[i] > RSI_EXIT else "time_exit" if held >= MAX_HELD else "stop_exit" if spy[i] <= stop_level else None
+            if reason:
+                counts[reason] += 1
+                entry, exiting = False, True
+        if not entry and not exiting and weight == 0 and rsi[i] < RSI_ENTRY:
+            stressed = regime(vix[i], vix3m[i]) == "STRESS"
+            if (not rsp_filter or rsp[i] > rsp_sma[i]) and (not stressed or vix[i] < vix_high5[i]):
+                entry = True
+        target = scale if entry else 0.0
+    return counts
+
+
+def sleeve_c(df: pd.DataFrame, variant: str):
+    """The stronger of QQQ and RSP behind a trend gate, 2x in CALM (C1 vol gate, C2 not-STRESS gate)."""
+    names = ("QQQ", "RSP")
+    momentum = {n: (df[n] / df[n].shift(MOMENTUM) - 1).to_numpy() for n in names}
+    sma = {n: df[n].rolling(200).mean().to_numpy() for n in names}
+    vol20 = {n: (df[n].pct_change().rolling(VOL_SESSIONS).std() * math.sqrt(252)).to_numpy() for n in names}
+    close = {n: df[n].to_numpy() for n in names}
+    open_ = {n: df[f"{n}_open"].to_numpy() for n in names}
+    vix, vix3m, irx = df.VIX.to_numpy(), df.VIX3M.to_numpy(), df.IRX.to_numpy()
+    days, sessions = list(df.index), run_sessions(df)
+    counts = {"switches": 0}
+    cash_pos = (None, 1, 0.0)  # (asset, leverage, weight)
+    held, target = cash_pos, cash_pos
+    for k, i in enumerate(sessions):
+        ret = 0.0
+        if k:
+            prev = sessions[k - 1]
+            cash_r = irx[prev] / 100 / 252
+            if target == held:
+                name, lev, w = held
+                if name is None:
+                    ret = cash_r
+                else:
+                    move = close[name][i] / close[name][prev] - 1
+                    ret = w * (two_x(move, irx[prev]) if lev == 2 else move) + (1 - w) * cash_r
+            else:
+                (old, old_lev, old_w), (new, new_lev, new_w) = held, target
+                overnight = old_w * old_lev * (open_[old][i] / close[old][prev] - 1) if old else 0.0
+                day_move = new_w * new_lev * (close[new][i] / open_[new][i] - 1) if new else 0.0
+                fee = new_w * (irx[prev] / 100 + LEVERAGE_FEE) / 252 if new_lev == 2 else 0.0
+                turnover = abs(new_w - old_w) if (old, old_lev) == (new, new_lev) else old_w + new_w
+                ret = (1 + overnight) * (1 + day_move) - 1 + (1 - new_w) * cash_r - fee - SLIPPAGE * turnover
+                counts["switches"] += 1
+                held = target
+        name, lev, w = held
+        scale = yield days[i], ret, w * lev
+
+        leader = "QQQ" if momentum["QQQ"][i] >= momentum["RSP"][i] else "RSP"
+        state = regime(vix[i], vix3m[i])
+        gate = vol20[leader][i] < VOL_MAX if variant == "C1" else state != "STRESS"
+        if close[leader][i] > sma[leader][i] and gate:
+            target = (leader, 2 if state == "CALM" else 1, scale)
+        else:
+            target = cash_pos
+    return counts
+
+
 def check_frame(spy: list[float], vix: float | list[float] = 20.0, vix3m: float | list[float] = 23.0) -> pd.DataFrame:
     """A synthetic daily frame: every ETF follows `spy`, opens equal the previous close, IRX is 4%."""
     n = len(spy)
@@ -317,6 +438,57 @@ def check_real_expiry() -> None:
     assert real_expiry(date(2025, 4, 25), sessions) == date(2025, 4, 25)
 
 
+def check_held_return() -> None:
+    """The overnight move is the old holding's, the day move the new one's, and a trade costs 5 bps a side."""
+    assert abs(held_return(100, 102, 101, 1, 0, 0, cost=0) - 0.02) < 1e-12
+    assert abs(held_return(100, 102, 103, 0, 1, 0, cost=0) - (103 / 102 - 1)) < 1e-12
+    assert abs(held_return(100, 100, 100, 0, 1, 0) + 0.0005) < 1e-12
+    assert abs(two_x(0.01, 0.0) - (0.02 - 0.0095 / 252)) < 1e-15
+
+
+def dip_path(after: list[float]) -> list[float]:
+    """260 sessions up 0.5% a day, two 2% down days (RSI(2) < 10 at the second close), then the given daily returns."""
+    prices = [100.0 * 1.005**i for i in range(260)]
+    for r in [-0.02] * 2 + after:
+        prices.append(prices[-1] * (1 + r))
+    return prices
+
+
+def check_sleeve_b() -> None:
+    """Entry on a deep RSI(2) dip, each exit rule, and B1's RSP filter."""
+    for after, rule in (([0.04] * 10, "rsi_exit"), ([-0.03] * 10, "stop_exit"), ([0.0] * 10, "time_exit")):
+        out, counts = drive(sleeve_b(check_frame(dip_path(after)), "B2"))
+        assert counts["trades"] >= 1 and counts[rule] >= 1, (rule, counts)
+        assert out.exposure.max() == 1.0
+    weak = check_frame(dip_path([0.04] * 10))
+    weak["RSP"] = [100.0 * 0.999**i for i in range(len(weak))]
+    weak["RSP_open"] = weak["RSP"]
+    assert drive(sleeve_b(weak, "B1"))[1]["trades"] == 0
+    assert drive(sleeve_b(weak, "B2"))[1]["trades"] >= 1
+    assert drive(sleeve_b(check_frame(dip_path([0.04] * 10)), "B2-SSO"))[0].exposure.max() == 2.0
+
+
+def trend_path(daily_noise: float) -> list[float]:
+    """300 sessions drifting up 0.1% a day with alternating noise."""
+    price, out = 100.0, []
+    for i in range(300):
+        price *= 1 + 0.001 + (daily_noise if i % 2 else -daily_noise)
+        out.append(price)
+    return out
+
+
+def check_sleeve_c() -> None:
+    """2x only in CALM, the vol gate keeps C1 out in a noisy trend while C2 holds."""
+    calm = drive(sleeve_c(check_frame(trend_path(0.0063), 15.0, 18.0), "C1"))[0]
+    elevated = drive(sleeve_c(check_frame(trend_path(0.0063), 25.0, 28.0), "C1"))[0]
+    assert calm.exposure.iloc[-1] == 2.0 and elevated.exposure.iloc[-1] == 1.0
+    noisy = check_frame(trend_path(0.025), 25.0, 28.0)
+    assert drive(sleeve_c(noisy, "C1"))[0].exposure.iloc[-1] == 0.0
+    assert drive(sleeve_c(noisy, "C2"))[0].exposure.iloc[-1] == 1.0
+    stressed = drive(sleeve_c(check_frame(trend_path(0.0063), 40.0, 35.0), "C2"))[0]
+    assert abs((1 + stressed.ret).prod() - (1 + 0.04 / 252) ** 299) < 1e-12
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -325,6 +497,9 @@ def check() -> None:
     check_gap()
     check_sleeve_a()
     check_real_expiry()
+    check_held_return()
+    check_sleeve_b()
+    check_sleeve_c()
     print("check ok")
 
 
