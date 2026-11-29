@@ -1,6 +1,6 @@
 # Spike: bull_bear plus an independent QQQ vol-target + dip sleeve
 
-Date: 2026-11-29. Status: **open, rules fixed, not yet run**. Type: research spike (one script, no production code).
+Date: 2026-11-29. Status: **closed, NO** (COVID fails (a); 5Y and rank-only pass). Type: research spike (one script, no production code).
 Branch: `research/bull-bear-qqq-sleeve` (local only, from `main` d41eef7d).
 
 ## Intent
@@ -60,3 +60,16 @@ Per row: total, CAGR, max DD, Sharpe, worst calendar year. Sleeve: average QQQ w
   `voltarget_dip_spike.py` and the curve loader of `bull_bear_dip_overlay_spike.py`. Ruff clean.
 - Raw output to `logs/bull_bear_qqq_sleeve_run.txt` (git-ignored). `docs/` is git-ignored: spec and record are
   force-added on this local branch and untracked before any PR.
+
+## Results and verdict (2026-11-29): NO
+
+Record: `docs/superpowers/replays/2026-11-29-bull-bear-qqq-sleeve.md`. Run once, script at ef90dc79.
+
+| Curve | P | A line | 70% bb + 30% QQQ | P max DD | 70/30 QQQ max DD | Bar |
+|---|---|---|---|---|---|---|
+| 5Y | +351.7% | +325.0% | +337.3% | -21.0% | -23.6% | PASS |
+| COVID | +94.3% | +105.3% | +111.9% | -32.7% | -34.4% | FAIL (a) |
+| rank-only | +984.4% | +944.6% | +1044.2% | -62.8% | -64.6% | PASS |
+
+The sleeve is mostly QQQ (70-85% average weight, correlation 0.63-0.65 with bull_bear); in 2020 the sleeve (+14.8%) lagged
+QQQ's rebound (+55.7%) and P fell 11 points behind the fixed mix. Plain 70/30 QQQ beats P on rank-only.
