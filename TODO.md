@@ -58,11 +58,6 @@
 * ~~Dashboard: Live/Paper tabs list Alpaca strategies only; add Tastytrade accounts~~
 * ~~Draw SPY daily P&L in the live/paper P&L plot~~
 
-### Ollama
-
-* Configure **Open WebUI** : 'http://localhost:3000', start with ` docker run -d -p 3000:8080 --gpus=all -v open-webui:/app/backend/data --name open-webui --restart always ghcr.io/open-webui/open-webui:ollama`
-* Add a ollmama model for vectorization
-
 #### News fetch
 
 * ~~Update the news_search tool: all news earlier than April 2026 are fetched from GEDLT cache. After it's Alpaca.~~
