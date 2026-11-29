@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from trading_agent_framework.config.env import AlpacaCredentials
 from trading_agent_framework.core.regime import regime_by_session
 from trading_agent_framework.core.regime_scorecard import zigzag
 from trading_agent_framework.utils.helpers import in_market_fall
@@ -612,6 +613,66 @@ def run_mode() -> None:
     RUN_DONE.write_text(f"run through {last}\n")
 
 
+def implied_vol(price: float, spot: float, strike: float, years: float, rate: float) -> float:
+    """The volatility at which a put is worth `price`, by bisection (a put's value rises with volatility)."""
+    lo, hi = 0.01, 3.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if bs(spot, strike, mid, years, rate)[0] < price:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def option_client():
+    """Alpaca's option data client on the `ALPACA_DATA_API_*` credentials."""
+    from alpaca.data.historical.option import OptionHistoricalDataClient
+
+    credentials = AlpacaCredentials.for_data()
+    return OptionHistoricalDataClient(credentials.api_key, credentials.api_secret)
+
+
+def anchor_mode() -> None:
+    """Fit K_ATM and SKEW to the OPRA SPY put chain of the latest completed session; print them with the fit error."""
+    from alpaca.data.enums import OptionsFeed
+    from alpaca.data.requests import OptionChainRequest
+
+    df = load()
+    session = df.index[-1]
+    spot, vix, rate = float(df.SPY.iloc[-1]), float(df.VIX.iloc[-1]), float(df.IRX.iloc[-1]) / 100
+    expiry = expiry_for(session)
+    request = OptionChainRequest(
+        underlying_symbol="SPY",
+        feed=OptionsFeed.OPRA,
+        type="put",
+        expiration_date=expiry,
+        strike_price_gte=0.8 * spot,
+        strike_price_lte=spot,
+    )
+    chain = option_client().get_option_chain(request)
+    years = (expiry - session).days / 365
+    quotes = {}
+    for symbol, snapshot in chain.items():
+        quote = snapshot.latest_quote
+        if quote and quote.bid_price > 0 and quote.ask_price > 0:
+            quotes[int(symbol[-8:]) / 1000] = ((quote.bid_price + quote.ask_price) / 2, quote.timestamp)
+    if len(quotes) < 10:
+        sys.exit(f"only {len(quotes)} usable quotes in the {expiry} chain")
+    strikes = np.array(sorted(quotes))
+    ivs = np.array([implied_vol(quotes[k][0], spot, k, years, rate) for k in strikes])
+    skew, intercept = np.polyfit(np.log(strikes / spot), ivs, 1)
+    k_atm = intercept / (vix / 100)
+    rmse = float(np.sqrt(np.mean((intercept + skew * np.log(strikes / spot) - ivs) ** 2)))
+    print(f"session {session} (SPY {spot:.2f}, VIX {vix:.2f}, IRX {rate:.4f}), expiry {expiry}, {len(strikes)} puts {strikes[0]:.0f}-{strikes[-1]:.0f}")
+    print(f"quote timestamps {min(q[1] for q in quotes.values())} .. {max(q[1] for q in quotes.values())}")
+    print(f"K_ATM = {k_atm:.4f}  SKEW = {skew:.4f}  (ATM IV {intercept:.4f}, RMSE {rmse * 100:.2f} vol points)")
+    target = put_strike(SHORT_DELTA, spot, vix, years, rate, k_atm, skew)
+    listed = float(strikes[np.argmin(abs(strikes - target))])
+    model = bs(spot, listed, vol(spot, listed, vix, k_atm, skew), years, rate)[0]
+    print(f"16-delta put {listed:.0f}: model {model:.2f}, mid {quotes[listed][0]:.2f}")
+
+
 def check_frame(spy: list[float], vix: float | list[float] = 20.0, vix3m: float | list[float] = 23.0) -> pd.DataFrame:
     """A synthetic daily frame: every ETF follows `spy`, opens equal the previous close, IRX is 4%."""
     n = len(spy)
@@ -811,6 +872,12 @@ def check_run_smoke() -> None:
     assert "== bar ==" in text and "paper regime enough" in text and "R+K" in text
 
 
+def check_implied_vol() -> None:
+    """The solver recovers the volatility that priced a put."""
+    years = 38 / 365
+    assert abs(implied_vol(bs(600, 570, 0.22, years, 0.04)[0], 600, 570, years, 0.04) - 0.22) < 1e-6
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -826,6 +893,7 @@ def check() -> None:
     check_windows_and_score()
     check_combined_never_trading()
     check_run_smoke()
+    check_implied_vol()
     print("check ok")
 
 
@@ -834,6 +902,8 @@ def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else "check"
     if mode == "check":
         check()
+    elif mode == "anchor":
+        anchor_mode()
     elif mode == "run":
         run_mode()
     else:
