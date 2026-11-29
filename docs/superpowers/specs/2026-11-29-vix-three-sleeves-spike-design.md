@@ -1,6 +1,6 @@
 # Spike: three sleeves switched by a VIX regime (premium, dip, trend) on jumpy markets
 
-Date: 2026-11-29. Status: **design approved, not run**. Type: research spike (one throwaway script, modelled option
+Date: 2026-11-29. Status: **closed, NO** (run once 2026-11-30; no row passes the bar). Type: research spike (one throwaway script, modelled option
 prices checked against real Alpaca option bars from 2024, no production code). Branch: `research/vix-three-sleeves`
 (local, from `main`).
 
@@ -238,3 +238,12 @@ verdict. `docs/` is excluded from git locally: spec and record are force-added. 
 
 Code layout, helper names, reuse of `qqq_csp_spike.py` / `voltarget_dip_spike.py` functions (copy or import),
 the exact output format of tables, how `check` builds its synthetic series.
+
+## Results and verdict (2026-11-30): NO
+
+Record: `docs/superpowers/replays/2026-11-29-vix-three-sleeves.md`. Of 14 scored fall windows no row wins more than 5
+(needs 10) and no row's median rebound capture exceeds 35% (needs 50%). SPY +607%, max DD -52%; best full-period rows
+B2-SSO +268% (DD -23%) and C1 +229% (DD -34%); Sleeve A -85% (A1; +55% even at zero cost, below its A line +59%);
+the combined portfolios all lose money. Real option bars (19 of 58 entries priced): median real/model credit 0.83,
+gate passed. Paper VIX regime vs the framework's: one median session later into a fall (not "enough" by the fixed
+rule); `market_fall` is much earlier in but late out.
