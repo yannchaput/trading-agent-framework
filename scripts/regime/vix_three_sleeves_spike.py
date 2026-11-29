@@ -14,8 +14,9 @@ import io
 import math
 import sys
 import tempfile
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -167,12 +168,12 @@ def drive(gen) -> tuple[pd.DataFrame, dict]:
             return frame, done.value
 
 
-def run_sessions(df: pd.DataFrame) -> list[int]:
+def run_sessions(df: pd.DataFrame, start: date = START) -> list[int]:
     """Positions in `df` of the sessions a sleeve trades; earlier rows only feed the lookbacks."""
-    return [i for i, d in enumerate(df.index) if d >= START]
+    return [i for i, d in enumerate(df.index) if d >= start]
 
 
-def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=None, grid: bool = False):
+def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=None, grid: bool = False, start: date = START):
     """SPY put credit spreads (A1 paper, A2 also in STRESS once VIX is off its 5-day high).
 
     A generator yielding (date, return, SPY-equivalent exposure) per session and receiving the size scale that
@@ -186,7 +187,7 @@ def sleeve_a(df: pd.DataFrame, variant: str, k_atm: float, skew: float, prices=N
     days = list(df.index)
     cash, prev_equity, open_spreads = CAPITAL, CAPITAL, []
     counts = dict.fromkeys(("opened", "stop", "take", "dte", "skipped"), 0) | {"max_open_risk": 0.0}
-    sessions = run_sessions(df)
+    sessions = run_sessions(df, start)
     for n_session, i in enumerate(sessions):
         day, spot, rate = days[i], spy[i], irx[i] / 100
         if n_session:
@@ -673,6 +674,106 @@ def anchor_mode() -> None:
     print(f"16-delta put {listed:.0f}: model {model:.2f}, mid {quotes[listed][0]:.2f}")
 
 
+REAL_START, CREDIT_GATE = date(2024, 2, 1), 0.80
+OPTION_CACHE = CACHE / "three_sleeves_options"
+
+
+def occ(expiry: date, strike: float) -> str:
+    """The OCC symbol of a SPY put."""
+    return f"SPY{expiry:%y%m%d}P{round(strike * 1000):08d}"
+
+
+def option_bars(symbols: list[str], start: date, end: date) -> dict[str, pd.Series]:
+    """Daily bar closes per option contract by session date, cached per contract; a contract without bars is empty."""
+    from alpaca.data.models import BarSet
+    from alpaca.data.requests import OptionBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+
+    out, missing = {}, []
+    for symbol in symbols:
+        path = OPTION_CACHE / f"{symbol}_{start}_{end}.pkl"
+        if path.exists():
+            out[symbol] = pd.read_pickle(path)
+        else:
+            missing.append(symbol)
+    if missing:
+        eastern = ZoneInfo("America/New_York")
+        request = OptionBarsRequest(
+            symbol_or_symbols=missing,
+            timeframe=TimeFrame.Day,
+            start=datetime.combine(start, time.min, tzinfo=eastern),
+            end=datetime.combine(end, time.max, tzinfo=eastern),
+        )
+        result = option_client().get_option_bars(request)
+        assert isinstance(result, BarSet)
+        OPTION_CACHE.mkdir(parents=True, exist_ok=True)
+        for symbol in missing:
+            bars = result.data.get(symbol, [])
+            out[symbol] = pd.Series({b.timestamp.astimezone(eastern).date(): float(b.close) for b in bars}, dtype=float)
+            out[symbol].to_pickle(OPTION_CACHE / f"{symbol}_{start}_{end}.pkl")
+    return out
+
+
+def real_prices(lookup):
+    """`sleeve_a`'s `prices` from `lookup(symbol) -> closes`: None at entry unless both legs traded that day."""
+
+    def prices(day: date, short_k: float, long_k: float, expiry: date, entry: bool) -> float | None:
+        legs = []
+        for strike in (short_k, long_k):
+            closes = lookup(occ(expiry, strike))
+            seen = closes[closes.index <= day] if len(closes) else closes
+            if not len(seen) or (entry and seen.index[-1] != day):
+                return None
+            legs.append(float(seen.iloc[-1]))
+        return legs[0] - legs[1]
+
+    return prices
+
+
+def real_mode() -> None:
+    """A1 and A2 from 2024-02 on real option bar closes vs the same rounded contracts at model prices."""
+    if K_ATM is None or SKEW is None:
+        sys.exit("run `anchor` first and set K_ATM and SKEW")
+    df = load()
+    last = df.index[-1]
+    cache: dict[str, pd.Series] = {}
+
+    def lookup(symbol: str) -> pd.Series:
+        if symbol not in cache:
+            cache.update(option_bars([symbol], REAL_START - timedelta(60), last))
+        return cache[symbol]
+
+    market = real_prices(lookup)
+    entries: dict[tuple, dict] = {}
+
+    def recorded(day: date, short_k: float, long_k: float, expiry: date, entry: bool) -> float | None:
+        value = market(day, short_k, long_k, expiry, entry)
+        if entry:
+            i = df.index.get_loc(day)
+            years, rate = (expiry - day).days / 365, df.IRX.iloc[i] / 100
+            model = spread_mid(df.SPY.iloc[i], short_k, short_k - long_k, df.VIX.iloc[i], years, rate, K_ATM, SKEW)[0]
+            state = regime(df.VIX.iloc[i - 1], df.VIX3M.iloc[i - 1])
+            entries[(day, short_k, long_k, expiry)] = {"real": value, "model": model, "state": state}
+        return value
+
+    for variant in ("A1", "A2"):
+        print(f"\n== {variant} from {REAL_START} to {last} ==")
+        for label, prices in (("real", recorded), ("model", None)):
+            out, counts = drive(sleeve_a(df, variant, K_ATM, SKEW, prices=prices, grid=True, start=REAL_START))
+            m = metrics(out.ret)
+            print(f"{label:6} total {_pct(m['total'])}, max DD {_pct(m['mdd'])}, Sharpe {m['sharpe']:.2f}, {counts}")
+
+    traded = [e for e in entries.values() if e["real"] is not None and e["real"] > 0]
+    ratios = pd.DataFrame([{"ratio": e["real"] / e["model"], "state": e["state"]} for e in traded])
+    print(f"\n== entry credit real / model ({len(traded)} of {len(entries)} attempted entries priced) ==")
+    for name, group in [("all", ratios)] + list(ratios.groupby("state")):
+        quartiles = group.ratio.quantile([0.25, 0.5, 0.75])
+        print(f"{name:9} n={len(group):3}  q25 {quartiles[0.25]:.2f}  median {quartiles[0.5]:.2f}  q75 {quartiles[0.75]:.2f}")
+    median = float(ratios.ratio.median())
+    gate = "GO rows with Sleeve A are GO, unconfirmed" if median < CREDIT_GATE else "gate passed"
+    print(f"median real/model credit {median:.2f} (gate {CREDIT_GATE}): {gate}")
+
+
 def check_frame(spy: list[float], vix: float | list[float] = 20.0, vix3m: float | list[float] = 23.0) -> pd.DataFrame:
     """A synthetic daily frame: every ETF follows `spy`, opens equal the previous close, IRX is 4%."""
     n = len(spy)
@@ -878,6 +979,24 @@ def check_implied_vol() -> None:
     assert abs(implied_vol(bs(600, 570, 0.22, years, 0.04)[0], 600, 570, years, 0.04) - 0.22) < 1e-6
 
 
+def check_real_prices() -> None:
+    """OCC symbols; an entry with a leg missing is skipped; a mark carries each leg's previous close."""
+    expiry = date(2025, 4, 17)
+    assert occ(expiry, 520.0) == "SPY250417P00520000"
+    first, second = date(2025, 3, 10), date(2025, 3, 11)
+    bars = {occ(expiry, 500): pd.Series({first: 3.0, second: 3.5}), occ(expiry, 490): pd.Series({first: 2.0})}
+    prices = real_prices(lambda symbol: bars.get(symbol, pd.Series(dtype=float)))
+    assert prices(first, 500, 490, expiry, True) == 1.0
+    assert prices(second, 500, 490, expiry, True) is None
+    assert prices(second, 500, 490, expiry, False) == 1.5
+    assert prices(date(2025, 3, 7), 500, 490, expiry, False) is None
+    calm = check_frame([500.0 * 1.002**i for i in range(60)])
+    counts = drive(sleeve_a(calm, "A1", 0.9, -1.0, prices=lambda *_: None, grid=True))[1]
+    assert counts["opened"] == 0 and counts["skipped"] > 0, counts
+    late = drive(sleeve_a(calm, "A1", 0.9, -1.0, start=calm.index[30]))[0]
+    assert late.index[0] == calm.index[30]
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -894,6 +1013,7 @@ def check() -> None:
     check_combined_never_trading()
     check_run_smoke()
     check_implied_vol()
+    check_real_prices()
     print("check ok")
 
 
@@ -904,6 +1024,8 @@ def main() -> None:
         check()
     elif mode == "anchor":
         anchor_mode()
+    elif mode == "real":
+        real_mode()
     elif mode == "run":
         run_mode()
     else:
