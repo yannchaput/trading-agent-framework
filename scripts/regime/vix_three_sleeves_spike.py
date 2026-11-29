@@ -9,13 +9,20 @@ Run:
   uv run python scripts/regime/vix_three_sleeves_spike.py real    # Sleeve A on real option bars from 2024 (Alpaca)
 """
 
+import contextlib
+import io
 import math
 import sys
+import tempfile
 from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from trading_agent_framework.core.regime import regime_by_session
+from trading_agent_framework.core.regime_scorecard import zigzag
+from trading_agent_framework.utils.helpers import in_market_fall
 
 REPO = Path(__file__).resolve().parents[2]
 CACHE = REPO / "cache" / "regime"
@@ -39,6 +46,14 @@ OPEN_COST, CLOSE_COST = 2 * (5 + 1.00 + 0.10), 2 * (5 + 0.10)  # $ per spread co
 SLIPPAGE, LEVERAGE_FEE = 0.0005, 0.0095
 RSI_ENTRY, RSI_EXIT, MAX_HELD, ATR_STOP = 10, 70, 5, 2.0
 MOMENTUM, VOL_SESSIONS, VOL_MAX = 63, 20, 0.25
+
+# Combined portfolio and scoring
+WEIGHTS = (0.4, 0.3, 0.3)
+KILL_ON, KILL_OFF = -0.10, -0.05
+FALL, BEFORE, AFTER = 0.08, 20, 63
+SLEEVES = ("A1", "A2", "B1", "B2", "B1-SSO", "B2-SSO", "C1", "C2")
+COMBOS = {"P": (("A1", "B1", "C1"), False), "P+K": (("A1", "B1", "C1"), True), "R": (("A2", "B2", "C2"), False), "R+K": (("A2", "B2", "C2"), True)}
+RUN_DONE = CACHE / "three_sleeves_run.done"
 
 
 def load() -> pd.DataFrame:
@@ -348,6 +363,255 @@ def sleeve_c(df: pd.DataFrame, variant: str):
     return counts
 
 
+def sleeve(df: pd.DataFrame, name: str, k_atm: float, skew: float):
+    """The generator of one named sleeve row."""
+    if name.startswith("A"):
+        return sleeve_a(df, name, k_atm, skew)
+    return sleeve_b(df, name) if name.startswith("B") else sleeve_c(df, name)
+
+
+def kill_states(equity: pd.Series) -> pd.Series:
+    """Per close, whether the kill switch is on: from -10% below the running high until back above -5%."""
+    on, states = False, []
+    for drawdown in equity / equity.cummax() - 1:
+        on = drawdown <= KILL_ON if not on else drawdown <= KILL_OFF
+        states.append(bool(on))
+    return pd.Series(states, index=equity.index)
+
+
+def combined(df: pd.DataFrame, variants: tuple[str, str, str], kill: bool, k_atm: float, skew: float) -> pd.DataFrame:
+    """40/30/30 of three sleeves run in lockstep, reset monthly; with `kill`, every sleeve halves after -10%."""
+    gens = [sleeve(df, v, k_atm, skew) for v in variants]
+    rows = [next(g) for g in gens]
+    values, total, high, half, previous_month, out = list(WEIGHTS), 1.0, 1.0, False, None, []
+    while True:
+        day = rows[0][0]
+        if previous_month is not None and day.month != previous_month:
+            moved = [abs(w * sum(values) - v) for w, v in zip(WEIGHTS, values, strict=True)]
+            equity = sum(values) - SLIPPAGE * (moved[1] + moved[2])
+            values = [w * equity for w in WEIGHTS]
+        previous_month = day.month
+        values = [v * (1 + row[1]) for v, row in zip(values, rows, strict=True)]
+        now = sum(values)
+        exposure = sum(v * row[2] for v, row in zip(values, rows, strict=True)) / now
+        out.append((day, now / total - 1, exposure, half))
+        total, high = now, max(high, now)
+        if kill:
+            drawdown = total / high - 1
+            half = drawdown <= KILL_ON if not half else drawdown <= KILL_OFF
+        scale = 0.5 if half else 1.0
+        try:
+            rows = [g.send(scale) for g in gens]
+        except StopIteration:
+            break
+    frame = pd.DataFrame([r[1:] for r in out], index=[r[0] for r in out], columns=["ret", "exposure", "half"])
+    return frame
+
+
+def metrics(r: pd.Series) -> dict[str, float]:
+    """Total, CAGR, max DD, Sharpe (no risk-free) and worst calendar year of a daily return series."""
+    level = (1 + r).cumprod()
+    years = (r.index[-1] - r.index[0]).days / 365.25
+    yearly = (1 + r).groupby([d.year for d in r.index]).prod() - 1
+    return {
+        "total": level.iloc[-1] - 1,
+        "cagr": level.iloc[-1] ** (1 / years) - 1,
+        "mdd": (level / level.cummax().clip(lower=1) - 1).min(),
+        "sharpe": r.mean() / r.std() * np.sqrt(252),
+        "worst_year": yearly.min(),
+        "worst_year_at": int(yearly.idxmin()),
+    }
+
+
+def a_line(row: pd.DataFrame, spy_ret: pd.Series, cash_ret: pd.Series) -> pd.Series:
+    """The constant SPY / T-bill mix with the row's average SPY-equivalent exposure."""
+    w = row.exposure.mean()
+    return w * spy_ret + (1 - w) * cash_ret
+
+
+def windows(spy: pd.Series) -> list[dict]:
+    """The 8% SPY falls, each widened to 20 sessions before its peak and 63 after its low, overlaps merged."""
+    days = list(spy.index)
+    spans = []
+    for episode in zigzag(days, list(spy.to_numpy()), FALL):
+        start, end = max(days.index(episode.peak) - BEFORE, 0), min(days.index(episode.trough) + AFTER, len(days) - 1)
+        if spans and start <= spans[-1][1]:
+            spans[-1] = [spans[-1][0], max(end, spans[-1][1]), spans[-1][2]]
+        else:
+            spans.append([start, end, days.index(episode.peak)])
+    out = []
+    for start, end, peak in spans:
+        trough = start + int(np.argmin(spy.to_numpy()[start : end + 1]))
+        out.append({"start": days[start], "peak": days[peak], "trough": days[trough], "end": days[end], "scored": trough + AFTER < len(days)})
+    return out
+
+
+def _span(ret: pd.Series, first: date, last: date) -> tuple[float, float]:
+    """(compound return, max drawdown) over the sessions after `first` up to `last`, from a start level of 1."""
+    level = (1 + ret[(ret.index > first) & (ret.index <= last)]).cumprod()
+    return float(level.iloc[-1] - 1), float((level / level.cummax().clip(lower=1) - 1).min())
+
+
+def score(ret: pd.Series, spy_ret: pd.Series, wins: list[dict]) -> dict:
+    """Per window: return, drawdown and rebound capture vs SPY; the windows won and the calm-period return."""
+    days = list(ret.index)
+    per_window, won, rebounds = [], 0, []
+    inside = pd.Series(False, index=ret.index)
+    for w in wins:
+        inside[(inside.index > w["start"]) & (inside.index <= w["end"])] = True
+        r, mdd = _span(ret, w["start"], w["end"])
+        spy_r, spy_mdd = _span(spy_ret, w["start"], w["end"])
+        rebound = None
+        if w["scored"]:
+            after = days[days.index(w["trough"]) + AFTER]
+            spy_after = _span(spy_ret, w["trough"], after)[0]
+            rebound = _span(ret, w["trough"], after)[0] / spy_after if spy_after > 0 else float("nan")
+            rebounds.append(rebound)
+            won += r > spy_r and mdd > spy_mdd
+        per_window.append({"window": w, "ret": r, "mdd": mdd, "spy_ret": spy_r, "spy_mdd": spy_mdd, "rebound": rebound})
+    scored = sum(w["scored"] for w in wins)
+    return {
+        "windows": per_window,
+        "won": int(won),
+        "needed": math.ceil(2 / 3 * scored),
+        "scored": scored,
+        "median_rebound": float(np.nanmedian(rebounds)) if rebounds else float("nan"),
+        "calm": float((1 + ret[~inside]).prod() - 1),
+        "spy_calm": float((1 + spy_ret[~inside]).prod() - 1),
+    }
+
+
+def go(result: dict, total: float, a_total: float) -> bool:
+    """The bar: enough windows won, median rebound capture at least half, and more return than the A line."""
+    return result["won"] >= result["needed"] and result["median_rebound"] >= 0.5 and total > a_total
+
+
+def regime_report(df: pd.DataFrame, wins: list[dict]) -> dict:
+    """The paper's regime beside the framework's regime and `market_fall`, per window, and the 'enough' verdict."""
+    days = list(df.index)
+    first_vix3m = df.VIX3M.first_valid_index()
+    base = df.loc[first_vix3m:]
+    sessions = list(base.index)
+    states = [regime(v, v3) for v, v3 in zip(base.VIX, base.VIX3M, strict=True)]
+    paper = pd.Series([s == "STRESS" for s in states], index=sessions)
+    readings = regime_by_session(sessions, list(base.SPY), list(base.VIX), list(base.VIX3M))
+    # the reading of session j uses closes up to j - 1: shifted back one session to compare at the same close
+    framework = pd.Series({sessions[j - 1]: readings[sessions[j]].regime == -1 for j in range(1, len(sessions)) if sessions[j] in readings})
+    first_vixy = base.index.get_loc(base.VIXY.first_valid_index())
+    vix, vix3m, vixy = base.VIX.to_numpy(), base.VIX3M.to_numpy(), base.VIXY.to_numpy()
+    fall = pd.Series({sessions[j]: in_market_fall(vix[j - 249 : j + 1], vix3m[j - 249 : j + 1], vixy[j - 249 : j + 1]) for j in range(first_vixy + 250, len(sessions))})
+    signals = {"paper STRESS": paper, "framework bearish": framework, "market_fall": fall}
+
+    spy = df.SPY
+    table = []
+    for w in wins:
+        row = {"peak": w["peak"], "trough": w["trough"]}
+        peak_i, trough_i, end_i = days.index(w["peak"]), days.index(w["trough"]), days.index(w["end"])
+        for name, flag in signals.items():
+            if w["peak"] not in flag.index or w["end"] not in flag.index:
+                row[name] = None
+                continue
+            on = [i for i in range(peak_i + 1, trough_i + 1) if flag.get(days[i], False)]
+            after = [i for i in range(trough_i, end_i + 1) if flag.get(days[i], False)]
+            row[name] = {
+                "first": on[0] - peak_i if on else trough_i - peak_i + 1,
+                "first_spy": spy.iloc[on[0]] / spy.iloc[peak_i] - 1 if on else None,
+                "never": not on,
+                "last": after[-1] - trough_i if after else 0,
+                "last_spy": spy.iloc[after[-1]] / spy.iloc[trough_i] - 1 if after else 0.0,
+            }
+        table.append(row)
+    both = [r for r in table if all(r[name] for name in signals)]
+    medians = {name: {k: float(np.median([r[name][k] for r in both])) for k in ("first", "last")} for name in signals} if both else {}
+    enough = bool(both) and medians["paper STRESS"]["first"] <= medians["framework bearish"]["first"] and medians["paper STRESS"]["last"] <= medians["framework bearish"]["last"]
+    run = [s for s in sessions if s >= START]
+    run_states = [states[sessions.index(s)] for s in run]
+    flips = sum(a != b for a, b in zip(run_states[:-1], run_states[1:], strict=True))
+    return {
+        "shares": {s: run_states.count(s) / len(run_states) for s in ("CALM", "ELEVATED", "STRESS")},
+        "flips_per_year": flips / ((run[-1] - run[0]).days / 365.25),
+        "table": table,
+        "compared": len(both),
+        "medians": medians,
+        "enough": enough,
+    }
+
+
+def _pct(x: float | None) -> str:
+    return "n/a" if x is None or x != x else f"{x * 100:+.1f}%"
+
+
+def run_mode() -> None:
+    """Every row on 2008 to the last session, once: full period, windows, GO per row, regime report."""
+    if RUN_DONE.exists():
+        sys.exit(f"already run ({RUN_DONE}); the rules are frozen")
+    if K_ATM is None or SKEW is None:
+        sys.exit("run `anchor` first and set K_ATM and SKEW")
+    df = load()
+    rows, counts = {}, {}
+    for name in SLEEVES:
+        rows[name], counts[name] = drive(sleeve(df, name, K_ATM, SKEW))
+    for name, (variants, kill) in COMBOS.items():
+        rows[name] = combined(df, variants, kill, K_ATM, SKEW)
+    index = rows["A1"].index
+    spy_ret = df.SPY.pct_change().reindex(index)
+    spy_ret.iloc[0] = 0.0
+    cash_ret = (df.IRX.shift(1) / 100 / 252).reindex(index)
+    cash_ret.iloc[0] = 0.0
+    spy = df.SPY.reindex(index)
+    wins = windows(spy)
+    last = index[-1]
+    print(f"run {index[0]} -> {last}: {len(wins)} windows, {sum(w['scored'] for w in wins)} scored; K_ATM {K_ATM} SKEW {SKEW}")
+
+    results = {}
+    print("\n== full period ==")
+    print(f"{'row':10}{'total':>10}{'CAGR':>8}{'maxDD':>8}{'Sharpe':>8}{'worst yr':>16}{'expo':>7}{'A total':>10}{'A maxDD':>9}")
+    for name, ret in [("SPY", spy_ret), ("T-bills", cash_ret)] + [(n, r.ret) for n, r in rows.items()]:
+        m = metrics(ret)
+        extra = ""
+        if name in rows:
+            line = metrics(a_line(rows[name], spy_ret, cash_ret))
+            results[name] = {"score": score(ret, spy_ret, wins), "m": m, "a": line}
+            extra = f"{rows[name].exposure.mean():>7.2f}{_pct(line['total']):>10}{_pct(line['mdd']):>9}"
+        print(f"{name:10}{_pct(m['total']):>10}{_pct(m['cagr']):>8}{_pct(m['mdd']):>8}{m['sharpe']:>8.2f}{_pct(m['worst_year']) + ' (' + str(m['worst_year_at']) + ')':>16}{extra}")
+
+    print("\n== bar ==")
+    for name, r in results.items():
+        s = r["score"]
+        verdict = go(s, r["m"]["total"], r["a"]["total"])
+        line = f"{name:10} won {s['won']}/{s['scored']} (need {s['needed']}), median rebound {s['median_rebound']:.0%}"
+        line += f", vs A line {_pct(r['m']['total'] - r['a']['total'])}, calm {_pct(s['calm'])} (SPY {_pct(s['spy_calm'])})"
+        print(f"{line} -> {'GO' if verdict else 'NO'}")
+
+    print("\n== windows: return / max DD inside, rebound capture 63 sessions after the low ==")
+    for j, w in enumerate(wins):
+        first = results["A1"]["score"]["windows"][j]
+        print(f"\n{w['start']} .. {w['end']} (peak {w['peak']}, low {w['trough']}){'' if w['scored'] else ' NOT SCORED'}: SPY {_pct(first['spy_ret'])} / {_pct(first['spy_mdd'])}")
+        for name, r in results.items():
+            x = r["score"]["windows"][j]
+            capture = "n/a" if x["rebound"] is None else f"{x['rebound']:.0%}"
+            print(f"  {name:10}{_pct(x['ret']):>9}{_pct(x['mdd']):>9}{capture:>8}{'  won' if w['scored'] and x['ret'] > x['spy_ret'] and x['mdd'] > x['spy_mdd'] else ''}")
+
+    print("\n== trade counts ==")
+    for name, c in counts.items():
+        print(f"{name:10}{c}")
+    for name in ("P+K", "R+K"):
+        print(f"{name:10}sessions at half size: {int(rows[name].half.sum())} of {len(rows[name])}")
+
+    report = regime_report(df, wins)
+    print("\n== regime ==")
+    print({k: f"{v:.0%}" for k, v in report["shares"].items()}, f"flips per year {report['flips_per_year']:.1f}")
+    for row in report["table"]:
+        cells = []
+        for name in ("paper STRESS", "framework bearish", "market_fall"):
+            x = row[name]
+            cells.append(f"{name}: n/a" if x is None else f"{name}: in +{x['first']}s ({'never' if x['never'] else _pct(x['first_spy'])}), out +{x['last']}s ({_pct(x['last_spy'])})")
+        print(f"peak {row['peak']} low {row['trough']} | " + " | ".join(cells))
+    print(f"compared windows: {report['compared']}; medians (sessions): {report['medians']}")
+    print(f"paper regime enough: {'YES' if report['enough'] else 'NO'}")
+    RUN_DONE.write_text(f"run through {last}\n")
+
+
 def check_frame(spy: list[float], vix: float | list[float] = 20.0, vix3m: float | list[float] = 23.0) -> pd.DataFrame:
     """A synthetic daily frame: every ETF follows `spy`, opens equal the previous close, IRX is 4%."""
     n = len(spy)
@@ -489,6 +753,64 @@ def check_sleeve_c() -> None:
     assert abs((1 + stressed.ret).prod() - (1 + 0.04 / 252) ** 299) < 1e-12
 
 
+def check_kill_switch() -> None:
+    """On at -10% from the high, off only once the drawdown is back under 5%."""
+    equity = pd.Series([100, 90.1, 89.9, 91, 94, 95.1])
+    assert list(kill_states(equity)) == [False, False, True, True, True, False]
+
+
+def falls_path(tail: int) -> pd.Series:
+    """Two 10% falls 30 sessions apart, then `tail` flat sessions."""
+    drop, up = [100 - 2 * i for i in range(1, 6)], [90 + 2 * i for i in range(1, 6)]
+    values = [100.0] * 100 + drop + up + [100.0] * 20 + drop + up + [100.0] * tail
+    return check_frame(values).SPY
+
+
+def check_windows_and_score() -> None:
+    """Close falls merge into one window; an unfinished one is reported, not scored; a SPY copy never wins."""
+    spy = falls_path(200)
+    wins = windows(spy)
+    assert len(wins) == 1 and wins[0]["scored"], wins
+    rets = spy.pct_change().fillna(0)
+    result = score(rets, rets, wins)
+    assert result["won"] == 0 and result["median_rebound"] == 1.0 and result["needed"] == 1, result
+
+    short = falls_path(10)
+    wins = windows(short)
+    assert not wins[0]["scored"]
+    rets = short.pct_change().fillna(0)
+    assert score(rets, rets, wins)["needed"] == 0
+
+
+def check_combined_never_trading() -> None:
+    """With no sleeve ever trading, the combined portfolio is T-bills."""
+    flat = check_frame([500.0] * 300, vix=40.0, vix3m=35.0)
+    for kill in (False, True):
+        out = combined(flat, ("A1", "B1", "C1"), kill, 0.9, -1.0)
+        assert abs((1 + out.ret).prod() - (1 + 0.04 / 252) ** 299) < 1e-9
+
+
+def check_run_smoke() -> None:
+    """`run_mode` end to end on 1300 synthetic sessions with falls: it must not crash after the guard-free rows."""
+    n = 1300
+    rng = np.random.default_rng(1)
+    path = 300 * np.cumprod(1 + rng.normal(0.0005, 0.012, n))
+    path[600:625] *= np.linspace(1, 0.82, 25)
+    path[625:] *= 0.82
+    vix = np.clip(18 + rng.normal(0, 3, n).cumsum() % 20, 12, 45)
+    frame = check_frame(list(path), list(vix), list(vix * rng.uniform(0.95, 1.15, n)))
+    saved = {k: globals()[k] for k in ("load", "K_ATM", "SKEW", "RUN_DONE")}
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
+        globals().update(load=lambda: frame, K_ATM=0.9, SKEW=-1.0, RUN_DONE=Path(tmp) / "done")
+        try:
+            run_mode()
+            assert globals()["RUN_DONE"].exists()
+        finally:
+            globals().update(saved)
+    text = out.getvalue()
+    assert "== bar ==" in text and "paper regime enough" in text and "R+K" in text
+
+
 def check() -> None:
     """Every self-check, no network."""
     check_regime()
@@ -500,6 +822,10 @@ def check() -> None:
     check_held_return()
     check_sleeve_b()
     check_sleeve_c()
+    check_kill_switch()
+    check_windows_and_score()
+    check_combined_never_trading()
+    check_run_smoke()
     print("check ok")
 
 
@@ -508,6 +834,8 @@ def main() -> None:
     mode = sys.argv[1] if len(sys.argv) > 1 else "check"
     if mode == "check":
         check()
+    elif mode == "run":
+        run_mode()
     else:
         sys.exit(f"unknown mode {mode}")
 
