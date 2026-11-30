@@ -53,15 +53,15 @@ def load_pool() -> dict[str, pd.DataFrame]:
     return frames
 
 
-def sessions(frames: dict[str, pd.DataFrame]) -> list[date]:
-    """SPY's session dates over the spike window (plus the 63-session lookback before it for the ranking)."""
-    return [stamp.date() for stamp in frames["SPY"].index]
+def sessions(spy: pd.DataFrame) -> list[date]:
+    """Every session date of SPY's cached bars (the ranking needs the ones before START)."""
+    return [stamp.date() for stamp in spy.index]
 
 
 def build_universe() -> None:
     """Rank every month from START to END and save {"YYYY-MM": [symbols, best first]}."""
     frames = load_pool()
-    days = sessions(frames)
+    days = sessions(frames["SPY"])
     months = sorted({f"{d:%Y-%m}" for d in days if START <= d <= END})
     lists = monthly_lists({s: f for s, f in frames.items() if s != "SPY"}, days, months, min_price=MIN_PRICE, min_dollar_volume=MIN_DOLLAR_VOLUME, top_n=TOP_N)
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -115,7 +115,7 @@ def fetch_day(client: StockHistoricalDataClient, day: date, symbols: list[str], 
 def fetch_bars() -> None:
     """Fetch every session not cached yet, oldest first."""
     universe = json.loads(UNIVERSE.read_text())
-    days = [d for d in sessions({"SPY": parse_yahoo_frame(pd.read_parquet(POOL / "SPY.parquet"))}) if START <= d <= END]
+    days = [d for d in sessions(parse_yahoo_frame(pd.read_parquet(POOL / "SPY.parquet"))) if START <= d <= END]
     env = dotenv_values(ENV_FILE)
     client = StockHistoricalDataClient(env["ALPACA_DATA_API_KEY"], env["ALPACA_DATA_API_SECRET"])
     BARS.mkdir(parents=True, exist_ok=True)

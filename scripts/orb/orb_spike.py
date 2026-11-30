@@ -12,6 +12,7 @@ import json
 import math
 import pickle
 import sys
+from bisect import bisect_right
 from collections import deque
 from dataclasses import dataclass
 from datetime import date
@@ -56,7 +57,8 @@ class Candidate:
 class Daily:
     """One symbol's Yahoo daily bars: adjusted OHLC, raw-to-adjusted ratio, adjusted ATR(14), traded close."""
 
-    dates: dict[date, int]
+    dates: dict[date, int]  # session -> row
+    days: list[date]  # row -> session
     open: np.ndarray
     high: np.ndarray
     low: np.ndarray
@@ -80,6 +82,7 @@ def load_daily(symbols: set[str]) -> dict[str, Daily]:
         true_range = pd.concat([f["high"] - f["low"], (f["high"] - prev).abs(), (f["low"] - prev).abs()], axis=1).max(axis=1)
         out[symbol] = Daily(
             dates={stamp.date(): i for i, stamp in enumerate(f.index)},
+            days=[stamp.date() for stamp in f.index],
             open=f["open"].to_numpy(float),
             high=f["high"].to_numpy(float),
             low=f["low"].to_numpy(float),
@@ -208,9 +211,8 @@ def simulate(cands: dict[date, list[Candidate]], daily: dict[str, Daily], k: flo
                 continue
             cash -= shares * fill + float(FEES.fees(buy_shares=Decimal(shares), sell_shares=Decimal(0), buy_value=Decimal(0), sell_value=Decimal(0)).buy)
             t, exit_adj, entry_adj = trade_path(d, j, cand, k)
-            exit_day = next(day_ for day_, i in d.dates.items() if i == t)
             risk = k * cand.atr * d.ratio[j] / entry_adj
-            held.append(Position(cand.symbol, shares, fill, entry_adj, exit_day, exit_adj, (exit_adj / entry_adj - 1) / risk))
+            held.append(Position(cand.symbol, shares, fill, entry_adj, d.days[t], exit_adj, (exit_adj / entry_adj - 1) / risk))
         value = 0.0
         for p in list(held):
             d = daily[p.symbol]
@@ -220,7 +222,7 @@ def simulate(cands: dict[date, list[Candidate]], daily: dict[str, Daily], k: flo
                 held.remove(p)
                 closed.append(p)
             else:
-                i = max((i for day_, i in d.dates.items() if day_ <= day), default=None) if day not in d.dates else d.dates[day]
+                i = bisect_right(d.days, day) - 1  # the last bar at or before `day` (halts)
                 value += p.shares * p.cost / (1 + slip) * d.close[i] / p.entry_adj
         equity = cash + value
         curve[day] = equity
@@ -262,8 +264,9 @@ def main() -> None:
         for slip in (0.0010, 0.0020):
             curve, trades = simulate(cands, daily, k, slip, *WINDOWS["development"])
             print(report(f"development k={k:g} {slip * 1e4:.0f}bps", curve, trades, spy))
-            if slip == 0.0020 and (best is None or stats(curve)["cagr"] > best[1]):
-                best = (k, stats(curve)["cagr"])
+            cagr = stats(curve)["cagr"]
+            if slip == 0.0020 and (best is None or cagr > best[1]):
+                best = (k, cagr)
     assert best is not None
     k = best[0]
     print(f"\nchosen on development at 20 bps: k={k:g}\n\n{header}")
@@ -286,7 +289,7 @@ def self_check() -> None:
     flat = np.ones(6)
 
     def bars(o: list[float], h: list[float], low: list[float], c: list[float]) -> Daily:
-        return Daily({d: i for i, d in enumerate(days)}, np.array(o), np.array(h), np.array(low), np.array(c), flat, flat, flat * 20)
+        return Daily({d: i for i, d in enumerate(days)}, days, np.array(o), np.array(h), np.array(low), np.array(c), flat, flat, flat * 20)
 
     cand = Candidate("X", 2.0, 10.0, 1.0, 10.0, pre_low=9.8, post_low=9.9)
     # Rises to 14, then gaps under the raised stop (14 - 2 = 12): exit at the 11 open.
