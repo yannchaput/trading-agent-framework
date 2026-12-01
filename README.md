@@ -6,13 +6,13 @@ A trading agent harness managing runtime, the broker layer, agent layer, memory 
 
 | Goal | Commands |
 | --- | --- |
-| Sync dependencies | `uv sync` for core and `uv sync --extra dashboard` for dependencies like 'dashboard' |
+| Sync dependencies | `uv sync` installs the core only (no strategies); `uv sync --all-packages --extra dashboard` also installs the optional `trading-agent-strategies` package (`packages/strategies/`) and the dashboard. Strategies are found through entry points, so `agent` needs that package installed; a later plain `uv run ...` keeps it |
 | Upgrade dependencies | `uv lock --upgrade` then `uv sync` to install them in .venv. |
 | Upgrade uv | `uv self update` |
 | To package and distribute | `uv build` |
 | Run a strategy | `uv run agent <strategy_name> <trading_mode>` (backtesting only: `--window <PredefinedWindow value>`, e.g. `uv run agent --window 2y_latest bull_bear backtesting`, replaces the strategy's default window) or `uv run poe <script_name>` where script name is defined in `pyproject.tom` |
 | Run the dashboard | `uv run dashboard` or `uv run poe dashboard` |
-| Run a batch | `uv run batch-universe` or `uv run poe batch-universe` |
+| Run a batch | `uv run batch-universe` or `uv run poe batch-universe` (needs the strategies package installed) |
 | Run the ruff linter | `uv run ruff check` |
 | Run unit tests | `uv run pytest` |
 | Run code coverage and view the report | `coverage run -m pytest` and `coverage report` |

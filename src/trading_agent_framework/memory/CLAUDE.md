@@ -1,6 +1,6 @@
 # memory/ -- agent memory (SQLite)
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/` or `docs/`.
+> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
 
 ## Architecture
 

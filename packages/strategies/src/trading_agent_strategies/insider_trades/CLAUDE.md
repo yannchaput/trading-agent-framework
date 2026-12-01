@@ -1,6 +1,6 @@
-# strategies/insider_trades/ -- Form 4 insider trades of a fixed watchlist
+# insider_trades/ -- Form 4 insider trades of a fixed watchlist
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/` or `docs/`.
+> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
 
 ## Architecture
 

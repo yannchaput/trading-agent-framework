@@ -1,10 +1,10 @@
-# strategies/sector_pods/ -- five sector pods, a risk manager and a portfolio manager
+# sector_pods/ -- five sector pods, a risk manager and a portfolio manager
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/` or `docs/`. Design: `docs/superpowers/specs/2026-11-09-sector-pods-design.md`; plan: `docs/superpowers/plans/2026-11-09-sector-pods.md`. Inspired by lumibot's Citadel sector pods example; not affiliated with Citadel.
+> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`). Design: `docs/superpowers/specs/2026-11-09-sector-pods-design.md`; plan: `docs/superpowers/plans/2026-11-09-sector-pods.md`. Inspired by lumibot's Citadel sector pods example; not affiliated with Citadel.
 
 ## Architecture
 
-`SectorPodsStrategy` (`agent_sector_pods.py`, registered as `Strategies.SECTOR_PODS`, `"sector_pods"`) rebalances 27 sector ETFs once a week (Tuesday 12:00 ET, `sleeptime = "1D"`; every other session returns at once, and a Tuesday already completed is not run again after a restart). The weekly flow is one LangGraph graph (`graph.py`, class `SectorPodsReview`: the code nodes are its methods) built once in `initialize`, over the plumbing of `agents/graph.py` (`AgentNode`, `merge_dicts`; the recorder is `agents/submit.py`'s `NodeRecorder`):
+`SectorPodsStrategy` (`agent_sector_pods.py`, registered as the `"sector_pods"` entry point) rebalances 27 sector ETFs once a week (Tuesday 12:00 ET, `sleeptime = "1D"`; every other session returns at once, and a Tuesday already completed is not run again after a restart). The weekly flow is one LangGraph graph (`graph.py`, class `SectorPodsReview`: the code nodes are its methods) built once in `initialize`, over the plumbing of `agents/graph.py` (`AgentNode`, `merge_dicts`; the recorder is `agents/submit.py`'s `NodeRecorder`):
 
 ```
 START -> load_previous -> market_facts -> tech_pod ---------\

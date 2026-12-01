@@ -1,10 +1,10 @@
-# strategies/news_builtin/ -- news_binary LLM agent
+# news_builtin/ -- news_binary LLM agent
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/` or `docs/`.
+> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
 
 ## Architecture
 
-- `news_builtin/` (`NewsBinaryStrategy` in `agent_news_binary.py`, registered as `"news_binary"` in `utils/strategy_factory.py`: an LLM agent built from `PrebuiltTools.all(self)` + `news_tools(self)`; system prompt is inline in `agent_news_binary.py`, grounding logic in `grounding.py`).
+- `news_builtin/` (`NewsBinaryStrategy` in `agent_news_binary.py`, registered as the `"news_binary"` entry point (`builders.py`): an LLM agent built from `PrebuiltTools.all(self)` + `news_tools(self)`; system prompt is inline in `agent_news_binary.py`, grounding logic in `grounding.py`).
 
 ## Gotchas
 

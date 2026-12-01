@@ -1,6 +1,6 @@
-# strategies/ray_dalio/ -- ray_dalio leveraged ETF team
+# ray_dalio/ -- ray_dalio leveraged ETF team
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/` or `docs/`.
+> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
 
 An LLM team (growth, inflation and debt/liquidity analysts, a thoughtful-disagreement round whose basket plain code trades) that holds at least three leveraged ETFs (or SHV) once a session. Adapted from LumiBot's `ai_trading_team_ray_dalio_idea_meritocracy_leveraged.py` (MIT, commit `38e23c72248dd1555387b1487ca7b676ef6e95ca`) with this framework's tool names; not affiliated with Ray Dalio or Bridgewater. Specs: `docs/superpowers/specs/2026-11-20-ray-dalio-meritocracy-design.md` and `2026-11-22-ray-dalio-code-executes-basket-design.md` (the trader agent was replaced by code); plans: the matching files in `docs/superpowers/plans/`. Registered as `"ray_dalio"`.
 
