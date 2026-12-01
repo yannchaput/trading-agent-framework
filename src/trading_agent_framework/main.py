@@ -16,7 +16,7 @@ from trading_agent_framework.brokers.factory import build_broker
 from trading_agent_framework.config import find_project_root, load_strategy_env
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TradingMode
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
-from trading_agent_framework.utils.strategy_factory import Strategies, build_strategy
+from trading_agent_framework.utils.strategy_factory import NO_STRATEGIES_MESSAGE, available_strategies, build_strategy
 
 
 def _refuse_tastytrade_sandbox() -> None:
@@ -30,13 +30,13 @@ def _refuse_tastytrade_sandbox() -> None:
         )
 
 
-def _run_strategy(console: Console, trading_mode: TradingMode, strategy: Strategies, window: PredefinedWindow | None = None) -> None:
+def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, window: PredefinedWindow | None = None) -> None:
     """Load and run the selected strategy.
 
     Args:
         console (Console): the standard output
         trading_mode (TradingMode): the trading mode.
-        strategy (Strategies): the strategy to run
+        strategy (str): the name of the strategy to run
         window (PredefinedWindow | None): backtest window replacing the strategy's default; only valid in backtesting mode.
 
     Returns:
@@ -45,7 +45,7 @@ def _run_strategy(console: Console, trading_mode: TradingMode, strategy: Strateg
     if window is not None and trading_mode is not TradingMode.BACKTESTING:
         console.print(f"--window only applies in backtesting mode, not {trading_mode.value}", style="bold red")
         raise SystemExit(1)
-    strategy_name = strategy.value
+    strategy_name = strategy
     console.print(f"Running strategy: [bold cyan2]{strategy_name}[/bold cyan2] in [bold dark_red]{trading_mode.value}[/bold dark_red] mode")
 
     project_root = find_project_root()
@@ -93,10 +93,14 @@ def main() -> None:
     )
     console.print(banner, "\n")
 
+    if not available_strategies():
+        console.print(f"Error: {NO_STRATEGIES_MESSAGE}", style="bold red")
+        raise SystemExit(1)
+
     def print_available_strategies():
-        """Print the available strategies from the Strategies enum."""
-        for name in Strategies:
-            console.print(f"  - {name.value}", style="white")
+        """Print the installed strategies, found through the entry points."""
+        for name in sorted(available_strategies()):
+            console.print(f"  - {name}", style="white")
 
     def print_available_trading_modes():
         """Print the available trading modes from the TradingMode enum."""
@@ -121,13 +125,12 @@ def main() -> None:
         raise SystemExit(1)
 
     # Check if the provided strategy name is valid
-    try:
-        strategy = Strategies(args.strategy)
-    except ValueError:
-        console.print(f"Invalid strategy name: {args.strategy}", style="bold red")
+    strategy = args.strategy
+    if strategy not in available_strategies():
+        console.print(f"Invalid strategy name: {strategy}", style="bold red")
         console.print("Available strategies:", style="bold yellow")
         print_available_strategies()
-        raise SystemExit(1) from None
+        raise SystemExit(1)
 
     # check if the provided trading mode is valid
     trading_mode = args.trading_mode

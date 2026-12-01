@@ -9,6 +9,20 @@ dependencies = ["trading-agent-framework"]
 batch-universe = "trading_agent_strategies.common.batch_us_stock_universe:main"
 bull-bear-scores = "trading_agent_strategies.bull_bear.batch.scores_cli:main"
 
+[project.entry-points."trading_agent_framework.strategies"]
+bill_ackman = "trading_agent_strategies.builders:build_bill_ackman"
+bull_bear = "trading_agent_strategies.builders:build_bull_bear"
+congress_trades = "trading_agent_strategies.builders:build_congress_trades"
+cross_momentum = "trading_agent_strategies.builders:build_cross_momentum"
+earnings_drift = "trading_agent_strategies.builders:build_earnings_drift"
+earnings_drift_baseline = "trading_agent_strategies.builders:build_earnings_drift_baseline"
+fallout_defensive_swing = "trading_agent_strategies.builders:build_fallout_defensive_swing"
+insider_trades = "trading_agent_strategies.builders:build_insider_trades"
+news_binary = "trading_agent_strategies.builders:build_news_binary"
+ray_dalio = "trading_agent_strategies.builders:build_ray_dalio"
+sector_pods = "trading_agent_strategies.builders:build_sector_pods"
+vwap_pullback_continuation = "trading_agent_strategies.builders:build_vwap_pullback_continuation"
+
 [tool.uv.sources]
 trading-agent-framework = { workspace = true }
 
