@@ -46,6 +46,9 @@ packages = ["src/trading_agent_framework"]
 [tool.uv]
 default-groups = ["dev"]
 
+[tool.uv.workspace]
+members = ["packages/*"]
+
 [dependency-groups]
 dev = [
     "pyright>=1.1.414",
@@ -60,7 +63,7 @@ dev = [
 [tool.ruff]
 line-length = 200
 target-version = "py314"
-src = ["src", "tests"]
+src = ["src", "packages/strategies/src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "D"] # D: Enables all pydocstyle rules
@@ -74,12 +77,12 @@ convention = "google" # Options: "google", "numpy", or "pep257"
 
 
 [tool.interrogate]
-paths = ["src"]
+paths = ["src", "packages/strategies/src"]
 exclude = ["scripts", "tests", ".claude"]
 fail-under = 80
 
 [tool.pyright]
-include = ["src"]
+include = ["src", "packages/strategies/src"]
 typeCheckingMode = "standard"
 pythonVersion = "3.14"
 
@@ -92,7 +95,7 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["src"]
+source = ["src", "packages/strategies/src"]
 branch = true
 
 [tool.coverage.report]

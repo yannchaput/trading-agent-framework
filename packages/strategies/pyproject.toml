@@ -1,0 +1,16 @@
+[project]
+name = "trading-agent-strategies"
+version = "0.1.3"
+description = "Concrete strategies for trading-agent-framework, discovered by the core through entry points."
+requires-python = ">=3.14"
+dependencies = ["trading-agent-framework"]
+
+[tool.uv.sources]
+trading-agent-framework = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trading_agent_strategies"]
