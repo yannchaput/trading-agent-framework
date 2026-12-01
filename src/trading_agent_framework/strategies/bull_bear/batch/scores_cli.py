@@ -19,6 +19,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import DownloadFn, YahooDailyBars
 from trading_agent_framework.strategies.bull_bear.batch.agent_scores import (
     EMPTY_GROUP,
     HORIZONS,
@@ -30,7 +31,6 @@ from trading_agent_framework.strategies.bull_bear.batch.agent_scores import (
     score_agents,
     scored_reviews,
 )
-from trading_agent_framework.strategies.common.yahoo_daily_bars import DownloadFn, YahooDailyBars
 from trading_agent_framework.utils.errors import YahooDataError
 
 if TYPE_CHECKING:

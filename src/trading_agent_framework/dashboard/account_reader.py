@@ -18,12 +18,12 @@ from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 from dotenv import dotenv_values
 
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import HISTORY_BARS, YahooDailyBars
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
 from trading_agent_framework.brokers.tastytrade.client import TastytradeSession
 from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, TastytradeSettings, find_project_root
 from trading_agent_framework.dashboard import tastytrade_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fee, Fill, ReturnBases, daily_account_pnl, market_day
-from trading_agent_framework.strategies.common.yahoo_daily_bars import HISTORY_BARS, YahooDailyBars
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError
 

@@ -13,9 +13,9 @@ from datetime import date
 from typing import Protocol
 
 from trading_agent_framework.backtesting.data.yahoo import traded_series
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, UnusableBatch, fetch_usable_batch
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.strategies.common.sessions import completed_bars
-from trading_agent_framework.strategies.common.yahoo_daily_bars import BarsSource, UnusableBatch, fetch_usable_batch
 from trading_agent_framework.utils.errors import BrokerError
 
 HISTORY_BARS = 300  # completed sessions scored: cross_momentum's own window

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from trading_agent_framework.agents import ToolBudget
 from trading_agent_framework.agents.tools import only
 from trading_agent_framework.agents.tools.text import text_tools
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
@@ -40,7 +41,6 @@ from trading_agent_framework.strategies.common.sector_provider import SectorProv
 from trading_agent_framework.strategies.common.sessions import parse_rebalance_time
 from trading_agent_framework.strategies.common.universe_backtest_data import UniverseBacktestData, universe_parameters
 from trading_agent_framework.strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
-from trading_agent_framework.strategies.common.yahoo_daily_bars import BarsSource, YahooDailyBars
 from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError

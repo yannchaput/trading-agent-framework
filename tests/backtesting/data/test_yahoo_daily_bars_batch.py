@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from trading_agent_framework.strategies.common.yahoo_daily_bars import UnusableBatch, fetch_usable_batch
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import UnusableBatch, fetch_usable_batch
 from trading_agent_framework.utils.errors import YahooDataError
 
 TODAY = date(2026, 11, 6)

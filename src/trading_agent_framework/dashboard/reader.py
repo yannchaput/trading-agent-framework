@@ -13,10 +13,10 @@ from typing import Any, cast
 import pandas as pd
 
 from trading_agent_framework.agents.stats_store import llm_stats_db_path
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.dashboard.models import BenchmarkRunRef, MetricSet, Run, RunRef, Settings
 from trading_agent_framework.dashboard.pnl import AverageCostBook, Fill
-from trading_agent_framework.strategies.common.yahoo_daily_bars import BarsSource, YahooDailyBars
 from trading_agent_framework.utils.clock import MARKET_TZ
 
 
