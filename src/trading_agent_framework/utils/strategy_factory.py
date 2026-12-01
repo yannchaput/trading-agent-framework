@@ -3,12 +3,14 @@
 import logging
 from collections.abc import Callable, Mapping
 from enum import StrEnum, auto
+from importlib.metadata import EntryPoint, entry_points
 from typing import Any
 
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
+from trading_agent_framework.utils.errors import ConfigurationError
 from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
@@ -25,7 +27,25 @@ from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
 StrategyBuilder = Callable[[Broker, TradingMode, Mapping[str, Any]], Strategy | None]
 
+STRATEGY_ENTRY_POINT_GROUP = "trading_agent_framework.strategies"
+
 logger = logging.getLogger(__name__)
+
+
+def available_strategies() -> dict[str, EntryPoint]:
+    """Map each installed strategy name to its entry point, importing nothing.
+
+    Returns:
+        dict[str, EntryPoint]: The entry points of the `trading_agent_framework.strategies` group by strategy name.
+
+    Raises:
+        ConfigurationError: A name is registered twice with different targets (the same registration twice is fine).
+    """
+    found: dict[str, EntryPoint] = {}
+    for entry_point in entry_points(group=STRATEGY_ENTRY_POINT_GROUP):
+        if found.setdefault(entry_point.name, entry_point) != entry_point:
+            raise ConfigurationError(f"strategy {entry_point.name!r} is registered twice with different targets: {found[entry_point.name].value} and {entry_point.value}")
+    return found
 
 
 class Strategies(StrEnum):
