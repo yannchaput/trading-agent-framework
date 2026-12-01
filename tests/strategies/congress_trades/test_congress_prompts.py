@@ -4,10 +4,10 @@ import re
 
 import pytest
 
-from trading_agent_framework.strategies.common.trade_desk import TradeDesk
-from trading_agent_framework.strategies.congress_trades import prompts
-from trading_agent_framework.strategies.congress_trades.handoff import HandoffRecorder, submit_tools
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
+from trading_agent_strategies.common.trade_desk import TradeDesk
+from trading_agent_strategies.congress_trades import prompts
+from trading_agent_strategies.congress_trades.handoff import HandoffRecorder, submit_tools
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 SYSTEMS = {
     "researcher": (prompts.researcher_system("Nancy Pelosi"), ["list_filings", "read_filing", "submit_holdings"]),
@@ -30,7 +30,7 @@ def test_the_prompts_only_name_tools_that_really_exist() -> None:
     from trading_agent_framework.agents.tools.account import account_tools
     from trading_agent_framework.agents.tools.market_data import market_data_tools
     from trading_agent_framework.core.strategy import Strategy
-    from trading_agent_framework.strategies.congress_trades.tools.congress import congress_research_tools
+    from trading_agent_strategies.congress_trades.tools.congress import congress_research_tools
 
     strategy = Strategy(FakeBroker(FakeClock(et(2026, 9, 14, 10))))
     real = set(submit_tools(HandoffRecorder(CongressParams())))

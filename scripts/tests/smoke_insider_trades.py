@@ -24,10 +24,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.strategies.insider_trades.form4.classify import label_trades
-from trading_agent_framework.strategies.insider_trades.form4.source import Form4Source
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
 from trading_agent_framework.utils.errors import TradingFrameworkError
+from trading_agent_strategies.insider_trades.form4.classify import label_trades
+from trading_agent_strategies.insider_trades.form4.source import Form4Source
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"

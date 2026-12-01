@@ -5,8 +5,8 @@ import statistics
 
 import pytest
 
-from trading_agent_framework.strategies.common.scoring import MomentumRow, RankedRow, compute_return_from_prices, momentum_inputs, rank, score_stock
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.common.scoring import MomentumRow, RankedRow, compute_return_from_prices, momentum_inputs, rank, score_stock
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 CLOSES = [100.0 + i for i in range(300)]
 VOLUMES = [1e6] * 300

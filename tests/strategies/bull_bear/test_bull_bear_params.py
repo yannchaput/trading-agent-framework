@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
+from trading_agent_strategies.bull_bear.parameters import BullBearParams
 
 
 def test_the_defaults_are_the_specs_and_valid() -> None:

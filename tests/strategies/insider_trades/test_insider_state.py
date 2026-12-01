@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.common.pipeline import PendingTrade
-from trading_agent_framework.strategies.insider_trades.state import InsiderState, StateStore
+from trading_agent_strategies.common.pipeline import PendingTrade
+from trading_agent_strategies.insider_trades.state import InsiderState, StateStore
 
 
 def _note(**changes: object) -> dict[str, object]:

@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.debate_set import DebateStock
-from trading_agent_framework.strategies.bull_bear.fact_sheet import fact_sheet_row
-from trading_agent_framework.strategies.common.scoring import score_stock
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.bull_bear.debate_set import DebateStock
+from trading_agent_strategies.bull_bear.fact_sheet import fact_sheet_row
+from trading_agent_strategies.common.scoring import score_stock
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 
 def _stock(closes: list[float]) -> DebateStock:

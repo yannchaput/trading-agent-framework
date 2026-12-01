@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from trading_agent_framework.memory.tools import agent_call_context
-from trading_agent_framework.strategies.news_builtin.grounding import require_search_news_before
+from trading_agent_strategies.news_builtin.grounding import require_search_news_before
 
 
 def _fake_tool(name: str, calls: list[str], result: dict[str, Any] | None = None) -> Any:

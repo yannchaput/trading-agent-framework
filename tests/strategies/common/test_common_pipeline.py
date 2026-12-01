@@ -8,10 +8,10 @@ from typing import Any, ClassVar, cast
 import pytest
 from tests.fakes import et
 
-from trading_agent_framework.strategies.common.handoff import OrderView
-from trading_agent_framework.strategies.common.pipeline import PendingTrade, ReviewPipeline, RunOutcome, StageAbandoned, decode_pending, valid_pending
-from trading_agent_framework.strategies.common.trade_desk import Audit, Shortfall
 from trading_agent_framework.utils.errors import BacktestError, BrokerError
+from trading_agent_strategies.common.handoff import OrderView
+from trading_agent_strategies.common.pipeline import PendingTrade, ReviewPipeline, RunOutcome, StageAbandoned, decode_pending, valid_pending
+from trading_agent_strategies.common.trade_desk import Audit, Shortfall
 
 
 @dataclass(frozen=True)

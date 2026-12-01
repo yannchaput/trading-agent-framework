@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from tests.strategies.bill_ackman.screen.annual_fixtures import FLOW_FIELDS, healthy_figures
 
-from trading_agent_framework.strategies.bill_ackman.screen.quality import Priced, ScreenParams, Survivor, assess, rank, sector_excluded
+from trading_agent_strategies.bill_ackman.screen.quality import Priced, ScreenParams, Survivor, assess, rank, sector_excluded
 
 AS_OF = datetime(2026, 6, 1, tzinfo=UTC)
 PARAMS = ScreenParams()

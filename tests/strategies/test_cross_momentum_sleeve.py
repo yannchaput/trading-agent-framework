@@ -4,8 +4,8 @@ import math
 
 import pytest
 
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
-from trading_agent_framework.strategies.cross_momentum.utils import sleeve_symbols, sleeve_weights, trend_reading
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.cross_momentum.utils import sleeve_symbols, sleeve_weights, trend_reading
 
 ASSETS = ("GLD", "IEF")
 RISING, FALLING = [1.0, 2.0, 3.0], [3.0, 2.0, 1.0]  # last close above / below the 3-day SMA (2.0)

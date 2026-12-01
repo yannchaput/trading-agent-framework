@@ -7,12 +7,12 @@ import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.insider_trades.facts import InsiderFacts
-from trading_agent_framework.strategies.insider_trades.form4.parse import Form4Filing, Form4Trade, Owner
-from trading_agent_framework.strategies.insider_trades.form4.source import KnownInsiderData
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
-from trading_agent_framework.strategies.insider_trades.tools import insider_research_tools
 from trading_agent_framework.utils.errors import InsiderDataError
+from trading_agent_strategies.insider_trades.facts import InsiderFacts
+from trading_agent_strategies.insider_trades.form4.parse import Form4Filing, Form4Trade, Owner
+from trading_agent_strategies.insider_trades.form4.source import KnownInsiderData
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
+from trading_agent_strategies.insider_trades.tools import insider_research_tools
 
 TODAY = date(2025, 10, 14)
 COOK = Owner("0001", "COOK TIMOTHY D", False, True, "CEO", False, False)

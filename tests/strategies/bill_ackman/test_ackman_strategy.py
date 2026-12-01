@@ -10,12 +10,12 @@ from trading_agent_framework.agents.manager import AgentManager, ToolBudget
 from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.bill_ackman import BillAckmanStrategy
-from trading_agent_framework.strategies.bill_ackman.fact_sheet import TRADING_DAYS_PER_YEAR
-from trading_agent_framework.strategies.bill_ackman.parameters import AckmanParams
-from trading_agent_framework.strategies.bill_ackman.state import ReviewState, StateStore
-from trading_agent_framework.strategies.common.pipeline import RunOutcome
 from trading_agent_framework.utils.errors import FatalStrategyError
+from trading_agent_strategies.bill_ackman import BillAckmanStrategy
+from trading_agent_strategies.bill_ackman.fact_sheet import TRADING_DAYS_PER_YEAR
+from trading_agent_strategies.bill_ackman.parameters import AckmanParams
+from trading_agent_strategies.bill_ackman.state import ReviewState, StateStore
+from trading_agent_strategies.common.pipeline import RunOutcome
 
 UNIVERSE = ["AAA", "BBB", "CCC"]
 

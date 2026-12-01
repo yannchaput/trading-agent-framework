@@ -21,9 +21,9 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import PositionSide
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.memory.tools import agent_call_context
-from trading_agent_framework.strategies.news_builtin import NewsBinaryStrategy
-from trading_agent_framework.strategies.news_builtin.agent_news_binary import MAX_CONSECUTIVE_BACKTEST_AGENT_ERRORS, _build_retry_prompt
 from trading_agent_framework.utils.errors import AgentError, BacktestDataError, BacktestError, BrokerError, ConfigurationError, FatalStrategyError
+from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.news_builtin.agent_news_binary import MAX_CONSECUTIVE_BACKTEST_AGENT_ERRORS, _build_retry_prompt
 
 _START = et(2026, 9, 14, 9, 0)
 

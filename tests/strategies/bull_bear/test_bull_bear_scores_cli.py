@@ -10,7 +10,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.batch.scores_cli import main
+from trading_agent_strategies.bull_bear.batch.scores_cli import main
 
 TODAY = date(2026, 4, 30)
 SESSIONS = 60  # business days from Friday 2026-01-02

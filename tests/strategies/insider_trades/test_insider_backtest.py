@@ -19,11 +19,11 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.insider_trades import InsiderTradesStrategy
-from trading_agent_framework.strategies.insider_trades.form4.parse import Form4Filing, Form4Trade
-from trading_agent_framework.strategies.insider_trades.form4.source import KnownInsiderData, LoadReport
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
 from trading_agent_framework.utils.errors import AgentError, BacktestError
+from trading_agent_strategies.insider_trades import InsiderTradesStrategy
+from trading_agent_strategies.insider_trades.form4.parse import Form4Filing, Form4Trade
+from trading_agent_strategies.insider_trades.form4.source import KnownInsiderData, LoadReport
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
 
 PRIOR = weekday_sessions(date(2026, 9, 9), 3)  # history before the window: the first tick needs a last price
 SESSIONS = weekday_sessions(date(2026, 9, 14), 14)  # Mon 14 Sep .. Thu 1 Oct

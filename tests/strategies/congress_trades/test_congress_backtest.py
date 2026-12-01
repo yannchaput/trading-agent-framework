@@ -20,12 +20,12 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.congress_trades import CongressTradesStrategy
-from trading_agent_framework.strategies.congress_trades.congress.annual import AssetHolding, tier_of
-from trading_agent_framework.strategies.congress_trades.congress.ptr import FilingRef
-from trading_agent_framework.strategies.congress_trades.congress.source import CongressSource, KnownFilings
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
 from trading_agent_framework.utils.errors import AgentError, BacktestError
+from trading_agent_strategies.congress_trades import CongressTradesStrategy
+from trading_agent_strategies.congress_trades.congress.annual import AssetHolding, tier_of
+from trading_agent_strategies.congress_trades.congress.ptr import FilingRef
+from trading_agent_strategies.congress_trades.congress.source import CongressSource, KnownFilings
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 PRIOR = weekday_sessions(date(2026, 9, 9), 3)  # history before the window: the first tick needs a last price
 SESSIONS = weekday_sessions(date(2026, 9, 14), 7)

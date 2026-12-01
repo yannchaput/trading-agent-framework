@@ -34,8 +34,8 @@ from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
-from trading_agent_framework.strategies.bill_ackman.screen import ScreenParams, build_quality_screen
 from trading_agent_framework.utils.errors import TradingFrameworkError
+from trading_agent_strategies.bill_ackman.screen import ScreenParams, build_quality_screen
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"

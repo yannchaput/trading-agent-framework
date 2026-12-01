@@ -12,10 +12,10 @@ from tests.fakes import FakeBroker, FakeClock, et
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, Position, PositionSide
-from trading_agent_framework.strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
-from trading_agent_framework.strategies.fallout_defensive_swing.rule import Phase, SwingState
 from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_framework.utils.strategy_factory import Strategies, build_strategy
+from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
+from trading_agent_strategies.fallout_defensive_swing.rule import Phase, SwingState
 
 NAME = "fallout_defensive_swing"
 TODAY = date(2026, 11, 30)

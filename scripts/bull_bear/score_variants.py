@@ -15,16 +15,16 @@ from typing import cast
 import pandas as pd
 from rank_only_stress import CACHE, SLEEVE, TOP_N, WEIGHTS, WINDOWS, eligible, load_data, max_drawdown, simulate
 
-from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
-from trading_agent_framework.strategies.common.scoring import (
+from trading_agent_strategies.bull_bear.parameters import BullBearParams
+from trading_agent_strategies.common.scoring import (
     MomentumRow,
     annualized_volatility,
     compute_return_from_prices,
     momentum_score,
     score_stock,
 )
-from trading_agent_framework.strategies.common.universe_history import month_universe
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.common.universe_history import month_universe
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 VARIANTS = ("today", "vol_scaled", "residual", "high_52w", "r3_skip")
 RESIDUAL_SESSIONS = 36 * 21 + 1

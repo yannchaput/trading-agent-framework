@@ -6,7 +6,8 @@ from typing import Any
 
 import pytest
 
-from trading_agent_framework.strategies.common.json_state import (
+from trading_agent_framework.utils.log import ColorLogger
+from trading_agent_strategies.common.json_state import (
     InvalidState,
     JsonStateStore,
     atomic_write_json,
@@ -15,8 +16,7 @@ from trading_agent_framework.strategies.common.json_state import (
     valid_strings,
     valid_weights,
 )
-from trading_agent_framework.strategies.common.run_log import RunLog
-from trading_agent_framework.utils.log import ColorLogger
+from trading_agent_strategies.common.run_log import RunLog
 
 log = ColorLogger(logging.getLogger("test_json_state"), "Test")
 

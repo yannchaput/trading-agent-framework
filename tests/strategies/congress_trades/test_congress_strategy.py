@@ -11,11 +11,11 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.common.pipeline import RunOutcome
-from trading_agent_framework.strategies.congress_trades import CongressTradesStrategy
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
-from trading_agent_framework.strategies.congress_trades.state import CongressState, StateStore
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError
+from trading_agent_strategies.common.pipeline import RunOutcome
+from trading_agent_strategies.congress_trades import CongressTradesStrategy
+from trading_agent_strategies.congress_trades.parameters import CongressParams
+from trading_agent_strategies.congress_trades.state import CongressState, StateStore
 
 
 class _FakeAgents:

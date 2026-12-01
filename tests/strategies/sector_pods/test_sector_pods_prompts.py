@@ -3,10 +3,10 @@
 import re
 from dataclasses import replace
 
-from trading_agent_framework.strategies.sector_pods.handoff import PM_SUBMIT, POD_SUBMIT, RISK_SUBMIT
-from trading_agent_framework.strategies.sector_pods.params import SectorPodsParams
-from trading_agent_framework.strategies.sector_pods.pods import PODS
-from trading_agent_framework.strategies.sector_pods.prompts import PM_TASK, POD_TASK, RISK_TASK, pm_system, pod_system, risk_system
+from trading_agent_strategies.sector_pods.handoff import PM_SUBMIT, POD_SUBMIT, RISK_SUBMIT
+from trading_agent_strategies.sector_pods.params import SectorPodsParams
+from trading_agent_strategies.sector_pods.pods import PODS
+from trading_agent_strategies.sector_pods.prompts import PM_TASK, POD_TASK, RISK_TASK, pm_system, pod_system, risk_system
 
 PARAMS = SectorPodsParams()
 

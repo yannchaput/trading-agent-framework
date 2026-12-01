@@ -15,10 +15,10 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.strategies.bill_ackman.parameters import AckmanParams
-from trading_agent_framework.strategies.common.portfolio import target_portfolio
-from trading_agent_framework.strategies.common.rebalancer import PlacedOrder, Rebalancer, submit_buy
 from trading_agent_framework.utils.errors import BrokerError, BrokerUncertainError, InsufficientFundsError
+from trading_agent_strategies.bill_ackman.parameters import AckmanParams
+from trading_agent_strategies.common.portfolio import target_portfolio
+from trading_agent_strategies.common.rebalancer import PlacedOrder, Rebalancer, submit_buy
 
 # Portfolio value 10,000 in every test: the band is 500 (5%), the smallest order 50 (0.5%), the cash reserve 200 (2%).
 

@@ -14,12 +14,12 @@ import pandas as pd
 import pytest
 
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.common import batch_us_stock_universe as batch
-from trading_agent_framework.strategies.common.batch_us_stock_universe import RateLimitGate
-from trading_agent_framework.strategies.common.universe_backtest_data import UniverseBacktestData, universe_parameters
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import UniverseHistoryError
+from trading_agent_strategies.common import batch_us_stock_universe as batch
+from trading_agent_strategies.common.batch_us_stock_universe import RateLimitGate
+from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData, universe_parameters
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 _START = datetime(2024, 1, 2, tzinfo=MARKET_TZ)
 _END = datetime(2024, 1, 5, tzinfo=MARKET_TZ)  # the fake bars run to 2024-01-08: the window trims them

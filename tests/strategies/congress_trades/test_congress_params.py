@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 
 def test_the_defaults_are_the_spec_values() -> None:

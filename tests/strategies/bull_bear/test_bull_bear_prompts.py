@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear import prompts
+from trading_agent_strategies.bull_bear import prompts
 
 
 @pytest.mark.parametrize(

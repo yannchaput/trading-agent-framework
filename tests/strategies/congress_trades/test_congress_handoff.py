@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 from trading_agent_framework.agents.submit import HandoffError
-from trading_agent_framework.strategies.common.handoff import OrderReport, OrderView, validate_report
-from trading_agent_framework.strategies.congress_trades.handoff import (
+from trading_agent_strategies.common.handoff import OrderReport, OrderView, validate_report
+from trading_agent_strategies.congress_trades.handoff import (
     HandoffRecorder,
     HoldingSubmission,
     TargetPosition,
@@ -16,7 +16,7 @@ from trading_agent_framework.strategies.congress_trades.handoff import (
     validate_holdings,
     validate_target,
 )
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 PARAMS = CongressParams()
 BASELINE = {"AAPL": (Decimal(5_000_001), Decimal(25_000_000)), "BE": (Decimal(1_500_002), Decimal(6_000_000)), "DBX": (Decimal(250_001), Decimal(500_000))}

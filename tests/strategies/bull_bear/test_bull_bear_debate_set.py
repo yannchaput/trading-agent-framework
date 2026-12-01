@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from trading_agent_framework.strategies.bull_bear.debate_set import ForcedExit, build_debate_set
-from trading_agent_framework.strategies.common.scoring import MomentumRow, RankedRow, score_stock
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.bull_bear.debate_set import ForcedExit, build_debate_set
+from trading_agent_strategies.common.scoring import MomentumRow, RankedRow, score_stock
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 
 def _row(symbol: str) -> MomentumRow:

@@ -15,7 +15,7 @@ import pandas as pd
 from rank_only_stress import CACHE, SLEEVE, TOP_N, WEIGHTS, eligible, load_data, simulate
 from score_variants import DEV, HOLDOUT, LONG_HISTORY, book_picks, passes, table, window_stats
 
-from trading_agent_framework.strategies.common.universe_history import month_universe
+from trading_agent_strategies.common.universe_history import month_universe
 
 VARIANTS = ("today", "fip")
 DECILE = 0.10

@@ -5,8 +5,8 @@ import re
 import pytest
 
 from trading_agent_framework.agents.tools.text import TextLimit
-from trading_agent_framework.strategies.sector_pods.params import SectorPodsParams
 from trading_agent_framework.utils.errors import ConfigurationError
+from trading_agent_strategies.sector_pods.params import SectorPodsParams
 
 
 def test_defaults():

@@ -19,9 +19,9 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.sector_pods import SectorPodsStrategy
-from trading_agent_framework.strategies.sector_pods.pods import ALL_SYMBOLS
 from trading_agent_framework.utils.errors import BacktestError
+from trading_agent_strategies.sector_pods import SectorPodsStrategy
+from trading_agent_strategies.sector_pods.pods import ALL_SYMBOLS
 
 PRIOR = weekday_sessions(date(2025, 9, 15), 300)  # 300 completed sessions before the window
 Tools = dict[str, Callable[..., dict[str, Any]]]

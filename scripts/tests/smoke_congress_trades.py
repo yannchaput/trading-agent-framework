@@ -32,13 +32,13 @@ from pathlib import Path
 import httpx
 from dotenv import load_dotenv
 
-from trading_agent_framework.strategies.congress_trades.congress import holdings
-from trading_agent_framework.strategies.congress_trades.congress.annual import VALUE_BANDS, unread_stock_rows
-from trading_agent_framework.strategies.congress_trades.congress.clerk_client import CLERK_BASE_URL, ClerkClient
-from trading_agent_framework.strategies.congress_trades.congress.source import CongressSource
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import TradingFrameworkError
+from trading_agent_strategies.congress_trades.congress import holdings
+from trading_agent_strategies.congress_trades.congress.annual import VALUE_BANDS, unread_stock_rows
+from trading_agent_strategies.congress_trades.congress.clerk_client import CLERK_BASE_URL, ClerkClient
+from trading_agent_strategies.congress_trades.congress.source import CongressSource
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"

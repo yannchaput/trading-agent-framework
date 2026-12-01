@@ -10,8 +10,8 @@ from tests.fakes import FakeBroker, FakeClock, et
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.account import AccountBalances
-from trading_agent_framework.strategies.common.trade_desk import TradeDesk
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
+from trading_agent_strategies.common.trade_desk import TradeDesk
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 NO_TARGET = {"error": "no target yet: call submit_target first"}
 

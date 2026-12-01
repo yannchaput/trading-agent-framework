@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
-from trading_agent_framework.strategies.cross_momentum.utils import (
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.cross_momentum.utils import (
     breadth_exposure,
     breadth_share,
     load_breadth_step,

@@ -5,8 +5,8 @@ from decimal import Decimal as D
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.strategies.common.stops import Release, StopRelease, release_stop
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_strategies.common.stops import Release, StopRelease, release_stop
 
 
 def _stop(status: OrderStatus = OrderStatus.NEW) -> Order:

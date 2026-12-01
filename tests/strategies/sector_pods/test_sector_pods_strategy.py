@@ -11,12 +11,12 @@ from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
-from trading_agent_framework.strategies.sector_pods import SectorPodsStrategy
-from trading_agent_framework.strategies.sector_pods.graph import SectorPodsReview
-from trading_agent_framework.strategies.sector_pods.pods import PODS
-from trading_agent_framework.strategies.sector_pods.store import WeekState
 from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_framework.utils.strategy_factory import Strategies, build_strategy
+from trading_agent_strategies.sector_pods import SectorPodsStrategy
+from trading_agent_strategies.sector_pods.graph import SectorPodsReview
+from trading_agent_strategies.sector_pods.pods import PODS
+from trading_agent_strategies.sector_pods.store import WeekState
 
 TUESDAY, WEDNESDAY = et(2026, 11, 10, 12), et(2026, 11, 11, 12)
 

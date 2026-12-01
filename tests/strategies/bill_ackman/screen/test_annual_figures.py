@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from trading_agent_framework.strategies.bill_ackman.screen import annual_figures as af
+from trading_agent_strategies.bill_ackman.screen import annual_figures as af
 
 
 def _annual(val: int, year: int, filed: str, *, form: str = "10-K") -> dict[str, object]:

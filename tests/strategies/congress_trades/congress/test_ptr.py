@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.congress_trades.congress import ptr
-from trading_agent_framework.strategies.congress_trades.congress.ptr import FilingRef
 from trading_agent_framework.utils.errors import CongressDataError
+from trading_agent_strategies.congress_trades.congress import ptr
+from trading_agent_strategies.congress_trades.congress.ptr import FilingRef
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REF = FilingRef(doc_id="20026590", member="Nancy Pelosi", kind="ptr", filed=date(2025, 2, 20), year=2025)

@@ -6,7 +6,7 @@ import pytest
 
 from trading_agent_framework.agents.submit import HandoffError, NodeRecorder
 from trading_agent_framework.agents.tools.text import LengthGate
-from trading_agent_framework.strategies.sector_pods.handoff import (
+from trading_agent_strategies.sector_pods.handoff import (
     PM_SUBMIT,
     POD_SUBMIT,
     RISK_SUBMIT,
@@ -21,8 +21,8 @@ from trading_agent_framework.strategies.sector_pods.handoff import (
     validate_pod,
     validate_risk,
 )
-from trading_agent_framework.strategies.sector_pods.params import SectorPodsParams
-from trading_agent_framework.strategies.sector_pods.pods import PODS
+from trading_agent_strategies.sector_pods.params import SectorPodsParams
+from trading_agent_strategies.sector_pods.pods import PODS
 
 PARAMS = SectorPodsParams()
 TECH = PODS[0]

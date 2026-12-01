@@ -11,11 +11,11 @@ from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, make_bars_f
 
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.strategies.vwap_pullback.parameters import VwapPullbackParameters
-from trading_agent_framework.strategies.vwap_pullback.scanner import Scanner
-from trading_agent_framework.strategies.vwap_pullback.session import CandidateInfo, SessionState
-from trading_agent_framework.strategies.vwap_pullback.setups import SetupState
-from trading_agent_framework.strategies.vwap_pullback.trades import Trade, TradeStatus
+from trading_agent_strategies.vwap_pullback.parameters import VwapPullbackParameters
+from trading_agent_strategies.vwap_pullback.scanner import Scanner
+from trading_agent_strategies.vwap_pullback.session import CandidateInfo, SessionState
+from trading_agent_strategies.vwap_pullback.setups import SetupState
+from trading_agent_strategies.vwap_pullback.trades import Trade, TradeStatus
 
 DAY = date(2026, 9, 2)
 PARAMS = dataclasses.replace(VwapPullbackParameters(), rvol_baseline_sessions=2)

@@ -10,11 +10,11 @@ from tests.strategies.earnings_drift.drift_helpers import RIG_DATES, DeskRig
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderType, PositionSide
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.strategies.common.run_log import RunLog
-from trading_agent_framework.strategies.earnings_drift.book import DriftState, TradeState
-from trading_agent_framework.strategies.earnings_drift.desk import Desk
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.earnings_drift.book import DriftState, TradeState
+from trading_agent_strategies.earnings_drift.desk import Desk
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
 
 
 def test_an_empty_date_list_keeps_the_known_dates_so_max_hold_still_fires(tmp_path: Path) -> None:

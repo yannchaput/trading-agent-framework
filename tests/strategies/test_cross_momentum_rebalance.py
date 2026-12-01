@@ -17,10 +17,10 @@ from trading_agent_framework.config import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderType, PositionSide, TimeInForce
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, BrokerUncertainError, InsufficientFundsError, OrderValidationError
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 TODAY = date(2026, 10, 7)
 RISING, FALLING = [1.0, 2.0, 3.0], [3.0, 2.0, 1.0]  # last close above / below the fake's 3-day SMA (2.0)

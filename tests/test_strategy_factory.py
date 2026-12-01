@@ -5,17 +5,17 @@ from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.config.env import TradingMode
-from trading_agent_framework.strategies.bill_ackman import BillAckmanStrategy
-from trading_agent_framework.strategies.bull_bear import BullBearStrategy
-from trading_agent_framework.strategies.congress_trades import CongressTradesStrategy
-from trading_agent_framework.strategies.cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.earnings_drift import EarningsDriftStrategy
-from trading_agent_framework.strategies.insider_trades import InsiderTradesStrategy
-from trading_agent_framework.strategies.news_builtin import NewsBinaryStrategy
-from trading_agent_framework.strategies.ray_dalio import RayDalioStrategy
-from trading_agent_framework.strategies.vwap_pullback import VwapPullbackStrategy
 from trading_agent_framework.utils import strategy_factory
 from trading_agent_framework.utils.strategy_factory import Strategies, build_strategy
+from trading_agent_strategies.bill_ackman import BillAckmanStrategy
+from trading_agent_strategies.bull_bear import BullBearStrategy
+from trading_agent_strategies.congress_trades import CongressTradesStrategy
+from trading_agent_strategies.cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
+from trading_agent_strategies.insider_trades import InsiderTradesStrategy
+from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.ray_dalio import RayDalioStrategy
+from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
 
 def _broker(strategy: Strategies) -> FakeBroker:

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.state import STATE_VERSION, BullBearState, StateStore
-from trading_agent_framework.strategies.common.run_log import RunLog
+from trading_agent_strategies.bull_bear.state import STATE_VERSION, BullBearState, StateStore
+from trading_agent_strategies.common.run_log import RunLog
 
 
 def test_a_missing_file_is_an_empty_state(tmp_path: Path) -> None:

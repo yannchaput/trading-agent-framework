@@ -10,15 +10,15 @@ from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.bull_bear import BullBearStrategy, agent_bull_bear
-from trading_agent_framework.strategies.bull_bear.fundamentals import SecFundamentals
-from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
-from trading_agent_framework.strategies.bull_bear.state import BullBearState, StateStore
-from trading_agent_framework.strategies.common.pipeline import RunOutcome
-from trading_agent_framework.strategies.common.universe_backtest_data import UniverseBacktestData
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
 from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_framework.utils.strategy_factory import Strategies
+from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
+from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals
+from trading_agent_strategies.bull_bear.parameters import BullBearParams
+from trading_agent_strategies.bull_bear.state import BullBearState, StateStore
+from trading_agent_strategies.common.pipeline import RunOutcome
+from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 UNIVERSE = ["AAA", "BBB", "CCC", "SHV"]
 TUESDAY, MONDAY = et(2026, 10, 6, 12), et(2026, 10, 5, 12)

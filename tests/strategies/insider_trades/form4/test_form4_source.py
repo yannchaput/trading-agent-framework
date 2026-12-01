@@ -5,8 +5,8 @@ from pathlib import Path
 
 from tests.fakes import et
 
-from trading_agent_framework.strategies.insider_trades.form4.source import Form4Source, KnownInsiderData, LoadReport
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
+from trading_agent_strategies.insider_trades.form4.source import Form4Source, KnownInsiderData, LoadReport
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SALE = (FIXTURES / "sale_ceo.xml").read_text()  # issuer 0000320193 (AAPL)

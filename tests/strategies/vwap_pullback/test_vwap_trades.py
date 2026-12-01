@@ -4,7 +4,7 @@ from decimal import Decimal as D
 
 from tests.fakes import et
 
-from trading_agent_framework.strategies.vwap_pullback.trades import Trade, TradeBook, TradeStatus
+from trading_agent_strategies.vwap_pullback.trades import Trade, TradeBook, TradeStatus
 
 T0 = et(2026, 9, 1, 10, 0)
 

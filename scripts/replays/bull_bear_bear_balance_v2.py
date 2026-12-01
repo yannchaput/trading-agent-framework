@@ -390,8 +390,8 @@ def judge(args: argparse.Namespace) -> None:
 
 def score(args: argparse.Namespace) -> None:
     """The six tests and the non-gating tables, written as the report."""
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns
-    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
+    from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns
+    from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens
 
     plan = _load_plan()
     _, fields = v1._load_plan_and_fields()

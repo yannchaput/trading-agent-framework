@@ -48,7 +48,7 @@ FIELDS_FILE = DATA / "replay_fields.json"
 RESULTS_FILE = DATA / "replay_results.jsonl"
 REPORT_FILE = REPO / "docs/superpowers/replays/2026-11-08-bull-bear-bear-balance.md"
 
-PROMPTS_PATH = "src/trading_agent_framework/strategies/bull_bear/prompts.py"
+PROMPTS_PATH = "packages/strategies/src/trading_agent_strategies/bull_bear/prompts.py"
 OLD_PROMPTS_REV = "d852eac~1"  # the last commit before the prompt change; its prompts.py equals the one the 5Y run used
 NEW_PROMPTS_REV = "407a310"  # arm B's prompts (the v1 change); kept reachable by the tag archive/bull-bear-bear-balance-v1
 
@@ -228,7 +228,7 @@ def read_reviews(path: Path = RUN_DIR / "reviews.jsonl") -> list[dict[str, Any]]
 def load_prompts(rev: str | None) -> types.ModuleType:
     """The prompts module at a git revision (exec'd into a fresh namespace), or the current one for None."""
     if rev is None:
-        from trading_agent_framework.strategies.bull_bear import prompts
+        from trading_agent_strategies.bull_bear import prompts
 
         return prompts
     source = subprocess.run(["git", "show", f"{rev}:{PROMPTS_PATH}"], cwd=REPO, check=True, capture_output=True, text=True).stdout
@@ -284,8 +284,8 @@ class _Replay:
     def __init__(self, arm: str, day: str, prompts: types.ModuleType) -> None:
         from trading_agent_framework.agents.config import LLMCredentials
         from trading_agent_framework.agents.manager import AgentManager
-        from trading_agent_framework.strategies.bull_bear.handoff import HandoffRecorder, submit_tools
-        from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
+        from trading_agent_strategies.bull_bear.handoff import HandoffRecorder, submit_tools
+        from trading_agent_strategies.bull_bear.parameters import BullBearParams
 
         self.arm, self.day, self.prompts = arm, day, prompts
         self.params = BullBearParams()
@@ -509,8 +509,8 @@ def _signed(value: float | None) -> str:
 
 def score(args: argparse.Namespace) -> None:
     """Step 4: the five tests and the non-gating tables, written as the report."""
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns
-    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
+    from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns
+    from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens
 
     plan, _ = _load_plan_and_fields()
     records = {record["date"]: record for record in read_reviews()}

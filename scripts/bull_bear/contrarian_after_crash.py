@@ -17,7 +17,7 @@ from rank_only_stress import CACHE, SLEEVE, TOP_N, WEIGHTS, eligible, load_data,
 from score_variants import DEV, HOLDOUT, LONG_HISTORY, book_picks, passes, ranked, table, window_stats
 
 from trading_agent_framework.core.regime_scorecard import zigzag
-from trading_agent_framework.strategies.common.universe_history import month_universe
+from trading_agent_strategies.common.universe_history import month_universe
 
 VARIANTS = ("C1", "C2")
 LOOKBACK = 126  # sessions of the contrarian (lowest) total return

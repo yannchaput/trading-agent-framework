@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from trading_agent_framework.strategies.insider_trades.form4.classify import Label, label_trades
-from trading_agent_framework.strategies.insider_trades.form4.parse import Form4Trade
+from trading_agent_strategies.insider_trades.form4.classify import Label, label_trades
+from trading_agent_strategies.insider_trades.form4.parse import Form4Trade
 
 
 def trade(day: date, *, cik: str = "0001", name: str = "COOK TIMOTHY D", code: str = "S", plan: bool = False) -> Form4Trade:

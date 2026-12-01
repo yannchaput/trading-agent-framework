@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.batch.agent_scores import ForwardReturn, Returns, forward_returns, newey_west_t, score_agents
+from trading_agent_strategies.bull_bear.batch.agent_scores import ForwardReturn, Returns, forward_returns, newey_west_t, score_agents
 
 
 def _weekdays(start: date, count: int) -> list[date]:

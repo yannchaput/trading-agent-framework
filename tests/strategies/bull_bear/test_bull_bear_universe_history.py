@@ -21,14 +21,14 @@ from tests.strategies.bull_bear.test_bull_bear_strategy import _FakeAgents
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.strategies.bull_bear import agent_bull_bear
-from trading_agent_framework.strategies.bull_bear.agent_bull_bear import BullBearStrategy
-from trading_agent_framework.strategies.common import batch_us_stock_universe as batch
-from trading_agent_framework.strategies.common.batch_us_stock_universe import RateLimitGate
-from trading_agent_framework.strategies.common.universe_backtest_data import UniverseBacktestData
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError, UniverseHistoryError
+from trading_agent_strategies.bull_bear import agent_bull_bear
+from trading_agent_strategies.bull_bear.agent_bull_bear import BullBearStrategy
+from trading_agent_strategies.common import batch_us_stock_universe as batch
+from trading_agent_strategies.common.batch_us_stock_universe import RateLimitGate
+from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 
 def _history(**months: tuple[str, ...]) -> UniverseHistory:

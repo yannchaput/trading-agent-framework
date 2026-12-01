@@ -16,13 +16,13 @@ from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.strategies.vwap_pullback.desk import Desk
-from trading_agent_framework.strategies.vwap_pullback.features import BarContext
-from trading_agent_framework.strategies.vwap_pullback.parameters import VwapPullbackParameters
-from trading_agent_framework.strategies.vwap_pullback.session import CandidateInfo, SessionState
-from trading_agent_framework.strategies.vwap_pullback.setups import Setup, SetupState
-from trading_agent_framework.strategies.vwap_pullback.trades import Trade, TradeStatus
 from trading_agent_framework.utils.errors import BacktestError
+from trading_agent_strategies.vwap_pullback.desk import Desk
+from trading_agent_strategies.vwap_pullback.features import BarContext
+from trading_agent_strategies.vwap_pullback.parameters import VwapPullbackParameters
+from trading_agent_strategies.vwap_pullback.session import CandidateInfo, SessionState
+from trading_agent_strategies.vwap_pullback.setups import Setup, SetupState
+from trading_agent_strategies.vwap_pullback.trades import Trade, TradeStatus
 
 DAY = date(2026, 9, 1)
 FLAT = (100.0, 100.2, 99.8, 100.0, 1000.0)

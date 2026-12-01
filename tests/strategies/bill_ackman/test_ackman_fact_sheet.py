@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
-from trading_agent_framework.strategies.bill_ackman.fact_sheet import fact_sheet, unavailable_fact_sheet
-from trading_agent_framework.strategies.bill_ackman.screen import Candidate
+from trading_agent_strategies.bill_ackman.fact_sheet import fact_sheet, unavailable_fact_sheet
+from trading_agent_strategies.bill_ackman.screen import Candidate
 
 
 def _candidate(**overrides: object) -> Candidate:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from trading_agent_framework.strategies.common.cooldowns import advance_cooldowns
+from trading_agent_strategies.common.cooldowns import advance_cooldowns
 
 
 def test_a_stock_sold_starts_a_cooldown_of_the_full_length() -> None:

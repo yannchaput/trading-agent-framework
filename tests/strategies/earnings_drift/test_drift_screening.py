@@ -7,10 +7,10 @@ import pytest
 from tests.fakes import et
 from tests.strategies.earnings_drift.drift_helpers import make_candidate, make_features
 
-from trading_agent_framework.strategies.earnings_drift.fact_sheet import fact_sheet
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.earnings_drift.screening import REJECT_REASONS, gate
-from trading_agent_framework.strategies.earnings_drift.surprise import Surprise
+from trading_agent_strategies.earnings_drift.fact_sheet import fact_sheet
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.screening import REJECT_REASONS, gate
+from trading_agent_strategies.earnings_drift.surprise import Surprise
 
 PARAMS = DriftParams()
 BEAT = Surprise(D("1.52"), D("1.20"))

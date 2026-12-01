@@ -8,10 +8,10 @@ import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.strategies.bull_bear import BullBearStrategy
-from trading_agent_framework.strategies.common.order_logging import OrderLoggingStrategy, _size
-from trading_agent_framework.strategies.ray_dalio import RayDalioStrategy
-from trading_agent_framework.strategies.sector_pods import SectorPodsStrategy
+from trading_agent_strategies.bull_bear import BullBearStrategy
+from trading_agent_strategies.common.order_logging import OrderLoggingStrategy, _size
+from trading_agent_strategies.ray_dalio import RayDalioStrategy
+from trading_agent_strategies.sector_pods import SectorPodsStrategy
 
 
 def _strategy(tmp_path: Path) -> OrderLoggingStrategy:

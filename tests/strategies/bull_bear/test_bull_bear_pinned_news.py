@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear.pinned_news import pin_search_news
+from trading_agent_strategies.bull_bear.pinned_news import pin_search_news
 
 
 def _search_news(symbols: str = "", start: str | None = None, end: str | None = None, limit: int = 10, include_content: bool = False) -> dict[str, Any]:
