@@ -13,7 +13,7 @@ from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, Position, PositionSide
 from trading_agent_framework.utils.errors import BrokerError
-from trading_agent_framework.utils.strategy_factory import Strategies, build_strategy
+from trading_agent_framework.utils.strategy_factory import build_strategy
 from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
 from trading_agent_strategies.fallout_defensive_swing.rule import Phase, SwingState
 
@@ -321,7 +321,7 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 def test_the_factory_builds_it() -> None:
     broker = FakeBroker(FakeClock(et(2026, 11, 30, 10, 30)), strategy_name=NAME)
 
-    assert isinstance(build_strategy(Strategies(NAME), broker, TradingMode.BACKTESTING), FalloutDefensiveSwingStrategy)
+    assert isinstance(build_strategy(NAME, broker, TradingMode.BACKTESTING), FalloutDefensiveSwingStrategy)
 
 
 def test_each_order_event_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

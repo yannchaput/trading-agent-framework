@@ -11,7 +11,7 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
-from trading_agent_framework.utils.strategy_factory import Strategies
+from trading_agent_framework.utils.strategy_factory import available_strategies
 from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
 from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals
 from trading_agent_strategies.bull_bear.parameters import BullBearParams
@@ -87,7 +87,7 @@ def test_without_an_injected_source_the_strategy_reads_sec(tmp_path: Path) -> No
 
 
 def test_it_is_registered_as_bull_bear() -> None:
-    assert Strategies("bull_bear") is Strategies.BULL_BEAR
+    assert "bull_bear" in available_strategies()
 
 
 def test_it_iterates_every_session_at_noon_and_never_scores_the_parking_symbol(tmp_path: Path) -> None:
