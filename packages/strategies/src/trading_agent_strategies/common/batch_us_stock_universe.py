@@ -1099,14 +1099,15 @@ def _main_history(start: date, end: date, output_dir: Path) -> None:
 
 def main():
     """Entry point for the batch-universe CLI."""
+    output_dir = default_output_dir()
     parser = argparse.ArgumentParser(
         description="Build the investable US stock universe for cross-sectional momentum.",
     )
     parser.add_argument(
         "--output-dir",
         type=str,
-        default=str(default_output_dir()),
-        help=f"Output directory for universe JSON (default: {default_output_dir()})",
+        default=str(output_dir),
+        help=f"Output directory for universe JSON (default: {output_dir})",
     )
     parser.add_argument(
         "--history",

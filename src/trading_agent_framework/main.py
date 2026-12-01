@@ -45,18 +45,17 @@ def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, wi
     if window is not None and trading_mode is not TradingMode.BACKTESTING:
         console.print(f"--window only applies in backtesting mode, not {trading_mode.value}", style="bold red")
         raise SystemExit(1)
-    strategy_name = strategy
-    console.print(f"Running strategy: [bold cyan2]{strategy_name}[/bold cyan2] in [bold dark_red]{trading_mode.value}[/bold dark_red] mode")
+    console.print(f"Running strategy: [bold cyan2]{strategy}[/bold cyan2] in [bold dark_red]{trading_mode.value}[/bold dark_red] mode")
 
     project_root = find_project_root()
     # Get environment file
-    load_strategy_env(strategy_name, trading_mode.value, project_root)
+    load_strategy_env(strategy, trading_mode.value, project_root)
     if trading_mode is TradingMode.BACKTESTING:
-        broker: Broker = PlaceholderBroker(strategy_name)
+        broker: Broker = PlaceholderBroker(strategy)
     else:
         try:
             _refuse_tastytrade_sandbox()
-            broker = build_broker(strategy_name)
+            broker = build_broker(strategy)
         except (ConfigurationError, BrokerError) as exc:
             console.print(str(exc), style="bold red")
             raise SystemExit(1) from exc
@@ -93,13 +92,14 @@ def main() -> None:
     )
     console.print(banner, "\n")
 
-    if not available_strategies():
+    strategies = available_strategies()
+    if not strategies:
         console.print(f"Error: {NO_STRATEGIES_MESSAGE}", style="bold red")
         raise SystemExit(1)
 
     def print_available_strategies():
         """Print the installed strategies, found through the entry points."""
-        for name in sorted(available_strategies()):
+        for name in sorted(strategies):
             console.print(f"  - {name}", style="white")
 
     def print_available_trading_modes():
@@ -126,7 +126,7 @@ def main() -> None:
 
     # Check if the provided strategy name is valid
     strategy = args.strategy
-    if strategy not in available_strategies():
+    if strategy not in strategies:
         console.print(f"Invalid strategy name: {strategy}", style="bold red")
         console.print("Available strategies:", style="bold yellow")
         print_available_strategies()
