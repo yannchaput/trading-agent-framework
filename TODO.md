@@ -2,10 +2,11 @@
 
 ## General
 
-* Add a skill to review, challenge and validate the design of a strategy
-* Set the plugins claude-api and build-evals to enable evals
-* Implement a skill scanning the auto memory and session traces to get a finding
-* Set up a mlflow server for agent evaluation
+[ ] Add a skill to review, challenge and validate the design of a strategy
+[ ] Set the plugins claude-api and build-evals to enable evals
+[ ] Implement a skill scanning the auto memory and session traces to get a finding
+[ ] Set up a mlflow server for agent evaluation
+[ ] Inscription Marget data on massive.com
 * ~~Add a parameter start/stop date and time window to the CLI for the backtest~~
 * ~~Fix pyright errors (consume tokens)~~
 * ~~Update claude.md so that simplify skill is always run before commit as pony-tail. Check if a hook would be possible. Add documentation by default~~
@@ -23,15 +24,16 @@
 
 ## BUGS & Refactoring
 
-* ~~Review `uv check` errors and fix or silent them~~
-* ~~Replace every instance variable `self.` with `self.vars` to avoid namespace collisions~~
-* Update tools comments with parameters + check if tool annotation is recommended
-* Leverage Langchain native middleware like "Tool error " or "Tool call" limit
+[ ] Update tools comments with parameters + check if tool annotation is recommended
+[ ] Leverage Langchain native middleware like "Tool error " or "Tool call" limit
+[x] ~~Review `uv check` errors and fix or silent them~~
+[x] ~~Replace every instance variable `self.` with `self.vars` to avoid namespace collisions~~
+
 
 ## Skills
 
-* Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
-* Wait-what (mattpockock)
+[ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
+[ ] Wait-what (mattpockock)
 * ~~poneytail~~
 
 ## PEA Manager
