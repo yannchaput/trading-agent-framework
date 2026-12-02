@@ -23,8 +23,8 @@ before a GO, and over a notebook, which the repo does not use).
 
 ## The rules
 
-**Common.** Signals on the close of the rebalance session, fills at the next session's open (Yahoo adjusted
-open). Rebalance session = first session of each month + offset (0 by default; 5, 10, 15 for the offset test).
+**Common.** Signals on the close of the rebalance session, fills at the next session's close (adjusted
+closes). Rebalance session = first session of each month + offset (0 by default; 5, 10, 15 for the offset test).
 Cost on traded value per side: 10 bps base, 25 bps stress. Sharpe = annualised mean / std of daily returns,
 no risk-free rate (the study's SPY Sharpe 0.65 is consistent with that). Idle cash is SHY.
 
@@ -47,7 +47,10 @@ in, replacing the smallest of their sector if needed. A stock enters once it has
 Bars from 2005-01 downloaded once into `cache/duo_beton/` (the universe cache starts 2013-09).
 
 **Universe (b).** Each month, the top 500 of that month's list (lists are ordered by 63-session dollar volume;
-500 as a large-cap proxy, my call), bars from `cache/universe_history/bars/`.
+500 as a large-cap proxy, my call). Lists and bars from `cache/stress_2005/` (the rank-only stress spike's
+point-in-time history, same pool and thresholds as `data/universe/`, months from 2003-10), so (b) is also
+reported on 2006-2026 (added after approval, found while building: reported, not judged; the pass bar is
+unchanged).
 
 **Ablation.** The same 10 superstars removed from the universe (both a and b).
 
@@ -55,7 +58,8 @@ Bars from 2005-01 downloaded once into `cache/duo_beton/` (the universe cache st
 
 - Engine A alone: 2006-01-03 to 2026-11-19 (Yahoo ETFs, no survivorship).
 - (a) Duo: 2006-01-03 to 2026-06-30 (the study's cutoff), also reported to 2026-11-19.
-- (b) Duo: 2017-01-03 to 2026-11-19. Engine A on the same window for the 50/50.
+- (b) Duo: 2017-01-03 to 2026-11-19 (judged). Engine A on the same window for the 50/50.
+- (b-long) Duo: 2006-01-03 to 2026-11-19 (reported only).
 - Crashes, SPY peak to trough: 2007-10-09..2009-03-09, 2011-04-29..2011-10-03, 2018-09-20..2018-12-24,
   2020-02-19..2020-03-23, 2022 calendar year. Plus calendar years for the heatmap table.
 
@@ -83,8 +87,37 @@ for full, ex-top10, 25 bps, each offset; calendar-year returns; the pass bar lin
 ## Known limits
 
 - (b) still misses stocks delisted inside the window (pool = today's screener plus IWB/IWM/VTI).
-- (b) has no 2008 or 2011; only Engine A is seen through them without bias.
+- (b-long) sees 2008 and 2011, but its early lists are thinner (about 480 names in 2006 against 950 in 2017):
+  the pool is today's, so the further back, the more names are missing.
+- Fills: a target decided at a session's close is traded at the NEXT session's close (not its open, as first
+  written: the spike works on adjusted closes only; one session later is the slightly conservative side).
 - (a)'s 185 is a guess at a list the study never published.
 - DBC starts 2006-02-06: until it has 252 sessions it is not eligible (A runs on 13 ETFs in 2006-07).
 - The 2017-2026 window has been used by other spikes, but never for this strategy; the study's numbers were seen
   before these rules were written, so (a) is not a test, only a reproduction.
+
+## Result (2026-12-02): NO
+
+`uv run python scripts/regime/duo_beton_spike.py run`, 10 bps unless stated.
+
+| Row | CAGR | Sharpe | max DD |
+|---|---|---|---|
+| (a) Duo, 185 of today's large caps, 2006-2026-06 | +12.4% | 0.89 | -24.9% |
+| (a) Duo ex-top10 | +11.3% | 0.83 | -25.0% |
+| (b) Duo, point-in-time top 500, 2017-2026-11 (judged) | +10.3% | 0.75 | -25.4% |
+| (b) SPY, same window | +14.3% | 0.83 | -33.7% |
+| (b-long) Duo, 2006-2026-11 | +8.6% | 0.65 | -25.4% |
+| (b-long) SPY | +10.7% | 0.63 | -55.2% |
+| Engine A alone, 2006-2026-11 | +8.9% | 0.68 | -20.4% |
+| Engine B, (a) vs (b-long), 2006-2026 | +14.4% vs +7.8% | 0.90 vs 0.53 | -32.3% vs -33.1% |
+
+- **Reproduction: yes.** On today's survivors we get +12.4% / 0.89 against the study's +11.6% / 0.88 (DD -24.9% vs -20.0%).
+- **Pass bar: 3 of 5.** FAIL 1 (Sharpe 0.75 < SPY 0.83), FAIL 2 (DD -25.4%, limit -25%); PASS ex-top10 (0.72),
+  25 bps (-1.0 pt), offsets (+10.1% to +11.8%).
+- **Where the edge goes:** Engine B halves (+14.4% -> +7.8%/yr over 2006-2026) when the list is point-in-time
+  instead of today's winners. The top-10 ablation does not catch this: it removes 10 names but keeps a list chosen
+  in 2026. The study's "+6.0% in 2022" for B is -6.5% on (b). Our (b) pool still misses delisted names, so the
+  honest figure is lower still.
+- **What is real:** Engine A (ETFs, no survivorship) holds: +8.9%, Sharpe 0.68, DD -20.4%, +10.1% through the
+  2007-10..2009-03 fall. Over 2006-2026 the Duo is SPY's Sharpe at half its drawdown, with ~2 pts/yr less return:
+  a drawdown reducer, not an edge.
