@@ -14,9 +14,9 @@ from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.vwap_pullback import VwapPullbackStrategy
-from trading_agent_framework.strategies.vwap_pullback.session import SessionState
-from trading_agent_framework.strategies.vwap_pullback.setups import Setup, SetupState
+from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
+from trading_agent_strategies.vwap_pullback.session import SessionState
+from trading_agent_strategies.vwap_pullback.setups import Setup, SetupState
 
 DAY = date(2026, 9, 1)
 TEN_AM = et(2026, 9, 1, 10, 0)
@@ -86,14 +86,14 @@ def test_order_hooks_and_the_close_reach_the_desk(tmp_path: Path) -> None:
 
 
 def test_main_registers_the_strategy() -> None:
-    from trading_agent_framework.utils.strategy_factory import Strategies
+    from trading_agent_framework.utils.strategy_factory import available_strategies
 
-    assert "vwap_pullback_continuation" in Strategies
+    assert "vwap_pullback_continuation" in available_strategies()
 
 
 def test_the_strategy_package_imports_no_llm_library() -> None:
     # A fresh interpreter: this process has already imported LangChain through other tests.
-    code = "import sys; import trading_agent_framework.strategies.vwap_pullback; bad = [m for m in ('langchain', 'langchain_openai', 'langgraph') if m in sys.modules]; assert not bad, bad"
+    code = "import sys; import trading_agent_strategies.vwap_pullback; bad = [m for m in ('langchain', 'langchain_openai', 'langgraph') if m in sys.modules]; assert not bad, bad"
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
@@ -105,9 +105,9 @@ def test_a_backtest_waits_in_one_minute_slices_so_the_stop_follows_the_entry_bar
 
     from trading_agent_framework.backtesting.broker import BacktestBroker
     from trading_agent_framework.backtesting.clock import BacktestClock
-    from trading_agent_framework.strategies.vwap_pullback.features import BarContext
-    from trading_agent_framework.strategies.vwap_pullback.session import CandidateInfo
-    from trading_agent_framework.strategies.vwap_pullback.trades import TradeStatus
+    from trading_agent_strategies.vwap_pullback.features import BarContext
+    from trading_agent_strategies.vwap_pullback.session import CandidateInfo
+    from trading_agent_strategies.vwap_pullback.trades import TradeStatus
 
     clock = BacktestClock(start=TEN_AM, sessions=[make_session(DAY)])
     frames = {("AAA", "minute"): minute_ohlc(et(2026, 9, 1, 9, 31), ROWS)}

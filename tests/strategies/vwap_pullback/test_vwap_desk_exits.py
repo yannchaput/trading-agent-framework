@@ -5,9 +5,9 @@ from pathlib import Path
 
 from tests.strategies.vwap_pullback.test_vwap_desk_entries import Rig, _spy_sells
 
-from trading_agent_framework.strategies.vwap_pullback.desk import STOPPED_OUT
-from trading_agent_framework.strategies.vwap_pullback.trades import Trade, TradeStatus
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_strategies.vwap_pullback.desk import STOPPED_OUT
+from trading_agent_strategies.vwap_pullback.trades import Trade, TradeStatus
 
 
 def _open(tmp_path: Path) -> Rig:

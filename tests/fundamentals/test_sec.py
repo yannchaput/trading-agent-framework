@@ -320,13 +320,6 @@ def test_total_debt_sources_read_only_the_forms_asked_for() -> None:
     assert sec.total_debt_sources(gaap, frozenset({"10-Q"}))[0] == [{"end": "2026-03-31", "value": 900, "filed": "2026-05-01"}]
 
 
-def test_the_cash_flow_tags_are_shared_with_bill_ackmans_screen() -> None:
-    from trading_agent_framework.strategies.bill_ackman.screen.annual_figures import ANNUAL_FLOW_TAGS
-
-    assert ANNUAL_FLOW_TAGS["operating_cash_flow"] is sec.CASH_FLOW_TAGS["operating_cash_flow"]
-    assert ANNUAL_FLOW_TAGS["capex"] is sec.CASH_FLOW_TAGS["capex"]
-
-
 # --- statement periods and the prior year -------------------------------------------------------------------------
 
 

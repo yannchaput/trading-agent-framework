@@ -16,15 +16,15 @@ import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.backtesting.data.yahoo import parse_yahoo_frame
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import YahooDailyBars
 from trading_agent_framework.config import TradingMode
 from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.strategies.common.yahoo_daily_bars import YahooDailyBars
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import YahooDataError
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 TODAY = date(2026, 10, 7)
 YESTERDAY = date(2026, 10, 6)

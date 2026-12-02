@@ -16,14 +16,14 @@ from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.config import TradingMode
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.common import batch_us_stock_universe as batch
-from trading_agent_framework.strategies.common.batch_us_stock_universe import RateLimitGate
-from trading_agent_framework.strategies.common.universe_backtest_data import UniverseBacktestData
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
-from trading_agent_framework.strategies.cross_momentum import agent_cross_momentum
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FatalStrategyError, UniverseHistoryError
+from trading_agent_strategies.common import batch_us_stock_universe as batch
+from trading_agent_strategies.common.batch_us_stock_universe import RateLimitGate
+from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
+from trading_agent_strategies.common.universe_history import UniverseHistory
+from trading_agent_strategies.cross_momentum import agent_cross_momentum
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
 
 PARKING = {"symbol": "SHV", "trend_assets": ("GLD", "IEF")}
 

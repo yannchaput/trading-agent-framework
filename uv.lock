@@ -7,6 +7,12 @@ resolution-markers = [
     "sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[manifest]
+members = [
+    "trading-agent-framework",
+    "trading-agent-strategies",
+]
+
 [[package]]
 name = "aeventkit"
 version = "2.1.0"
@@ -2664,6 +2670,17 @@ dev = [
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "ruff", specifier = ">=0.6" },
 ]
+
+[[package]]
+name = "trading-agent-strategies"
+version = "0.1.3"
+source = { editable = "packages/strategies" }
+dependencies = [
+    { name = "trading-agent-framework" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "trading-agent-framework", editable = "." }]
 
 [[package]]
 name = "traitlets"

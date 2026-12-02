@@ -124,7 +124,7 @@ def _parse_log() -> dict[str, dict[str, dict[str, Any]]]:
 
 
 def _prompts(arm: str) -> types.SimpleNamespace:
-    from trading_agent_framework.strategies.bull_bear import prompts
+    from trading_agent_strategies.bull_bear import prompts
 
     system = new_judge_system(prompts.JUDGE_SYSTEM) if arm == "new" else prompts.JUDGE_SYSTEM
     return types.SimpleNamespace(BULL_SYSTEM=prompts.BULL_SYSTEM, BEAR_SYSTEM=prompts.BEAR_SYSTEM, JUDGE_SYSTEM=system, judge_task=prompts.judge_task, retry_prompt=prompts.retry_prompt)
@@ -182,9 +182,9 @@ def _pct(value: float | None) -> str:
 
 def score(_args: argparse.Namespace) -> None:
     """The three gates and the non-gating tables, printed and written as the report."""
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t
-    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
-    from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
+    from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t
+    from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens
+    from trading_agent_strategies.bull_bear.parameters import BullBearParams
 
     weight = BullBearParams().stock_weight
     reviews = v1.read_reviews(RUN_DIR / "reviews.jsonl")

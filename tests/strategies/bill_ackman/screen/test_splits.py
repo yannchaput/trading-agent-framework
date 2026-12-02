@@ -11,8 +11,8 @@ import pandas as pd
 import pytest
 
 from trading_agent_framework.fundamentals.freshness import is_stale
-from trading_agent_framework.strategies.bill_ackman.screen.splits import Split, SplitHistory, restate_shares, split_rows
 from trading_agent_framework.utils.errors import FundamentalsError
+from trading_agent_strategies.bill_ackman.screen.splits import Split, SplitHistory, restate_shares, split_rows
 
 FETCHED = datetime(2026, 10, 2, tzinfo=UTC)
 FOUR_FOR_ONE = [(date(2020, 8, 31), 4.0)]

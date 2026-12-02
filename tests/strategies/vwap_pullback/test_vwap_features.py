@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from tests.fakes import et, make_bars_frame, minute_ohlc
 
-from trading_agent_framework.strategies.vwap_pullback.features import (
+from trading_agent_strategies.vwap_pullback.features import (
     BarContext,
     _benchmark_closes,
     _benchmark_return,

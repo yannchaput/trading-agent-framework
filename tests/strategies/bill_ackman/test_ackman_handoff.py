@@ -8,7 +8,7 @@ import pytest
 from langchain_core.tools import StructuredTool
 
 from trading_agent_framework.agents.submit import HandoffError
-from trading_agent_framework.strategies.bill_ackman.handoff import (
+from trading_agent_strategies.bill_ackman.handoff import (
     HandoffRecorder,
     Idea,
     PortfolioPosition,
@@ -18,7 +18,7 @@ from trading_agent_framework.strategies.bill_ackman.handoff import (
     validate_ranking,
     validate_verdicts,
 )
-from trading_agent_framework.strategies.bill_ackman.parameters import AckmanParams
+from trading_agent_strategies.bill_ackman.parameters import AckmanParams
 
 CANDIDATES = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"]
 

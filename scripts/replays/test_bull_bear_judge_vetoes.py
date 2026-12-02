@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.bull_bear import prompts
+from trading_agent_strategies.bull_bear import prompts
 
 _SPEC = importlib.util.spec_from_file_location("bull_bear_judge_vetoes", Path(__file__).with_name("bull_bear_judge_vetoes.py"))
 assert _SPEC is not None and _SPEC.loader is not None

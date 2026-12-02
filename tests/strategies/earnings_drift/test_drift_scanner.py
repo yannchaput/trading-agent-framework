@@ -14,12 +14,12 @@ from tests.fakes import FakeClock, FakeNewsProvider, FrameDataSource, et, weekda
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.strategies.earnings_drift import scanner as scanner_module
-from trading_agent_framework.strategies.earnings_drift.event_source import LoadReport
-from trading_agent_framework.strategies.earnings_drift.events import EarningsEvent
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.earnings_drift.scanner import Scanner
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_strategies.earnings_drift import scanner as scanner_module
+from trading_agent_strategies.earnings_drift.event_source import LoadReport
+from trading_agent_strategies.earnings_drift.events import EarningsEvent
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.scanner import Scanner
 
 SESSIONS = weekday_sessions(date(2026, 8, 3), 31)
 DATES = [s.open.date() for s in SESSIONS]

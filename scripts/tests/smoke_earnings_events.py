@@ -25,12 +25,12 @@ from dotenv import load_dotenv
 from trading_agent_framework.brokers.alpaca.news import AlpacaNewsProvider
 from trading_agent_framework.config.env import AlpacaCredentials
 from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.strategies.earnings_drift.event_source import EventSource
-from trading_agent_framework.strategies.earnings_drift.events import news_window, reaction_date
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.earnings_drift.surprise import articles_for, pick_surprise
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
+from trading_agent_strategies.earnings_drift.event_source import EventSource
+from trading_agent_strategies.earnings_drift.events import news_window, reaction_date
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.surprise import articles_for, pick_surprise
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"

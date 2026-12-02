@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from trading_agent_framework.strategies.bill_ackman.hysteresis import apply_verdicts
+from trading_agent_strategies.bill_ackman.hysteresis import apply_verdicts
 
 
 def _apply(*, holdings=(), ranking=(), verdicts, fail_counts=None, forced_exit_fails: int = 2):

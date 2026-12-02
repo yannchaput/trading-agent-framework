@@ -4,8 +4,8 @@ import re
 
 import pytest
 
-from trading_agent_framework.strategies.bill_ackman import prompts
-from trading_agent_framework.strategies.bill_ackman.handoff import CONCERNS
+from trading_agent_strategies.bill_ackman import prompts
+from trading_agent_strategies.bill_ackman.handoff import CONCERNS
 
 # The review cadence is the strategy's `sleeptime`, which changes: no prompt may say how often it runs.
 _CADENCE_WORDING = re.compile(r"\b(each day|every day|daily|yesterday|today)\b", re.IGNORECASE)

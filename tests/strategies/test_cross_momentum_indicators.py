@@ -16,10 +16,10 @@ import pytest
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.cross_momentum.utils import close_series
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.cross_momentum.utils import close_series
 
 
 class FakeStrategy:

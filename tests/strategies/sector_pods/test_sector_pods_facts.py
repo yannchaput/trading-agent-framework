@@ -1,8 +1,8 @@
 """Tests for the sleeve table and market facts of sector_pods."""
 
 from trading_agent_framework.core.regime import RegimeReading
-from trading_agent_framework.strategies.sector_pods.facts import etf_facts, outcome, stress_view, week_return_pct
-from trading_agent_framework.strategies.sector_pods.pods import ALL_SYMBOLS, DEFENSIVE_ETFS, pod_of
+from trading_agent_strategies.sector_pods.facts import etf_facts, outcome, stress_view, week_return_pct
+from trading_agent_strategies.sector_pods.pods import ALL_SYMBOLS, DEFENSIVE_ETFS, pod_of
 
 
 def _score(symbol, score):

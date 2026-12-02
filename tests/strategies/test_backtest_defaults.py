@@ -21,17 +21,17 @@ from tests.strategies.earnings_drift.test_drift_scanner import StaticEvents
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import DAILY_WARMUP_FLOOR, Strategy
-from trading_agent_framework.strategies.bill_ackman import BillAckmanStrategy
-from trading_agent_framework.strategies.bull_bear import BullBearStrategy, agent_bull_bear
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
-from trading_agent_framework.strategies.congress_trades import CongressTradesStrategy
-from trading_agent_framework.strategies.cross_momentum import CrossMomentumStrategy, agent_cross_momentum
-from trading_agent_framework.strategies.earnings_drift import EarningsDriftStrategy
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.insider_trades import InsiderTradesStrategy
-from trading_agent_framework.strategies.news_builtin import NewsBinaryStrategy
-from trading_agent_framework.strategies.ray_dalio import RayDalioStrategy
-from trading_agent_framework.strategies.vwap_pullback import VwapPullbackStrategy
+from trading_agent_strategies.bill_ackman import BillAckmanStrategy
+from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
+from trading_agent_strategies.common.universe_history import UniverseHistory
+from trading_agent_strategies.congress_trades import CongressTradesStrategy
+from trading_agent_strategies.cross_momentum import CrossMomentumStrategy, agent_cross_momentum
+from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.insider_trades import InsiderTradesStrategy
+from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.ray_dalio import RayDalioStrategy
+from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
 NOW = et(2026, 9, 14, 10)
 HISTORY = UniverseHistory(

@@ -132,9 +132,9 @@ class _Debate:
         from trading_agent_framework.agents.config import LLMCredentials
         from trading_agent_framework.agents.manager import AgentManager
         from trading_agent_framework.agents.tools.text import text_tools
-        from trading_agent_framework.strategies.bull_bear.handoff import HandoffRecorder, submit_tools
-        from trading_agent_framework.strategies.bull_bear.parameters import BullBearParams
-        from trading_agent_framework.strategies.bull_bear.prompts import BEAR_SYSTEM, BULL_SYSTEM, JUDGE_SYSTEM
+        from trading_agent_strategies.bull_bear.handoff import HandoffRecorder, submit_tools
+        from trading_agent_strategies.bull_bear.parameters import BullBearParams
+        from trading_agent_strategies.bull_bear.prompts import BEAR_SYSTEM, BULL_SYSTEM, JUDGE_SYSTEM
 
         params = self.params = BullBearParams()
         self.base_url = LLMCredentials.from_env().base_url
@@ -165,8 +165,8 @@ class _Debate:
 
     def stage(self, name: str, tool: str, task: str, context: dict[str, Any]) -> bool:
         """`BullBearReview._run_stage`: one run, then one fresh run with the submit tool forced. True once a submission is recorded."""
-        from trading_agent_framework.strategies.bull_bear.prompts import retry_prompt
         from trading_agent_framework.utils.errors import AgentError, AgentLoopError
+        from trading_agent_strategies.bull_bear.prompts import retry_prompt
 
         run_id, prompt, force = uuid.uuid4().hex, task, None
         for _ in range(2):
@@ -188,7 +188,7 @@ class _Debate:
 
 def replay(arm: str, day: str, judge_ctx: Mapping[str, Any]) -> dict[str, Any]:
     """One (review, arm): bull, bear, then judge on them. Submissions are stored under the real symbols."""
-    from trading_agent_framework.strategies.bull_bear.prompts import bear_task, bull_task, judge_task
+    from trading_agent_strategies.bull_bear.prompts import bear_task, bull_task, judge_task
 
     logged = judge_ctx["stocks"]
     stocks = anonymize(logged) if arm == "anon" else [{key: stock[key] for key in ("fact_sheet", "note", "previous_verdict") if key in stock} for stock in logged]
@@ -285,7 +285,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def _nw_t(values: Sequence[float], lags: int) -> float | None:
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import newey_west_t
+    from trading_agent_strategies.bull_bear.batch.agent_scores import newey_west_t
 
     return newey_west_t(values, lags=lags) if len(values) > 2 else None
 
@@ -311,8 +311,8 @@ def _measures(line: Mapping[str, Any], record: Mapping[str, Any], rows: Mapping[
 
 def score(_args: argparse.Namespace) -> None:
     """The keep/drop rule and the non-gating tables, printed and written to the report."""
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns
-    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
+    from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns
+    from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens
 
     sample = {record["date"]: record for record in _sample()}
     lines = {(line["date"], line["arm"]): line for line in _results()}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from trading_agent_framework.strategies.ray_dalio.prompts import (
+from trading_agent_strategies.ray_dalio.prompts import (
     ANALYSTS,
     CONTEXT,
     DISAGREEMENT,

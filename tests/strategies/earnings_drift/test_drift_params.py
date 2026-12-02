@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
 
 
 def test_defaults_match_the_spec() -> None:

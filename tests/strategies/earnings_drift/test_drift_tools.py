@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 from tests.strategies.earnings_drift.drift_helpers import DeskRig
 
-from trading_agent_framework.strategies.earnings_drift.prompts import DRIFT_SYSTEM, TASK_PROMPT
-from trading_agent_framework.strategies.earnings_drift.tools import ORDER_TOOLS, desk_tools, research_tools
 from trading_agent_framework.utils.errors import ConfigurationError
+from trading_agent_strategies.earnings_drift.prompts import DRIFT_SYSTEM, TASK_PROMPT
+from trading_agent_strategies.earnings_drift.tools import ORDER_TOOLS, desk_tools, research_tools
 
 
 def test_desk_tools_are_the_order_tools_with_one_line_docstrings(tmp_path: Path) -> None:

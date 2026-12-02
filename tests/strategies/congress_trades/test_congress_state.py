@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.common.pipeline import PendingTrade
-from trading_agent_framework.strategies.common.run_log import RunLog
-from trading_agent_framework.strategies.congress_trades.state import CongressState, StateStore
+from trading_agent_strategies.common.pipeline import PendingTrade
+from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.congress_trades.state import CongressState, StateStore
 
 
 def _state() -> CongressState:

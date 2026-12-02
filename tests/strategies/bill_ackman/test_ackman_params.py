@@ -5,8 +5,8 @@ import math
 
 import pytest
 
-from trading_agent_framework.strategies.bill_ackman.parameters import AckmanParams
-from trading_agent_framework.strategies.bill_ackman.screen import ScreenParams
+from trading_agent_strategies.bill_ackman.parameters import AckmanParams
+from trading_agent_strategies.bill_ackman.screen import ScreenParams
 
 
 def test_the_defaults_are_the_spec_values() -> None:

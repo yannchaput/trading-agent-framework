@@ -9,11 +9,12 @@ trading modes: `live`, `paper`, `backtesting`.
 ## Commands
 
 ```bash
-uv sync                                   # install/update dependencies
-uv run agent <strategy_name> <live|paper|backtesting>  # run a strategy (see `Strategies` in `utils/strategy_factory.py`)
+uv sync                                   # install/update the core only: no strategy (exact sync: it also REMOVES the strategies package if installed)
+uv sync --all-packages --extra dashboard  # development: core + the `trading-agent-strategies` workspace package + the dashboard extra (what CI runs); a later plain `uv run ...` keeps them
+uv run agent <strategy_name> <live|paper|backtesting>  # run a strategy (found through the `trading_agent_framework.strategies` entry points, so `trading-agent-strategies` must be installed)
 uv run agent --window 2y_latest <strategy_name> backtesting  # backtest on a `PredefinedWindow` value instead of the strategy's default window (backtesting only)
 uv run dashboard [--benchmark-dir PATH]   # Streamlit dashboard: Live and Paper tabs (P&L per day from the strategy's Alpaca or Tastytrade account), Backtesting tab (logs/ and memory/ run history) and Models tab (vLLM benchmark results)
-uv run batch-universe                     # rebuild the stock universe file (`strategies/common/batch_us_stock_universe.py`)
+uv run batch-universe                     # rebuild the stock universe file (`batch_us_stock_universe.py` in the strategies package; so are `bull-bear-scores` below)
 uv run batch-universe --history --start YYYY-MM [--end YYYY-MM]  # build or extend the point-in-time universe history (one top-1,200 list per month) that cross_momentum and bull_bear backtests trade; a backtest does this itself as a pre-step
 uv run bull-bear-scores <run_dir> [<run_dir>...]  # score bull_bear's bull/bear/judge calls and the judge's strengths against forward returns, runs side by side (fetches Yahoo opens; read-only)
 uv run regime scorecard [--start 2016-01-04 --end 2026-10-05]  # score the SPY/VIX market regime against SPY swing falls (downloads Yahoo SPY, ^VIX, ^VIX3M; read-only)
@@ -60,7 +61,10 @@ Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under t
 - `memory/CLAUDE.md` -- `MemoryStore` and the memory tools.
 - `fundamentals/CLAUDE.md` -- SEC EDGAR client.
 - `dashboard/CLAUDE.md` -- the Streamlit app.
-- `strategies/CLAUDE.md` -- the strategy index; `strategies/common/` shared code; one `CLAUDE.md` per strategy (`bill_ackman`, `bull_bear`, `congress_trades`, `cross_momentum`, `earnings_drift`, `fallout_defensive_swing`, `insider_trades`, `news_builtin`, `ray_dalio`, `sector_pods`, `vwap_pullback`).
+
+The concrete strategies are a separate, optional distribution, a uv workspace member: `packages/strategies/` (`trading-agent-strategies`, importable as `trading_agent_strategies`). The core never imports it: `utils/strategy_factory.py` finds the builders through the `trading_agent_framework.strategies` entry-point group (declared in `packages/strategies/pyproject.toml`, one entry per CLI name, pointing at `trading_agent_strategies.builders:build_<name>`), and `agent` exits with an install hint when none is installed. Entry points are written at install time: after editing them run `uv sync --all-packages --extra dashboard` again. Run `agent` from the repo root (`find_project_root()` takes the nearest `pyproject.toml`). Its nested docs (paths relative to `packages/strategies/src/trading_agent_strategies/`):
+
+- `CLAUDE.md` -- the strategy index; `common/` shared code; `builders.py` the 12 builders; one `CLAUDE.md` per strategy (`bill_ackman`, `bull_bear`, `congress_trades`, `cross_momentum`, `earnings_drift`, `fallout_defensive_swing`, `insider_trades`, `news_builtin`, `ray_dalio`, `sector_pods`, `vwap_pullback`). The tests stay in the root `tests/strategies/` (they share `tests/fakes.py`).
 
 ## Key patterns / gotchas
 

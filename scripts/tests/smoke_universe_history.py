@@ -35,11 +35,11 @@ from pathlib import Path
 import pandas as pd
 
 from trading_agent_framework.backtesting.data.yahoo import parse_yahoo_frame
-from trading_agent_framework.strategies.common.batch_us_stock_universe import (
-    _DEFAULT_HISTORY_CACHE,
+from trading_agent_strategies.common.batch_us_stock_universe import (
+    default_cache_dir,
     ensure_universe_history,
 )
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 START = date(2017, 6, 1)
 CHECK_MONTH = "2017-06"
@@ -149,7 +149,7 @@ def main() -> int:
             print(f"FAIL: building the history {START:%Y-%m} to {end:%Y-%m}\n      {type(exc).__name__}: {exc}")
             return 1
     print(f"built {len(history.months)} monthly lists, {min(history.months)} to {max(history.months)} (pool of {history.pool_date})")
-    return 0 if run_checks(history, _DEFAULT_HISTORY_CACHE / "bars") else 1
+    return 0 if run_checks(history, default_cache_dir() / "bars") else 1
 
 
 if __name__ == "__main__":

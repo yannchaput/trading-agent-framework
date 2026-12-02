@@ -9,9 +9,9 @@ import pytest
 from tests.strategies.earnings_drift.drift_helpers import RIG_DATES, DeskRig, make_candidate
 
 from trading_agent_framework.entities.enums import OrderSide, OrderType, TimeInForce
-from trading_agent_framework.strategies.earnings_drift.book import TradeState
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
 from trading_agent_framework.utils.errors import BrokerError, BrokerUncertainError, OrderValidationError
+from trading_agent_strategies.earnings_drift.book import TradeState
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
 
 
 def test_max_quantity_is_the_slot_budget_over_the_reaction_close(tmp_path: Path) -> None:

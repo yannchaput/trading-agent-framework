@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.sector_pods.store import STATE_VERSION, StateStore, WeekState
 from trading_agent_framework.utils.log import ColorLogger
+from trading_agent_strategies.sector_pods.store import STATE_VERSION, StateStore, WeekState
 
 LOG = ColorLogger(logging.getLogger("test.sector_pods.store"), "Store")
 

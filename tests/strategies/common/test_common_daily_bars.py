@@ -7,9 +7,9 @@ import pytest
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.strategies.common.daily_bars import DataUnavailable, GateBars, YahooBars
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, YahooDataError
+from trading_agent_strategies.common.daily_bars import DataUnavailable, GateBars, YahooBars
 
 TODAY = date(2026, 10, 6)
 

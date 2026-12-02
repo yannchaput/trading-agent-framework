@@ -10,9 +10,9 @@ import httpx
 import pytest
 
 from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.strategies.bill_ackman.screen import annual_store
-from trading_agent_framework.strategies.bill_ackman.screen.annual_store import AnnualFiguresStore
 from trading_agent_framework.utils.errors import FundamentalsError
+from trading_agent_strategies.bill_ackman.screen import annual_store
+from trading_agent_strategies.bill_ackman.screen.annual_store import AnnualFiguresStore
 
 TICKERS = {"0": {"cik_str": 320193, "ticker": "AAPL"}}
 FACTS = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": [{"val": 100, "start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-15", "form": "10-K"}]}}}}}

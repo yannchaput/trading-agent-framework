@@ -119,7 +119,7 @@ class _StageFailed(Exception):
 
 def replay_review(day: str, logged: Mapping[str, Any]) -> dict[str, Any]:
     """One review: bull, bear and judge for `single-1` and `single-2`, a third bull and bear, then the averaged judge."""
-    from trading_agent_framework.strategies.bull_bear.prompts import bear_task, bull_task, judge_task
+    from trading_agent_strategies.bull_bear.prompts import bear_task, bull_task, judge_task
 
     debate = anon._Debate()
     params, recorder = debate.params, debate.recorder
@@ -168,7 +168,7 @@ def _results() -> list[dict[str, Any]]:
 
 
 def _sample() -> list[dict[str, Any]]:
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import scored_reviews
+    from trading_agent_strategies.bull_bear.batch.agent_scores import scored_reviews
 
     return scored_reviews(v1.read_reviews(RUN_DIR / "reviews.jsonl"))
 
@@ -263,8 +263,8 @@ def _distribution(done: Sequence[Mapping[str, Any]], side: str, field: str, sour
 
 def score(_args: argparse.Namespace) -> None:
     """The keep/drop rule and the non-gating tables, printed and written to the report."""
-    from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t
-    from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens
+    from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t
+    from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens
 
     sample = {record["date"]: record for record in _sample()}
     lines = [line for line in _results() if line["date"] in sample]

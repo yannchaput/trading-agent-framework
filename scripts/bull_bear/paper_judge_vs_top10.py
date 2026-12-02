@@ -11,8 +11,8 @@ import statistics
 from datetime import date
 from pathlib import Path
 
-from trading_agent_framework.strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t, scored_reviews
-from trading_agent_framework.strategies.bull_bear.batch.scores_cli import fetch_opens, read_reviews
+from trading_agent_strategies.bull_bear.batch.agent_scores import forward_returns, newey_west_t, scored_reviews
+from trading_agent_strategies.bull_bear.batch.scores_cli import fetch_opens, read_reviews
 
 MIN_REVIEWS = 13
 

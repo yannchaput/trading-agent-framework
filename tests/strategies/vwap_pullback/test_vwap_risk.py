@@ -5,8 +5,8 @@ from decimal import Decimal as D
 import pytest
 from tests.fakes import et
 
-from trading_agent_framework.strategies.vwap_pullback import risk
-from trading_agent_framework.strategies.vwap_pullback.parameters import VwapPullbackParameters
+from trading_agent_strategies.vwap_pullback import risk
+from trading_agent_strategies.vwap_pullback.parameters import VwapPullbackParameters
 
 PARAMS = VwapPullbackParameters()
 

@@ -11,12 +11,12 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.common.pipeline import RunOutcome
-from trading_agent_framework.strategies.insider_trades import InsiderTradesStrategy
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
-from trading_agent_framework.strategies.insider_trades.state import InsiderState, StateStore
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError
+from trading_agent_strategies.common.pipeline import RunOutcome
+from trading_agent_strategies.insider_trades import InsiderTradesStrategy
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
+from trading_agent_strategies.insider_trades.state import InsiderState, StateStore
 
 
 class _FakeAgents:

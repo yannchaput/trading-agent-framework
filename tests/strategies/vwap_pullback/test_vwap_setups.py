@@ -6,9 +6,9 @@ from datetime import timedelta
 import pytest
 from tests.fakes import et
 
-from trading_agent_framework.strategies.vwap_pullback.features import BarContext
-from trading_agent_framework.strategies.vwap_pullback.parameters import VwapPullbackParameters
-from trading_agent_framework.strategies.vwap_pullback.setups import Setup, SetupState, advance, back_to_pullback, mark_in_trade, step
+from trading_agent_strategies.vwap_pullback.features import BarContext
+from trading_agent_strategies.vwap_pullback.parameters import VwapPullbackParameters
+from trading_agent_strategies.vwap_pullback.setups import Setup, SetupState, advance, back_to_pullback, mark_in_trade, step
 
 PARAMS = VwapPullbackParameters()
 ATR = 2.0  # daily ATR: impulse = 1.6 move, large red body > 0.5

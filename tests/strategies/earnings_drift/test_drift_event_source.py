@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.strategies.earnings_drift.event_source import EventSource, LoadReport
+from trading_agent_strategies.earnings_drift.event_source import EventSource, LoadReport
 
 _TICKERS = {"0": {"cik_str": 29989, "ticker": "OMC"}, "1": {"cik_str": 320193, "ticker": "AAPL"}}
 _RECENT = {

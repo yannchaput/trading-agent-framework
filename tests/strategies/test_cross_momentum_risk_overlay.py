@@ -13,14 +13,14 @@ import pytest
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
-from trading_agent_framework.strategies.cross_momentum.portfolio_risk_overlay import (
+from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.cross_momentum.portfolio_risk_overlay import (
     RiskState,
     classify_risk_state,
     compute_risk_overlay,
 )
-from trading_agent_framework.strategies.cross_momentum.utils import close_series
-from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_strategies.cross_momentum.utils import close_series
 
 DATES = [d.date() for d in pd.bdate_range("2026-01-02", periods=120)]
 

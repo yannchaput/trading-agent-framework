@@ -5,9 +5,9 @@ from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
 
-from trading_agent_framework.strategies.fallout_defensive_swing.rule import Phase, SwingState
-from trading_agent_framework.strategies.fallout_defensive_swing.store import StateStore
 from trading_agent_framework.utils.log import ColorLogger
+from trading_agent_strategies.fallout_defensive_swing.rule import Phase, SwingState
+from trading_agent_strategies.fallout_defensive_swing.store import StateStore
 
 SAVED = SwingState(phase=Phase.HOLDING, basis=D("768.00"), sale_prices={"XLP": D("92.28")}, last_sale_session=date(2026, 11, 4), selling=True)
 

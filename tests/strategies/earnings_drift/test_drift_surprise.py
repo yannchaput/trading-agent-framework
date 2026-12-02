@@ -5,7 +5,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from trading_agent_framework.strategies.earnings_drift.surprise import Surprise, articles_for, parse_surprise, pick_surprise
+from trading_agent_strategies.earnings_drift.surprise import Surprise, articles_for, parse_surprise, pick_surprise
 
 
 @pytest.mark.parametrize(

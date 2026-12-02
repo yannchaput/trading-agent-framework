@@ -6,9 +6,9 @@ import re
 
 import pytest
 
-from trading_agent_framework.strategies.common.trade_desk import DeskParams
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
 from trading_agent_framework.utils.errors import InsiderDataError, TradingFrameworkError
+from trading_agent_strategies.common.trade_desk import DeskParams
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
 
 
 def test_defaults_are_the_spec_values() -> None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from trading_agent_framework.strategies.ray_dalio.basket import basket_problem, basket_tool
+from trading_agent_strategies.ray_dalio.basket import basket_problem, basket_tool
 
 
 def _ignore(message: str) -> None:

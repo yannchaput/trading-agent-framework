@@ -37,11 +37,11 @@ from dotenv import dotenv_values
 from trading_agent_framework.backtesting.data.yahoo import parse_yahoo_frame
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.fundamentals.sec import older_pages
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory
-from trading_agent_framework.strategies.earnings_drift.events import earnings_events, reaction_date
-from trading_agent_framework.strategies.earnings_drift.reaction import ReactionFeatures, reaction_features
 from trading_agent_framework.utils.errors import FundamentalsNotFoundError
 from trading_agent_framework.utils.helpers import in_market_fall
+from trading_agent_strategies.common.universe_history import UniverseHistory
+from trading_agent_strategies.earnings_drift.events import earnings_events, reaction_date
+from trading_agent_strategies.earnings_drift.reaction import ReactionFeatures, reaction_features
 
 
 def _main_checkout() -> Path:

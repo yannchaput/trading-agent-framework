@@ -4,11 +4,11 @@ import re
 
 import pytest
 
-from trading_agent_framework.strategies.common.trade_desk import TradeDesk
-from trading_agent_framework.strategies.insider_trades import prompts
-from trading_agent_framework.strategies.insider_trades.facts import InsiderFacts
-from trading_agent_framework.strategies.insider_trades.handoff import InsiderRecorder, submit_tools
-from trading_agent_framework.strategies.insider_trades.parameters import InsiderParams
+from trading_agent_strategies.common.trade_desk import TradeDesk
+from trading_agent_strategies.insider_trades import prompts
+from trading_agent_strategies.insider_trades.facts import InsiderFacts
+from trading_agent_strategies.insider_trades.handoff import InsiderRecorder, submit_tools
+from trading_agent_strategies.insider_trades.parameters import InsiderParams
 
 PARAMS = InsiderParams()
 
@@ -39,7 +39,7 @@ def test_the_prompts_only_name_tools_that_really_exist() -> None:
     from trading_agent_framework.agents.tools.account import account_tools
     from trading_agent_framework.agents.tools.market_data import market_data_tools
     from trading_agent_framework.core.strategy import Strategy
-    from trading_agent_framework.strategies.insider_trades.tools import insider_research_tools
+    from trading_agent_strategies.insider_trades.tools import insider_research_tools
 
     strategy = Strategy(FakeBroker(FakeClock(et(2026, 9, 14, 10))))
     real = set(submit_tools(InsiderRecorder(PARAMS)))

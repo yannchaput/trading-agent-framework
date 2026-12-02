@@ -19,9 +19,9 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.strategies.bill_ackman import BillAckmanStrategy
-from trading_agent_framework.strategies.bill_ackman.parameters import AckmanParams
-from trading_agent_framework.strategies.bill_ackman.screen import Candidate, ScreenResult
+from trading_agent_strategies.bill_ackman import BillAckmanStrategy
+from trading_agent_strategies.bill_ackman.parameters import AckmanParams
+from trading_agent_strategies.bill_ackman.screen import Candidate, ScreenResult
 
 PRIOR = weekday_sessions(date(2026, 9, 9), 3)  # history before the window: the screen needs a last price on the first simulated day
 SESSIONS = weekday_sessions(date(2026, 9, 14), 5)

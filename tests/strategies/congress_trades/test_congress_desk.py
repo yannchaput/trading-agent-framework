@@ -22,9 +22,9 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderStatus, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.strategies.common.trade_desk import TradeDesk, order_status
-from trading_agent_framework.strategies.congress_trades.parameters import CongressParams
 from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
+from trading_agent_strategies.common.trade_desk import TradeDesk, order_status
+from trading_agent_strategies.congress_trades.parameters import CongressParams
 
 # Portfolio value 10,000 in every test: the band is 100 (1%), the smallest order 50 (0.5%).
 PARAMS = CongressParams(order_wait_seconds=30.0)

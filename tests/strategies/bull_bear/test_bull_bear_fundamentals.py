@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from trading_agent_framework.strategies.bull_bear.fundamentals import SecFundamentals, fundamentals_fields, unavailable_fundamentals
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
+from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals, fundamentals_fields, unavailable_fundamentals
 
 
 def _flow(value, start, end, prior=None, unit="USD", filed="2026-03-25", form="10-Q"):

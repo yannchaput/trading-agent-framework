@@ -5,8 +5,8 @@ from datetime import date, datetime, time
 import pandas as pd
 import pytest
 
-from trading_agent_framework.strategies.common.sessions import completed_bars
 from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_strategies.common.sessions import completed_bars
 
 TODAY = date(2026, 10, 6)
 

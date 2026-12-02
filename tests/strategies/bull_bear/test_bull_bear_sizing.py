@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from trading_agent_framework.strategies.bull_bear.sizing import equal_weights
+from trading_agent_strategies.bull_bear.sizing import equal_weights
 
 
 def test_every_stock_gets_the_same_weight_in_input_order() -> None:

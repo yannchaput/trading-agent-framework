@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.common.run_log import RunLog
-from trading_agent_framework.strategies.earnings_drift.book import (
+from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.earnings_drift.book import (
     STATE_VERSION,
     DriftState,
     StateStore,

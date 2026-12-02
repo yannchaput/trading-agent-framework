@@ -15,11 +15,11 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
-from trading_agent_framework.strategies.earnings_drift import EarningsDriftStrategy
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.earnings_drift.scanner import ScanResult
-from trading_agent_framework.strategies.earnings_drift.tools import ORDER_TOOLS
 from trading_agent_framework.utils.errors import AgentError, FatalStrategyError
+from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.scanner import ScanResult
+from trading_agent_strategies.earnings_drift.tools import ORDER_TOOLS
 
 DAY = date(2026, 9, 1)
 

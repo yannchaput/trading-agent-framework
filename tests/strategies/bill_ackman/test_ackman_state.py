@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.strategies.bill_ackman.state import ReviewState, StateStore
-from trading_agent_framework.strategies.common.run_log import RunLog
+from trading_agent_strategies.bill_ackman.state import ReviewState, StateStore
+from trading_agent_strategies.common.run_log import RunLog
 
 
 def _state() -> ReviewState:

@@ -28,7 +28,7 @@ from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 from dotenv import dotenv_values
 
 from trading_agent_framework.backtesting.data.yahoo import parse_yahoo_frame
-from trading_agent_framework.strategies.common.universe_history import monthly_lists
+from trading_agent_strategies.common.universe_history import monthly_lists
 
 NY = ZoneInfo("America/New_York")
 POOL = Path("cache/universe_history/bars")

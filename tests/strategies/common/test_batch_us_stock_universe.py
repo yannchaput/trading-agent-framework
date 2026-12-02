@@ -14,8 +14,9 @@ from rich.console import Console
 from yfinance.exceptions import YFRateLimitError
 
 from trading_agent_framework.backtesting.data.yahoo import parse_yahoo_frame
-from trading_agent_framework.strategies.common import batch_us_stock_universe as batch
-from trading_agent_framework.strategies.common.batch_us_stock_universe import (
+from trading_agent_framework.utils.errors import UniverseHistoryError
+from trading_agent_strategies.common import batch_us_stock_universe as batch
+from trading_agent_strategies.common.batch_us_stock_universe import (
     RateLimitGate,
     build_history_pool,
     get_extra_universe_symbols,
@@ -27,8 +28,7 @@ from trading_agent_framework.strategies.common.batch_us_stock_universe import (
     parse_nasdaq_symbols,
     parse_vanguard_holdings,
 )
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory, monthly_lists
-from trading_agent_framework.utils.errors import UniverseHistoryError
+from trading_agent_strategies.common.universe_history import UniverseHistory, monthly_lists
 
 
 class FakeClock:

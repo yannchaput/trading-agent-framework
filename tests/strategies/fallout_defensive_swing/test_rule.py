@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from trading_agent_framework.strategies.fallout_defensive_swing.rule import Action, Phase, SwingState, decide, trading_days_since
+from trading_agent_strategies.fallout_defensive_swing.rule import Action, Phase, SwingState, decide, trading_days_since
 
 TODAY = date(2026, 11, 30)
 FRIDAY = date(2026, 11, 20)

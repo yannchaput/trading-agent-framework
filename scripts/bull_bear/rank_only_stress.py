@@ -20,10 +20,10 @@ import pandas as pd
 import requests
 
 from trading_agent_framework.backtesting.data.yahoo import extract_ticker_frame, parse_yahoo_frame, yfinance_download
-from trading_agent_framework.strategies.common.batch_us_stock_universe import download_batch, ensure_universe_history
-from trading_agent_framework.strategies.common.scoring import MomentumRow, rank, score_stock
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory, month_universe
-from trading_agent_framework.strategies.cross_momentum.parameters import CONFIG
+from trading_agent_strategies.common.batch_us_stock_universe import download_batch, ensure_universe_history
+from trading_agent_strategies.common.scoring import MomentumRow, rank, score_stock
+from trading_agent_strategies.common.universe_history import UniverseHistory, month_universe
+from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 START, END = date(2005, 1, 1), date(2026, 11, 24)
 HISTORY_START = date(2003, 10, 1)  # momentum needs a year of closes before 2005

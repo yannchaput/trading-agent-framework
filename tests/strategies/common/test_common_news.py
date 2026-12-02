@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
-from trading_agent_framework.strategies.common.news import require_news_provider
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
+from trading_agent_strategies.common.news import require_news_provider
 
 
 def _broker(news: object | None) -> FakeBroker:

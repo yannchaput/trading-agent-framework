@@ -7,8 +7,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
-from trading_agent_framework.strategies.common.universe_history import UniverseHistory, market_day, month_universe, monthly_lists, window_symbols
 from trading_agent_framework.utils.errors import BacktestError, FatalStrategyError, UniverseHistoryError
+from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, monthly_lists, window_symbols
 
 MARKET_TZ = ZoneInfo("America/New_York")
 

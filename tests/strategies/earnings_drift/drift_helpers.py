@@ -15,14 +15,14 @@ from tests.fakes import FakeClock, FrameDataSource, et, weekday_sessions
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.strategies.common.run_log import RunLog
-from trading_agent_framework.strategies.earnings_drift.book import DriftState
-from trading_agent_framework.strategies.earnings_drift.desk import Desk
-from trading_agent_framework.strategies.earnings_drift.events import EarningsEvent
-from trading_agent_framework.strategies.earnings_drift.parameters import DriftParams
-from trading_agent_framework.strategies.earnings_drift.reaction import ReactionFeatures
-from trading_agent_framework.strategies.earnings_drift.screening import Candidate
-from trading_agent_framework.strategies.earnings_drift.surprise import PickedSurprise, Surprise
+from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.earnings_drift.book import DriftState
+from trading_agent_strategies.earnings_drift.desk import Desk
+from trading_agent_strategies.earnings_drift.events import EarningsEvent
+from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_drift.reaction import ReactionFeatures
+from trading_agent_strategies.earnings_drift.screening import Candidate
+from trading_agent_strategies.earnings_drift.surprise import PickedSurprise, Surprise
 
 DEFAULT_DAY = date(2026, 9, 1)
 

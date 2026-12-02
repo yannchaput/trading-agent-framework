@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from trading_agent_framework.agents.submit import HandoffError
-from trading_agent_framework.strategies.common.handoff import covering, optional_text, required_text, text, weight
+from trading_agent_strategies.common.handoff import covering, optional_text, required_text, text, weight
 
 
 def _cover(raw: Any, expected: Sequence[str] = ("AAA", "BBB", "CCC")) -> list[tuple[str, Any]]:
