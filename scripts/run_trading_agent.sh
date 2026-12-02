@@ -41,7 +41,7 @@ if [[ ! -f "$WHEEL" ]]; then
     exit 1
 fi
 
-OUTPUT_FILE="./logs/agent_$MODE.log"
+OUTPUT_FILE="./logs/agent_${STRATEGY}_$MODE.log"
 echo "Script output will be logged in $OUTPUT_FILE"
 
 # Make sure we're in the project directory to run the command
