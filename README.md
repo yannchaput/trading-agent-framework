@@ -6,10 +6,15 @@ A trading agent harness managing runtime, the broker layer, agent layer, memory 
 
 | Goal | Commands |
 | --- | --- |
-| Sync dependencies | `uv sync` installs the core only (no strategies); `uv sync --all-packages --extra dashboard` also installs the optional `trading-agent-strategies` package (`packages/strategies/`) and the dashboard. Strategies are found through entry points, so `agent` needs that package installed; a later plain `uv run ...` keeps it |
-| Upgrade dependencies | `uv lock --upgrade` then `uv sync` to install them in .venv. |
+| Sync dependencies (development) | `uv sync --all-packages --extra dashboard` installs the core, the optional `trading-agent-strategies` package (`packages/strategies/`) and the dashboard (what CI runs). Strategies are found through entry points, so `agent` needs that package installed; a later plain `uv run ...` keeps it |
+| Sync the core only | `uv sync` is an exact sync: it installs the core without strategies and REMOVES the strategies package (and the dashboard extra) if installed. Don't run it while live or paper strategies use this `.venv` |
+| Sync the strategies package only | `uv sync --package trading-agent-strategies` |
+| Sync with the dashboard extra | `uv sync --extra dashboard` (core and dashboard, no strategies) |
+| Upgrade dependencies | `uv lock --upgrade` then `uv sync --all-packages --extra dashboard` to install them in .venv. |
 | Upgrade uv | `uv self update` |
-| To package and distribute | `uv build` |
+| Build the core package | `uv build` builds only the root package (`trading-agent-framework`: sdist and wheel in `dist/`) |
+| Build the strategies package | `uv build --package trading-agent-strategies` |
+| Build both packages | `uv build --all-packages` |
 | Run a strategy | `uv run agent <strategy_name> <trading_mode>` (backtesting only: `--window <PredefinedWindow value>`, e.g. `uv run agent --window 2y_latest bull_bear backtesting`, replaces the strategy's default window) or `uv run poe <script_name>` where script name is defined in `pyproject.tom` |
 | Run the dashboard | `uv run dashboard` or `uv run poe dashboard` |
 | Run a batch | `uv run batch-universe` or `uv run poe batch-universe` (needs the strategies package installed) |
