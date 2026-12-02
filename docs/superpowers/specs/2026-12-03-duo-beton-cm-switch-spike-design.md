@@ -51,3 +51,25 @@ per year, crashes 2018 / 2020 / 2022 and the 2025-2026 falls, calendar years.
   switch.
 - The splice skips the real switching friction beyond the cost (cash-account settlement, partial fills).
 - Window in-sample for the switch (above).
+
+## Result (2026-12-03): NO, 0 of 5
+
+`uv run python scripts/regime/duo_beton_spike.py switch`, 2017-01-03 to 2026-10-05.
+
+| Row | CAGR | Sharpe | max DD |
+|---|---|---|---|
+| SPY | +15.4% | 0.88 | -33.7% |
+| cross_momentum solo | +25.2% | 1.00 | -26.3% |
+| Duo solo | +11.4% | 0.81 | -25.4% |
+| switch (10 bps) | +10.8% | 0.58 | -36.3% |
+| switch +1 session | +13.0% | 0.66 | -31.0% |
+| switch 25 bps | +6.9% | 0.42 | -42.4% |
+| switch, no cost (diagnostic) | +13.5% | 0.69 | -32.0% |
+
+- In the Duo 40% of sessions, 11.9 switches a year (about 2.4%/yr of cost at 10 bps).
+- **Why:** on the sessions the warning sends to the Duo, cross_momentum itself earns +39.9%/yr (annualised mean),
+  against +16.7% on the others: the warning stays ON through the rebounds (it ends late, by design), which are
+  cross_momentum's best stretches. Even without costs the switch is half of cross_momentum's CAGR and a deeper DD.
+- The two streams correlate 0.81 daily: the Duo is not a hedge for cross_momentum, its own overlay already holds
+  2022 at -0.5%.
+- Check: with the warning never ON the splice equals cross_momentum exactly.

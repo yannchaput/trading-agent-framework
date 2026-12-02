@@ -5,6 +5,8 @@ Design (rules fixed before running): docs/superpowers/specs/2026-12-02-duo-beton
 Run:
   uv run python scripts/regime/duo_beton_spike.py check   # self-checks on synthetic series (no network)
   uv run python scripts/regime/duo_beton_spike.py run     # downloads once into cache/duo_beton/, prints every table
+  uv run python scripts/regime/duo_beton_spike.py switch  # step two: cross_momentum, the Duo while in_market_fall is ON
+                                                          # (docs/superpowers/specs/2026-12-03-duo-beton-cm-switch-spike-design.md)
 
 A target decided at the close of a rebalance session is traded at the close of the next session; holdings drift
 between rebalances. Weights always sum to 1, the rest in SHY.
@@ -43,6 +45,7 @@ CRASHES = {
     "2018": (date(2018, 9, 20), date(2018, 12, 24)),
     "2020": (date(2020, 2, 19), date(2020, 3, 23)),
     "2022": (date(2022, 1, 1), date(2022, 12, 31)),
+    "2025": (date(2025, 2, 19), date(2025, 4, 8)),
 }
 
 
@@ -271,6 +274,17 @@ def calendar_years(r: pd.Series, name: str) -> None:
     print(f"{name:20s} " + " ".join(f"{v:+.0%}" for v in y) + f"   ({sum(y > 0)}/{len(y)} positive, worst {y.min():+.1%} in {y.idxmin()})")
 
 
+def load_b(etf: pd.DataFrame, days: list[date]):
+    """Universe (b): ETF + point-in-time stock closes on `days`, and the month's members for a date."""
+    months, b_bars = universe_b()
+    close = pd.concat([etf, b_bars.drop(columns=[c for c in ETFS if c in b_bars])], axis=1).reindex(days)
+
+    def members(d: date) -> list[str]:
+        return months.get(f"{d.year}-{d.month:02d}", [])
+
+    return close, members
+
+
 def run() -> None:
     """Both universes, every table, then the pass bar on (b) 2017-01 -> 2026-11-19."""
     etf = yahoo_closes(ETFS, "etfs")
@@ -281,13 +295,8 @@ def run() -> None:
     print(f"universe (a): {len(a_names)} names, superstars in: {all(s in a_names for s in SUPERSTARS)}")
     va = study("(a) today's 185 large caps", close_a, lambda d: a_names, ["a", "a_ext"])
 
-    months, b_bars = universe_b()
-    close_b = pd.concat([etf, b_bars.drop(columns=[c for c in ETFS if c in b_bars])], axis=1).reindex(days)
-
-    def members_b(d: date) -> list[str]:
-        return months.get(f"{d.year}-{d.month:02d}", [])
-
-    print(f"\nuniverse (b): monthly top {B_SIZE} of cache/stress_2005 ({len(b_bars.columns)} names with bars)")
+    close_b, members_b = load_b(etf, days)
+    print(f"\nuniverse (b): monthly top {B_SIZE} of cache/stress_2005 ({len(close_b.columns) - len(ETFS)} names with bars)")
     vb = study("(b) point-in-time top 500", close_b, members_b, ["b", "b_long"])
 
     print("\n== calendar years (Duo base)")
@@ -313,6 +322,81 @@ def run() -> None:
         ("5. offsets CAGR " + " ".join(f"{c:+.1%}" for c in offs) + " all > 0, range <= 3 pts", min(offs) > 0 and max(offs) - min(offs) <= 0.03),
     ]
     print(f"\n== pass bar, (b) {w[0]} -> {w[1]}, Duo 50/50, 10 bps")
+    for text, ok in checks:
+        print(f"  {'PASS' if ok else 'FAIL'}  {text}")
+    print("GO" if all(ok for _, ok in checks) else "NO")
+
+
+# ---------- step two: cross_momentum, the Duo while the market-fall warning is ON ----------
+
+CM_RUN = REPO / "logs" / "cross_momentum" / "backtesting" / "2026-11-21_211324_backtesting" / "equity.parquet"
+SWITCH_WINDOW = (date(2017, 1, 3), date(2026, 10, 5))
+FALL_HISTORY = 250  # sessions replayed by in_market_fall at each close (its docstring: 250 is safe)
+
+
+def fall_flags(days: list[date]) -> pd.Series:
+    """`in_market_fall` at each close, on the 250 sessions up to it (VIX/VIX3M/VIXY forward-filled up to 5 sessions)."""
+    from trading_agent_framework.utils.helpers import in_market_fall
+
+    v = yahoo_closes(["^VIX", "^VIX3M", "VIXY"], "vix").reindex(days).ffill(limit=5)
+    vixy = v["VIXY"].where(v["VIXY"] > 0)
+    out = {}
+    for i, d in enumerate(days):
+        lo = max(0, i - FALL_HISTORY + 1)
+        vix, vix3m = v["^VIX"].iloc[lo : i + 1], v["^VIX3M"].iloc[lo : i + 1]
+        if vix.isna().any() or vix3m.isna().any():
+            continue
+        out[d] = in_market_fall(vix.tolist(), vix3m.tolist(), vixy.iloc[lo : i + 1].tolist())
+    return pd.Series(out)
+
+
+def splice(cm: pd.Series, duo: pd.Series, fall: pd.Series, lag: int, cost: float) -> tuple[pd.Series, pd.Series]:
+    """Daily returns and the in-Duo flag: decided at close d, traded at close d+1+lag, a switch costs 2 x cost."""
+    held = fall.reindex(cm.index).shift(2 + lag).fillna(False).astype(bool)
+    switched = held != held.shift(1).fillna(held.iloc[0])
+    r = duo.reindex(cm.index).where(held, cm) - 2 * cost * switched.shift(-1).fillna(False).astype(float)
+    return r, held
+
+
+def switch() -> None:
+    """cross_momentum solo, Duo solo, SPY and the switch on 2017-01-03 -> 2026-10-05, then the pass bar."""
+    etf = yahoo_closes(ETFS, "etfs")
+    days = [d for d in etf.index if d <= END]
+    close_b, members_b = load_b(etf, days)
+    duo = strategy_rows(close_b, members_b)["Duo"]
+    eq = pd.read_parquet(CM_RUN)["portfolio_value"]
+    eq.index = [t.date() for t in eq.index]
+    s, e = SWITCH_WINDOW
+    cm = window(eq.pct_change().dropna(), s, e)
+    fall = fall_flags(days)
+    spy = window(etf["SPY"].pct_change(fill_method=None), s, e)
+
+    rows = {"SPY buy-and-hold": spy, "cross_momentum solo": cm, "Duo solo": window(duo, s, e)}
+    held = {}
+    for name, lag, cost in (("switch", 0, COST), ("switch +1 session", 1, COST), ("switch 25 bps", 0, STRESS_COST)):
+        rows[name], held[name] = splice(cm, duo, fall, lag, cost)
+    print(f"== cross_momentum, Duo while in_market_fall is ON: {cm.index[0]} -> {cm.index[-1]}\n{HEADER}")
+    for name, r in rows.items():
+        print(line(name, r))
+    h = held["switch"]
+    years = (h.index[-1] - h.index[0]).days / 365.25
+    print(f"\nin the Duo {h.mean():.0%} of sessions, {int((h != h.shift(1)).iloc[1:].sum()) / years:.1f} switches a year")
+    print("\n== calendar years")
+    for name in ("SPY buy-and-hold", "cross_momentum solo", "Duo solo", "switch"):
+        calendar_years(rows[name], name)
+
+    m = {k: stats(v) for k, v in rows.items()}
+    sw, cmm, sp = m["switch"], m["cross_momentum solo"], m["SPY buy-and-hold"]
+    checks = [
+        (f"1. Sharpe {sw['sharpe']:.2f} >= cross_momentum {cmm['sharpe']:.2f} and SPY {sp['sharpe']:.2f}", sw["sharpe"] >= max(cmm["sharpe"], sp["sharpe"])),
+        (f"2. CAGR {sw['cagr']:+.1%} >= cross_momentum {cmm['cagr']:+.1%} - 1 pt", sw["cagr"] >= cmm["cagr"] - 0.01),
+        (f"3. max DD {sw['mdd']:+.1%} shallower than cross_momentum {cmm['mdd']:+.1%}", sw["mdd"] > cmm["mdd"]),
+    ]
+    for name in ("switch +1 session", "switch 25 bps"):
+        v = m[name]
+        ok = v["sharpe"] >= max(cmm["sharpe"], sp["sharpe"]) and v["mdd"] > cmm["mdd"]
+        checks.append((f"4. {name}: Sharpe {v['sharpe']:.2f}, max DD {v['mdd']:+.1%} still meet 1 and 3", ok))
+    print("\n== pass bar")
     for text, ok in checks:
         print(f"  {'PASS' if ok else 'FAIL'}  {text}")
     print("GO" if all(ok for _, ok in checks) else "NO")
@@ -348,6 +432,10 @@ def check() -> None:
     close[CASH] = np.linspace(100, 101, n)
     w = engine_a(close, [days[-1]])[days[-1]]
     assert abs(w.sum() - 1) < 1e-9 and set(w.index) <= {"GLD", "TLT", "DBC", "XLU", CASH} and w.get(CASH, 0) == 0
+    d5 = days[:6]
+    sw, held = splice(pd.Series(0.01, index=d5), pd.Series(-0.01, index=d5), pd.Series([False, True, True, True, True, True], index=d5), 0, 0.001)
+    assert held.tolist() == [False, False, False, True, True, True]  # ON at close 1, traded close 2, Duo earns from 3
+    assert abs(sw.iloc[2] - (0.01 - 0.002)) < 1e-12 and sw.iloc[3] == -0.01
     print("self-check OK")
 
 
@@ -358,7 +446,9 @@ def main() -> None:
         return check()
     if mode == "run":
         return run()
-    sys.exit(f"unknown mode {mode!r}: check | run")
+    if mode == "switch":
+        return switch()
+    sys.exit(f"unknown mode {mode!r}: check | run | switch")
 
 
 if __name__ == "__main__":
