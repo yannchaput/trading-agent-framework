@@ -118,10 +118,9 @@ From the 2026-11-24 assessment (docs/), ranked by priority:
 
 ### LLM benchmark
 
+[ ] Upgrade Deepseek configuration once 128Gb of RAM installed
 * Gemma 4 26B A4B MoE local second model on llama.cpp
-* Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
-* Install Strata (better of MoE) and update the framework to run Strata along with vllm - test deepseek
-* Test deepseek 4.1 flash : [X](https://x.com/NFT_Chen/status/2113854991958176118)
+[x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
 * Test Sage 1.5
 * Test Nanbeige 4.3
 * Test Qwen 3.8 35B: [X](https://x.com/Oluwaphilemon1/status/2114912917157974508)
