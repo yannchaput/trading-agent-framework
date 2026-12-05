@@ -2,9 +2,7 @@
 
 ## General
 
-[ ] Add a skill to review, challenge and validate the design of a strategy
 [ ] Set the plugins claude-api and build-evals to enable evals
-[ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Set up a mlflow server for agent evaluation
 [ ] Inscription Marget data on massive.com
 * ~~Add a parameter start/stop date and time window to the CLI for the backtest~~
@@ -24,6 +22,9 @@
 
 ## BUGS & Refactoring
 
+[ ] Move order refresh and error wrapping into the broker layer: `fallout_defensive_swing_leveraged` re-reads lost order events itself, and `AlpacaBroker.pull_order` lets raw SDK errors escape (its strategy catches `Exception`)
+[ ] Let the framework preload daily bars for minute backtests (e.g. a `daily_assets` argument of `run_backtesting`) instead of `_preload_daily_bars` in `fallout_defensive_swing_leveraged`
+[ ] Share the order-log hooks (`common/order_logging.OrderLoggingStrategy`) and the Decimal state validator (`common/json_state.py`) between the two fallout strategies
 [ ] Update tools comments with parameters + check if tool annotation is recommended
 [ ] Leverage Langchain native middleware like "Tool error " or "Tool call" limit
 [x] ~~Review `uv check` errors and fix or silent them~~
@@ -32,6 +33,8 @@
 
 ## Skills
 
+[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles)
+[ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
 [ ] Wait-what (mattpockock)
 * ~~poneytail~~
@@ -63,7 +66,7 @@
 ### Ollama
 
 * Configure **Open WebUI** : 'http://localhost:3000', start with ` docker run -d -p 3000:8080 --gpus=all -v open-webui:/app/backend/data --name open-webui --restart always ghcr.io/open-webui/open-webui:ollama`
-* Add a ollmama model for vectorization
+* Add a ollama model for vectorization
 
 #### News fetch
 
@@ -84,9 +87,8 @@ From the 2026-11-24 assessment (docs/), ranked by priority:
 
 1. ~~Leakage check, no GPU: split the 5Y and COVID judge-vs-top-10 gap and the bull conviction spread before/after Qwen 3.8's knowledge edge (~2025-04). Edge only before it = memory, not skill.~~ => No sign of memory: no edge in 2020-2023 (COVID, 2022), edge back in 2026 after the cutoff; the 2Y pre/post gap is one bad stretch (2025-05..12). Item 2 still needed for 2024-09..2025-04.
 2. ~~Anonymized replay: `anonymize` flag on the fact sheet (ticker -> "Stock 07", no `company`, keep sector/industry so the model does not guess), judge + bull + bear on ~30 pre-2025 reviews, with a rerun arm. Keep/drop rule fixed first (e.g. keeps >= 70% of the judge-minus-top-10 gap).~~ => NO LEAK DETECTED (2026-11-28, 35 reviews 2024-09..2025-04, news-off run): judge minus top 10 at 20 sessions +1.53% named vs +1.37% anon (gap +0.16%, t 0.55, below rerun noise 0.24%); verdict agreement anon 92% vs rerun 93%. Exact figures kept, so recall from the numbers is not excluded.
-3. ~~Paper run after the model's cutoff (>= 3 months): score the judge against the rank-only top-10 shadow book rebuilt from `reviews.jsonl` (no code: ranks are logged). The only truly out-of-sample proof.~~ => Rule frozen 2026-11-27 (`scripts/bull_bear/paper_judge_vs_top10.py`, spec in docs/): keep the judge only if the weekly 5-session gap has mean > 0, t >= 1 and its compounded book beats the top 10, else rank-only; paper runs only, first 13 weekly reviews. Interim 5/13: gap -1.40%, t -1.28, not a verdict. **Final read still to do, ~2027-01-21** (keep the paper judge running unchanged).
 4. ~~Survivorship-free universe: rebuild the point-in-time history with delisted names from EODHD and measure the residual bias on the no-LLM book.~~ => Discarded: the impact of delisted name does not worth the cost of EODHD subscription
-5. ~~Long stress test of the rank-only engine (no LLM, 2005-2026: 2008, 2015-16, 2018 Q4, 2022): worst drawdown of the base book, to know the real risk before live money.~~ => REJECTED against the 40% limit: top 10 by rank 2005-2026, max DD -78.9% at 98% stocks (-64.0% at 70%) vs SPY -55.2%; worst fall 2008-06 to 2011-10, peak regained 2020-07; CAGR 9.3% vs SPY 10.5%. Candidate pool is today's listings only; the effect of the missing dead companies is not measured (item 4). **So the item 3 fallback (rank-only) is not usable as it is: decide what happens if the judge fails.** Independent review 2026-11-27: -78.9% holds (its own daily recompute: -78.1%, same dates).
+5. ~~Long stress test of the rank-only engine (no LLM, 2005-2026: 2008, 2015-16, 2018 Q4, 2022): worst drawdown of the base book, to know the real risk before live money.~~ => REJECTED against the 40% limit: top 10 by rank 2005-2026, max DD -78.9% at 98% stocks (-64.0% at 70%) vs SPY -55.2%; worst fall 2008-06 to 2011-10, peak regained 2020-07; CAGR 9.3% vs SPY 10.5%. Candidate pool is today's listings only; the effect of the missing dead companies is not measured (item 4). Independent review 2026-11-27: -78.9% holds (its own daily recompute: -78.1%, same dates).
 6. ~~Score variants on the no-LLM book (shared with cross_momentum): vol-scaled or residual momentum, 52-week-high proximity, skip the last month in R(3). Rule fixed first, one untouched holdout window.~~ => NONE KEPT (2026-11-28, `scripts/bull_bear/score_variants.py`, rule: higher CAGR and Sharpe no lower on 2005-2015 and 2016-2026): on the simple weekly top 10, high_52w, residual and r3_skip fail; vol_scaled passes but fails both windows under bull_bear's book rules (CAGR -1.1% vs 0.5%, 27.9% vs 30.7%). Today's score stays.
 7. ~~Average 2-3 bull/bear ratings per stock (majority vote), the one idea left open by the judge-signal study; GPU replay with a rule fixed first.~~
 8. Point-in-time sector: SEC SIC code instead of yfinance's sector of today.
@@ -119,7 +121,8 @@ From the 2026-11-24 assessment (docs/), ranked by priority:
 ### LLM benchmark
 
 [ ] Upgrade Deepseek configuration once 128Gb of RAM installed
-* Gemma 4 26B A4B MoE local second model on llama.cpp
+[ ] Qwen 4 A3 35B
+[ ] Gemma 4 26B A4B MoE local second model on llama.cpp
 [x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
 * Test Sage 1.5
 * Test Nanbeige 4.3
