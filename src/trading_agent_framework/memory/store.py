@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -631,7 +631,7 @@ class MemoryStore:
     # --- internals --------------------------------------------------------------------
 
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def _connect(self) -> Generator[sqlite3.Connection]:
         """A connection in autocommit mode, always closed; SQLite errors become `MemoryStoreError`."""
         conn: sqlite3.Connection | None = None
         try:
@@ -645,7 +645,7 @@ class MemoryStore:
                 conn.close()
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self) -> Generator[sqlite3.Connection]:
         """One write transaction: committed on success, rolled back on any exception."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
-from tests.fakes import FakeBroker, FakeClock, FakeToolCallingChatModel, et
+from tests.fakes import FakeBroker, FakeClock, FakeToolCallingChatModel, db_rows, et
 
 from trading_agent_framework.agents.stats_store import LLMStatsStore, llm_stats_db_path
 from trading_agent_framework.agents.telemetry import CallRecord
@@ -33,7 +32,7 @@ def _run_one_agent_call(strategy: Strategy) -> None:
 
 
 def _rows(db: Path) -> list[tuple[str, str, int]]:
-    return sqlite3.connect(db).execute("SELECT run_id, agent, input_tokens FROM llm_calls ORDER BY id").fetchall()
+    return db_rows(db, "SELECT run_id, agent, input_tokens FROM llm_calls ORDER BY id")
 
 
 def _seed(tmp_path: Path, mode: TradingMode, run_id: str) -> Path:
@@ -67,7 +66,7 @@ def test_calls_are_stamped_with_the_strategy_clock(tmp_path: Path) -> None:
 
     _run_one_agent_call(strategy)
 
-    [(ts,)] = sqlite3.connect(tmp_path / "memory" / "momentum" / "paper" / "llm_stats.sqlite").execute("SELECT ts FROM llm_calls").fetchall()
+    [(ts,)] = db_rows(tmp_path / "memory" / "momentum" / "paper" / "llm_stats.sqlite", "SELECT ts FROM llm_calls")
     assert ts == _START.isoformat()
 
 

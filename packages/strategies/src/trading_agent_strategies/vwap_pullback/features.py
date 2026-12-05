@@ -74,7 +74,7 @@ def vwap_series(df: pd.DataFrame) -> pd.Series:
     cumulative_volume = volume.cumsum()
     # `.where(> 0)` turns a zero denominator into NaN instead of a division error; a NaN VWAP makes every
     # "close above/below VWAP" comparison False, so a bar with no volume yet cannot pass a VWAP gate.
-    return (typical * volume).cumsum() / cumulative_volume.where(cumulative_volume > 0)
+    return cast(pd.Series, (typical * volume).cumsum() / cumulative_volume.where(cumulative_volume > 0))
 
 
 def cumulative_volume_by_minute(df: pd.DataFrame, session_open: datetime, bar_stamp: BarStamp) -> pd.Series:
@@ -230,7 +230,7 @@ def zscores(values: Mapping[str, float]) -> dict[str, float]:
     if len(values) < 2:
         return dict.fromkeys(values, 0.0)
     series = pd.Series(dict(values), dtype=float)
-    std = series.std(ddof=0)
+    std = cast(float, series.std(ddof=0))
     if not std > 0:
         return dict.fromkeys(values, 0.0)
     return {str(key): float(value) for key, value in ((series - series.mean()) / std).items()}

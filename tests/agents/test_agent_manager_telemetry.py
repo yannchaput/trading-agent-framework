@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,7 +9,7 @@ from typing import Any
 import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.messages import AIMessage, ToolCall
-from tests.fakes import FakeToolCallingChatModel
+from tests.fakes import FakeToolCallingChatModel, db_rows
 
 from trading_agent_framework.agents.config import LLMCredentials
 from trading_agent_framework.agents.manager import AgentManager
@@ -90,7 +89,7 @@ def test_calls_land_in_a_real_sqlite_store(tmp_path: Path) -> None:
 
     handle.run("add 1 and 2")
 
-    rows = sqlite3.connect(db).execute("SELECT run_id, agent, input_tokens, tool_calls FROM llm_calls ORDER BY id").fetchall()
+    rows = db_rows(db, "SELECT run_id, agent, input_tokens, tool_calls FROM llm_calls ORDER BY id")
     assert rows == [("run_1", "trader", 100, 1), ("run_1", "trader", 130, 0)]
 
 

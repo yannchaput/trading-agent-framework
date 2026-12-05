@@ -12,7 +12,7 @@ import dataclasses
 import functools
 import logging
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -140,7 +140,7 @@ class BacktestBroker(Broker):
         self._overlap: str | None = None
 
     @contextmanager
-    def _one_thread(self, *, write: bool) -> Iterator[None]:
+    def _one_thread(self, *, write: bool) -> Generator[None]:
         """Let readers in together but a writer only alone; an overlap with another thread's write raises `BacktestError`.
 
         Reads (`get_account`, `pull_positions`) may run on several threads at once: ray_dalio's analysts read the

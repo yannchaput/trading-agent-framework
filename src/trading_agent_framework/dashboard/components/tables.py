@@ -117,7 +117,7 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
         ),
     )
 
-    selected_indices = edited_df.index[edited_df["Select"]].tolist()
+    selected_indices = edited_df.index[cast(pd.Series, edited_df["Select"])].tolist()
     return selected_indices, edited_df
 
 

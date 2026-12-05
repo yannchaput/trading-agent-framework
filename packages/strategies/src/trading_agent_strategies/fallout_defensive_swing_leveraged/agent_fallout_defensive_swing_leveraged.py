@@ -9,7 +9,7 @@ Each tick: record the finished orders, reconcile with the account, then act slee
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
@@ -140,7 +140,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                         self._act(name, today)
 
     @contextmanager
-    def _isolated(self, name: str) -> Iterator[None]:
+    def _isolated(self, name: str) -> Generator[None]:
         """Log an error of one sleeve instead of raising it, so the other sleeve still trades."""
         try:
             yield
