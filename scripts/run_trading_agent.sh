@@ -10,13 +10,19 @@ echo "Script directory: $SCRIPT_DIR"
 echo "Project directory: $PROJECT_DIR"
 echo "Wheel path: $WHEEL"
 
+# Show help if no arguments are provided
+if [ $# -eq 0 ] || [ "$1" = "--help" ]; then
+    uv run python -m trading_agent_framework.main --help
+    exit 0
+fi
+
 if [ $# -lt 2 ]; then
     echo "illegal number of parameters"
     echo "Usage: <command> [strategy_name] [backtest|paper|live] [extra_args...]"
     exit 1
 
 fi
-STRATEGY="${1:-macro_risk}"
+STRATEGY="${1:-bull_bear}"
 MODE_INPUT="${2:-backtest}"
 shift 2                    # drop the first two arguments
 EXTRA_ARGS=()
