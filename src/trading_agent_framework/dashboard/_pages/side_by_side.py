@@ -4,8 +4,13 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from trading_agent_framework.dashboard.components.charts import CHART_TEMPLATE, MODEL_COLORS
-from trading_agent_framework.dashboard.reader import load_portfolio_breakdown, load_run
+from trading_agent_framework.dashboard.components.charts import (
+    BENCHMARK_COLOR,
+    CHART_TEMPLATE,
+    MODEL_COLORS,
+    benchmark_equity,
+)
+from trading_agent_framework.dashboard.reader import load_cumulative_returns, load_portfolio_breakdown, load_run
 
 
 def page_side_by_side():
@@ -37,8 +42,9 @@ def page_side_by_side():
 
     # Unified equity curve — uses equity.parquet (same source as Detail page)
     st.subheader("Equity Curves Overlay")
-    colors = MODEL_COLORS
+    colors = [c for c in MODEL_COLORS if c != "#f59e0b"]  # amber reads as the benchmark's yellow
     fig = go.Figure()
+    benchmarks = []  # (benchmark curve, label of the run it comes from)
     for i, run in enumerate(runs):
         breakdown = load_portfolio_breakdown(run.ref)
         if breakdown and breakdown.get("dates") and breakdown.get("portfolio_value"):
@@ -52,6 +58,9 @@ def page_side_by_side():
             continue
 
         label = f"{run.ref.strategy_name} ({run.ref.run_ts[:10]})"
+        benchmark = benchmark_equity(load_cumulative_returns(run.ref), run.settings.budget if run.settings else 10000.0)
+        if benchmark:
+            benchmarks.append((benchmark, label))
         fig.add_trace(
             go.Scatter(
                 x=dates,
@@ -59,6 +68,18 @@ def page_side_by_side():
                 mode="lines",
                 name=label,
                 line=dict(color=colors[i % len(colors)], width=2),
+            )
+        )
+    # One benchmark line, from the run covering the most sessions: runs may differ in window and budget.
+    benchmark, benchmark_run = max(benchmarks, key=lambda b: len(b[0]["dates"]), default=(None, ""))
+    if benchmark:
+        fig.add_trace(
+            go.Scatter(
+                x=pd.to_datetime(benchmark["dates"]),
+                y=benchmark["values"],
+                mode="lines",
+                name=benchmark["label"],
+                line=dict(color=BENCHMARK_COLOR, width=1.5, dash="dash"),
             )
         )
     fig.update_layout(
@@ -71,6 +92,8 @@ def page_side_by_side():
         height=650,
     )
     st.plotly_chart(fig, width="stretch")
+    if benchmark:
+        st.caption(f"{benchmark['label']} uses the starting budget and dates of {benchmark_run}.")
 
     # Metric comparison
     st.subheader("Key Metrics Comparison")
