@@ -379,6 +379,19 @@ index ccd9e2ba..6c005989 100644
   stop and switch counts: accepted. Outside: find and explain the cause (a bug is fixed; a modelling difference is
   written down); never tune the defaults to close the gap. (My call.)
 
+### Acceptance result (2026-12-05, passed)
+
+`logs/fallout_defensive_swing_leveraged/backtesting/2026-12-05_051513_backtesting`, minute bars 2025-01-02 .. 2026-12-02, budget 10000, against the daily spike:
+
+| | backtest | spike | tolerance |
+|---|---|---|---|
+| total return | +56.6% (SPY +26.7%) | +64.8% | 15 points |
+| worst drop | -14.8% (SPY -18.8%) | -14.4% | 5 points |
+| stop sales | 39 (35 stop orders, 4 crossed) | 38 | 30% |
+| switches planned | 78 | 87 | 30% |
+
+The run used `BROKER=tastytrade` fees, which `initialize` now refuses: a rerun uses Alpaca fees.
+
 ## 10. Left to the builder
 
 - Whether the post-fill stop is placed from `on_filled_order` or at the next tick (within a minute either way).

@@ -19,7 +19,7 @@
 
 - **Alpaca only:** `initialize` raises `ConfigurationError` when `BROKER` is not `alpaca`, in every mode (in a backtest it only sets the fees), so the strategy's env files need `BROKER=alpaca`. Only Alpaca takes its fractional limit and stop orders.
 - **The account is not checked.** Positions in the sleeve funds and SHV are treated as this strategy's, other symbols are ignored; the account is the truth for those: unknown shares (seen on two reads) are adopted when a sleeve can take them (else only warned about), missing ones (seen on two reads) are removed, the sleeve waiting in between; and an active order of this strategy that the state does not know is adopted (the stop) or canceled. One that cannot be canceled blocks its sleeve; on SHV, a sleeve not holding SHV still gets its stop. The one SHV position is split by the saved quantities. Sizing uses the whole account's value.
-- **No settlement guard** (user, 2026-12-05): Alpaca opens every account as a margin account, 1x under $2,000, so the cash-account good-faith-violation rule very likely does not apply (inferred, not confirmed by Alpaca support). On a real cash account it would (5 candidates in the 2025-26 backtest): a guard and a cheaper variant were tried, see section 8 of `docs/superpowers/specs/2026-12-05-fallout-defensive-swing-leveraged-design.md`.
+- **No settlement guard** (user, 2026-12-05): Alpaca opens every account as a margin account, 1x under $2,000, so the cash-account good-faith-violation rule very likely does not apply (inferred, not confirmed by Alpaca support). On a real cash account it would apply (tried options: design doc, section 8).
 - **The pattern day trader rule was retired** (FINRA, 2026-06-04; replaced by intraday margin standards, none for cash accounts). The code that holds a stop back after such a refusal is leftover.
 - Daily bars (signals and ATR) are Alpaca SIP in every mode; quotes and last trades are IEX live. Fees come from `BROKER`.
 - Backtests: Alpaca minute bars by year (`YearChunkedData`); `_preload_daily_bars` loads 300 sessions of daily history, so there is no `warmup_trading_days`. No `preload_assets`: each fund's minutes are fetched on first use, and again for each year chunk.
@@ -37,17 +37,6 @@
 - The text matched for a PDT refusal (`_PDT_MARKS`) is not verified against real Alpaca; if it differs, the stop is retried every tick.
 - A backtest's SPY EMA uses about 283 sessions of history (the benchmark's own daily preload wins), live uses 300.
 
-## Acceptance backtest (2026-12-05, passed)
-
-`logs/fallout_defensive_swing_leveraged/backtesting/2026-12-05_051513_backtesting`, minute bars 2025-01-02 .. 2026-12-02, budget 10000, against the daily spike:
-
-| | backtest | spike | tolerance |
-|---|---|---|---|
-| total return | +56.6% (SPY +26.7%) | +64.8% | 15 points |
-| worst drop | -14.8% (SPY -18.8%) | -14.4% | 5 points |
-| stop sales | 39 (35 stop orders, 4 crossed) | 38 | 30% |
-| switches planned | 78 | 87 | 30% |
-
 ## Do not tune
 
-Do not tune the defaults to the 2025-2026 window. The research spike (daily Yahoo bars, 2025-01-02 .. 2026-12-04, 3 falls) gave +64.8% with a -14.4% worst drop against SPY's +26.0% / -18.8%, but it is the best of many tries on one window (spec section 3): it is no estimate of the edge. A minute backtest checks the code, not the edge.
+Do not tune the defaults to the 2025-2026 window: it is one window, already searched hard (design doc, section 3). A minute backtest checks the code, not the edge.
