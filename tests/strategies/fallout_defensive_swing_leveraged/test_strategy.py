@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, date, timedelta
 from decimal import ROUND_DOWN, ROUND_UP
 from decimal import Decimal as D
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from alpaca.data.timeframe import TimeFrameUnit
 from tests.fakes import FakeBroker, FakeClock, FakeRegimeSource, bar_payload, et, make_alpaca_barset, make_alpaca_calendar, make_bars_frame
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
+from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderType, Position, PositionSide, Quote
@@ -43,6 +45,7 @@ class FillingBroker(FakeBroker):
 
     def __init__(self, clock: FakeClock) -> None:
         super().__init__(clock, strategy_name=NAME)
+        self.fake_clock = clock
         self.account = AccountBalances(cash=D(10000), portfolio_value=D(10000), buying_power=D(10000))
         self.bar_frames = {symbol: _daily(RISING) for symbol in PRICES}
         self.bar_frames["QQQ"] = _daily(FALLING)
@@ -109,7 +112,7 @@ def _setup(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeverage
 
 
 def _next_session(broker: FillingBroker) -> None:
-    broker.clock.advance(24 * 3600)  # type: ignore[attr-defined]
+    broker.fake_clock.advance(24 * 3600)
 
 
 def _orders(broker: FillingBroker) -> list[tuple[OrderSide, str]]:
@@ -194,13 +197,20 @@ def test_no_price_at_all_skips_that_sleeve(tmp_path: Path, caplog: pytest.LogCap
     assert "no price for UPRO" in caplog.text
 
 
-def test_tier_change_sells_the_old_fund_before_buying_the_new_one(tmp_path: Path) -> None:
+def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     held, count = broker.quantity("UPRO"), len(broker.submitted)
 
     _next_session(broker)
     strategy.parameters["adx_x3"] = 101  # same bars, now tier 2
+    strategy.on_trading_iteration()
+
+    # the account may not show the proceeds yet: nothing is bought on the tick of the sale
+    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
+    sold = strategy.store.load()["spy"]
+    assert (sold.mode, sold.held, sold.quantity, sold.want) == (Mode.FRESH, None, 0, "SSO")
+
     strategy.on_trading_iteration()
 
     assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
@@ -255,7 +265,7 @@ def test_partly_filled_buy_records_the_filled_quantity(tmp_path: Path) -> None:
     assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
 
 
-def test_partly_filled_sale_keeps_the_rest_and_buys_nothing_until_all_is_sold(tmp_path: Path) -> None:
+def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     count = len(broker.submitted)
@@ -272,8 +282,12 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_nothing_until_all_is_sold(tm
     broker.stuck = set()
     strategy.on_trading_iteration()
 
-    assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
+    assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "UPRO")]
     assert broker.quantity("UPRO") == 0
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker)[count + 2 :] == [(OrderSide.BUY, "SSO")]
 
 
 def test_an_order_still_active_skips_only_its_sleeve_and_its_fill_is_recorded_later(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -396,7 +410,8 @@ def test_the_stop_is_canceled_before_the_switch_sale(tmp_path: Path) -> None:
 
     assert stop.is_canceled()
     spy = strategy.store.load()["spy"]
-    assert (spy.held, spy.stop_order_id) == ("SSO", None)
+    assert (spy.held, spy.stop_order_id) == (None, None)
+    assert broker.quantity("UPRO") == 0
 
 
 def test_no_switch_sale_while_the_stop_cancel_is_unconfirmed(tmp_path: Path) -> None:
@@ -419,7 +434,9 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     strategy.run_backtesting()
 
     assert seen["timestep"] == "minute" and seen["agent_telemetry"] is False
-    assert seen["data_source"] is AlpacaBacktestData and seen["fees"] is strategy.fees
+    assert (seen["data_source"].func, seen["data_source"].keywords) == (YearChunkedData, {"inner": AlpacaBacktestData})
+    assert seen["fees"] is strategy.fees and "warmup_trading_days" not in seen
+    assert "warmup_trading_days" not in strategy.parameters  # the daily preload is the only warm-up
     assert strategy.resolved_window() == (et(2025, 1, 2), et(2026, 12, 4))
     assert strategy.parameters["budget"] == 10000 and strategy.parameters["weight"] == D("0.49")
 
@@ -452,7 +469,7 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
     strategy.run_backtesting(
         start=et(2026, 11, 30),
         end=et(2026, 11, 30, 23, 59),
-        data_source=lambda start, end: AlpacaBacktestData(start, end, client=history, trading_client=history),
+        data_source=partial(YearChunkedData, inner=partial(AlpacaBacktestData, client=history, trading_client=history)),
     )
 
     # a steady rise is tier 3 for both; the buys filled on minute bars and their stops come from daily ATRs

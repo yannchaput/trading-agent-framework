@@ -1,18 +1,20 @@
 """fallout_defensive_swing_leveraged: each index sleeve holds a 1x, 2x or 3x ETF by trend strength, or SHV. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
-with marketable limit orders, the sale first.
+with marketable limit orders: the sale on one tick, the buy on a later one.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
+from functools import partial
 from typing import Any
 
 import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
+from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
@@ -194,7 +196,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     # --- orders --------------------------------------------------------------------------
 
     def _converge(self, name: str, sleeve: Sleeve) -> Sleeve:
-        """Move the sleeve from the fund it holds to the one it wants: sell all of the old one, then buy.
+        """Move the sleeve one step towards the fund it wants: sell the one it holds, or buy once it holds none.
 
         A STOPPED sleeve wants nothing (`want` None) and is left alone. An order that does not fill, in
         whole or in part, is finished by a later tick.
@@ -207,9 +209,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             # priced before the stop is canceled: with no price the fund stays protected
             if limit is None or not self._cancel_stop(sleeve):
                 return sleeve
-            sleeve = self._switch(name, sleeve, sleeve.held, sleeve.quantity, OrderSide.SELL, limit)
-            if sleeve.held is not None:
-                return sleeve  # not all sold: buy only once the sleeve holds nothing
+            # the buy waits for the next tick: an account read right after the fill may not show the proceeds yet
+            return self._switch(name, sleeve, sleeve.held, sleeve.quantity, OrderSide.SELL, limit)
         atr_value = None
         if want != self.parameters["park_symbol"]:  # the stop distance is needed to record the buy
             frame = self._daily_frames([want]).get(want)
@@ -343,5 +344,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
         self._daily_window = (start - timedelta(days=warmup_calendar_days(DAILY_BARS)), end)
-        defaults: dict[str, Any] = dict(data_source=AlpacaBacktestData, timestep="minute", agent_telemetry=False, fees=self.fees)
+        defaults: dict[str, Any] = dict(
+            # minute bars one year at a time (the window is two years); daily bars come from the whole window
+            data_source=partial(YearChunkedData, inner=AlpacaBacktestData),
+            timestep="minute",
+            agent_telemetry=False,  # no agent runs
+            fees=self.fees,
+        )
         return super().run_backtesting(**{**defaults, **overrides})
