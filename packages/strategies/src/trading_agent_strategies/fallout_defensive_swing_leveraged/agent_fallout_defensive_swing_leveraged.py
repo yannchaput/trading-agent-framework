@@ -452,7 +452,10 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 self._log_over_fill(order, sleeve.quantity)
                 session = sleeve.stop_placed_session or today
                 sleeve = on_stop_fill(sleeve, order.filled_quantity, self._fill_price(order), session)
-                self.log_warning(f"[{name}] STOPPED OUT: sold {order.filled_quantity:.2f} {order.asset.symbol} at {self._fill_price(order):.2f}")
+                sold = f"sold {order.filled_quantity:.2f} {order.asset.symbol} at {self._fill_price(order):.2f}"
+                # `on_stop_fill` leaves no quantity once the whole holding is sold
+                outcome = f"STOP PARTLY FILLED: {sold}, {sleeve.quantity:.2f} left" if sleeve.quantity > 0 else f"STOPPED OUT: {sold}"
+                self.log_warning(f"[{name}] {outcome}")
         sleeve = replace(sleeve, stop_order_id=None)
         self._save(name, sleeve)
         return sleeve

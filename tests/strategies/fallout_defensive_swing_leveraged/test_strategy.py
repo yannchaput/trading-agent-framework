@@ -1423,3 +1423,20 @@ def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest
 
     assert "[spy] ENTRY BUY sent" not in caplog.text
     assert "[qqq] ENTRY BUY sent: buy " in caplog.text
+
+
+def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _protected(tmp_path)
+    stop = _order(broker, _spy(strategy).stop_order_id)
+    held = broker.quantity("UPRO")
+    broker.partial = {"UPRO": D("0.5")}
+    broker.price("UPRO", D(97))
+    broker.process_orders()  # half of the stop fills
+    broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    left = held - stop.filled_quantity
+    assert f"[spy] STOP PARTLY FILLED: sold {stop.filled_quantity:.2f} UPRO at 96.99, {left:.2f} left" in caplog.text
+    assert "STOPPED OUT" not in caplog.text
