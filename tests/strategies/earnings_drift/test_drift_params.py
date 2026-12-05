@@ -12,7 +12,7 @@ def test_defaults_match_the_spec() -> None:
     assert (params.min_trail_percent, params.default_trail_percent, params.max_trail_percent) == (3.0, 8.0, 15.0)
     assert (params.min_abnormal_pct, params.min_hold_ratio, params.min_close_location, params.min_rel_volume) == (0.03, 0.5, 0.5, 2.0)
     assert (params.min_price, params.min_dollar_volume) == (10.0, 20_000_000.0)
-    assert params.live_bar_delay_seconds == 300.0
+    assert params.live_bar_delay_seconds == 1200.0
     assert params.tool_budget_per_item == 4
     assert params.news_limit == 50
     assert not hasattr(params, "surprise_lookback_hours") and not hasattr(params, "surprise_window_hours")

@@ -28,7 +28,7 @@ class DriftParams:
         bars_lookback_sessions: Daily bars read per name: the 60-session run-up plus margin.
         news_limit: Articles per event symbol, read oldest first over the reaction session.
         event_lookback_days: Older SEC submission pages are read back to the cycle's date minus this.
-        live_bar_delay_seconds: Paper/live wait after the close, so the daily bar is final.
+        live_bar_delay_seconds: Paper/live wait after the close, so the daily bar is final: it is a SIP bar, read 15 minutes back.
         cancel_wait_seconds: How long a cancel is waited for.
         tool_budget_per_item: Tool calls per candidate or holding in one agent run (order tools and skip exempt).
         agent_temperature: Sampling temperature of the agent; None leaves the LLM server's default.
@@ -56,7 +56,7 @@ class DriftParams:
     bars_lookback_sessions: int = 75  # daily bars read per name: the 60-session run-up plus margin
     news_limit: int = 50  # articles per event symbol, read oldest first over the reaction session
     event_lookback_days: int = 10  # older SEC submission pages are read back to the cycle's date minus this
-    live_bar_delay_seconds: float = 300.0  # paper/live wait after the close, so the daily bar is final
+    live_bar_delay_seconds: float = 1200.0  # paper/live wait after the close: the SIP daily bar is read 15 minutes back
     cancel_wait_seconds: float = 30.0
     tool_budget_per_item: int = 4  # tool calls per candidate or holding in one agent run (order tools and skip exempt)
     agent_temperature: float | None = 0.3

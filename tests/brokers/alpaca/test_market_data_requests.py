@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from alpaca.data.enums import Adjustment, DataFeed
@@ -9,6 +9,7 @@ from tests.fakes import ET, et, weekday_sessions
 from trading_agent_framework.brokers.alpaca.market_data import (
     MAX_NEWS_LIMIT,
     MAX_SYMBOLS_PER_REQUEST,
+    bars_feed,
     bars_start,
     build_bars_request,
     build_latest_quote_request,
@@ -80,6 +81,14 @@ def test_bars_start_ignores_sessions_after_end() -> None:
 def test_bars_start_without_any_past_session_raises() -> None:
     with pytest.raises(BrokerError, match="no session"):
         bars_start(_END, 1, "day", weekday_sessions(date(2026, 9, 14), 2))
+
+
+def test_day_bars_use_sip_fifteen_minutes_back() -> None:
+    assert bars_feed("day", _END) == ("sip", _END - timedelta(minutes=15))
+
+
+def test_minute_bars_stay_on_iex_in_real_time() -> None:
+    assert bars_feed("minute", _END) == ("iex", _END)
 
 
 def test_chunk_assets_dedupes_and_batches() -> None:

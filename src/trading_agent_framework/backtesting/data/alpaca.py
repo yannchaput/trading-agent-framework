@@ -5,8 +5,9 @@ sessions matter more than Yahoo's decades of free history (design spec, section 
 
 The feed is SIP by default (every exchange): IEX alone is ~2-3% of volume, so a thin
 stock has no bar in many minutes and a simulated stop fills late or never. Live and
-paper stay on IEX (SIP data under 15 minutes old needs a paid plan), so a backtest's
-signals are cleaner than the ones live trading sees; pass `feed="iex"` for parity.
+paper read SIP daily bars too, but IEX minute bars (SIP data under 15 minutes old needs
+a paid plan), so a minute backtest's signals are cleaner than the ones live trading
+sees; pass `feed="iex"` for parity.
 
 Bars are re-indexed from Alpaca's bar-START convention to this subsystem's
 bar-CLOSE convention (see `data/base.py`): a daily bar's index becomes its
