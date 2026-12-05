@@ -1,0 +1,63 @@
+# fallout_defensive_swing_leveraged -- three momentum leads (short design)
+
+Follow-up to `2026-12-05-fallout-defensive-swing-leveraged-design.md`. Branch `fix/session-equity-premarket` (user's
+choice, on top of the two backtest fixes).
+
+## Why
+
+The analysis of run `2026-12-05_153439` (rerun `225513` after the equity fix) found the strategy holds 0.88x on
+average and misses up-trends: ADX picks 2x/3x on the strength of a FALL (-DI > +DI on 40 of 169 QQQ and 53 of 184 SPY
+tier >= 2 sessions; the 2026-10-28 QLD buy), a stopped sleeve waits for a 1% dip that a rally never gives (up to 37
+sessions in cash), and the 1 x ATR stop ends 36 of 76 round trips. Goal: more of the up-trends, so a better total
+return.
+
+## Goals, non-goals, anti-goals
+
+- **Goals:** three new behaviours, each behind a parameter whose default keeps today's rule; one minute backtest per
+  lead; keep a lead only if it passes the bar below.
+- **Non-goals:** a trailing stop, next-day re-entry or 2 x ATR (already lost in the spikes); new funds or sleeves;
+  changing any other threshold.
+- **Anti-goals:** a grid of settings to pick the best cell (one setting per lead); changing the defaults of a lead
+  that fails.
+
+## Constraints
+
+- Test window: the default `BASELINE_2Y_HI_TECH_FALL` (2025-01-06 .. 2026-12-04), the same as the original runs.
+  User's decision (2026-12-05): reusing it is fine because these are new behaviours, not re-tunes of the existing
+  ones.
+- Baseline: run `2026-12-05_225513_backtesting` (+50.4% total, worst drop -15.3%), with the session-equity fix.
+- Pass bar (my call, shown to the user): total return above +50.4%, worst drop no worse than -17.3% (2 points).
+  The backtest is deterministic (no LLM): one run per variant.
+
+## Approaches
+
+1. **Parameters in the real strategy, minute backtests** -- chosen by the user: tests the code that would trade,
+   with minute stop fills and order timing.
+2. Daily replay script first, build only winners: rejected, the spike and the minute backtest differed by 8 points,
+   more than the effects measured here.
+3. Change the rule outright, compare commits: rejected, no easy A/B or combination.
+
+## The leads
+
+1. **Direction for tiers 2 and 3** (`di_filter`, default off): in `signals.read_tier`, tier 3 and tier 2 also need
+   +DI(14) > -DI(14) (`DMP_14` > `DMN_14` from the same `ta.adx` frame); otherwise an `up` index is tier 1. Tiers 1
+   and 0 are unchanged. The log line shows +DI and -DI.
+2. **Re-entry on recovery** (`recovery_reentry`, default off), user's option A: when a STOPPED sleeve is planned
+   and its tier (>= 1) is unchanged, and the fund's last completed daily close is above `sale_price`, the sleeve
+   drops the buy-back and becomes FRESH wanting the tier fund, so it buys at the session's first tick like any entry
+   (marketable limit, new stop from the new fill). Otherwise today's rule (the 1% dip limit) applies.
+   `rule.plan_session` gets the fund's last close (None when unknown: no re-entry).
+3. **Wider stop**: the existing `stop_atr` parameter at 1.5 instead of 1.0. No code change.
+
+## Runs
+
+Baseline (done), then `di_filter`, `recovery_reentry`, `stop_atr` 1.5, each alone; then one run with every lead
+that passed. A run is a minute backtest of the default window with only that parameter changed (passed through the
+strategy's parameters, not by editing the default). Results go in a short table in this doc.
+
+## Left to the builder
+
+- How a variant's parameter is passed to the run (`run_backtesting` overrides or a throwaway script).
+- Where the agent reads the fund's last daily close for lead 2 (the same daily bars as the ATR).
+- Log wording for the re-entry ("RECOVERY re-entry: <fund> closed X above sale Y").
+- Removing the switch and code of a lead that fails, after the runs.
