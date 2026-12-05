@@ -238,6 +238,130 @@ for host clock skew);
   warning and place it at the next session's first tick (the position is unprotected for the rest of the session).
   Known limit, not modelled in backtests.
 
+### Trial 2: lock the sale instead of delaying the buy (2026-12-05, not adopted)
+
+**Context.** The settlement guard delays every re-buy by a session. A good-faith violation is not the buy, though: it is
+selling what unsettled money bought before that money settles (any ticker; the account's cash is one pool). Also,
+[Alpaca opens every account as a margin account](https://docs.alpaca.markets/us/docs/account-plans), under $2,000 with
+1x buying power, so on Alpaca the cash-account rule very likely does not apply (inferred from the account type; no
+Alpaca page says it in those words, and Alpaca support was not asked).
+
+**Trial 2.** Buy at once, as without the guard. A position bought while any sale is unsettled gets no sale until that
+sale settles: no stop order, no crossed-stop sale, no switch. Normal rules resume on the settlement session.
+
+**Outcome**, minute backtest 2025-01-02..2026-12-04:
+
+| | no guard (b883aa99) | trial 2 | guard (kept) | SPY |
+|---|---|---|---|---|
+| run (`logs/.../backtesting/2026-12-05_...`) | 111800 | 112653 | 091329 | |
+| total return | +56.6% | +55.4% | +26.6% | +26.7% |
+| worst drop | -14.8% | -15.8% | -15.4% | -18.8% |
+| Sharpe | 1.39 | 1.35 | 0.79 | 0.79 |
+| stop-order sales | 35 | 32 | 26 | |
+| buys after a same-day sale | 55 | 58 | 0 | |
+| same-day sales of what such a buy got | 5 | 0 | 0 | |
+
+The last row is a count over the trade list (same-day sales only), not a broker's. No guard reproduces the first
+acceptance run exactly (190 fills), so the whole drop is the guard's.
+
+**Decision (user, 2026-12-05): keep the guard.** Trial 2 stays an option. Its limits: one window; a locked position has
+no protection for the rest of its buy day (to Monday for a Friday buy), which this window hardly tests on a 3x fund;
+no tests of its own, and the three guard tests of `test_strategy.py` fail on it.
+
+Its code, against b6db6454:
+
+```diff
+diff --git a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py
+index b3f3679f..07e268b2 100644
+--- a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py
++++ b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py
+@@ -291,6 +291,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
+         want = sleeve.want
+         assert want is not None  # `_act` sends a sleeve without one to `_buy_back`
+         if sleeve.held is not None:
++            if self._locked(sleeve, today):
++                return
+             limit = self._marketable_limit(sleeve.held, OrderSide.SELL)
+             if limit is None:  # priced before the stop is canceled: with no price the fund stays protected
+                 return
+@@ -315,16 +317,22 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
+         if quantity is not None:
+             self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
+ 
++    def _unsettled_sale(self) -> date | None:
++        """The latest sale of any sleeve whose proceeds have not settled today."""
++        today = self.clock.now().astimezone(MARKET_TZ).date()
++        sales = [s.sold_session for s in self._load_all().values() if s.sold_session is not None and not settled(s.sold_session, today)]
++        return max(sales, default=None)
++
++    def _locked(self, sleeve: Sleeve, today: date) -> bool:
++        """Whether the held fund was bought with money that has not settled yet."""
++        return sleeve.locked_sale is not None and not settled(sleeve.locked_sale, today)
++
+     def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
+         """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash.
+ 
+         None without cash, and while any sleeve's last sale has not settled: the account's money is one pool, so a buy
+         could spend another sleeve's unsettled proceeds, and its stop would then sell what they bought.
+         """
+-        today = self.clock.now().astimezone(MARKET_TZ).date()
+-        if any(s.sold_session is not None and not settled(s.sold_session, today) for s in self._load_all().values()):
+-            self._warn_once(symbol, f"{symbol} not bought: sale proceeds not settled yet")
+-            return None
+         account = self.broker.get_account()
+         budget = min(self.parameters["weight"] * account.portfolio_value, self.spendable_cash(account))
+         quantity = (budget / limit).quantize(_SHARE_STEP, ROUND_DOWN)
+@@ -365,6 +373,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
+         else:
+             self._log_over_fill(order, order.quantity)
+             sleeve = on_entry_fill(sleeve, order.asset.symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
++            sleeve = replace(sleeve, locked_sale=self._unsettled_sale())
+         self._save(name, sleeve)
+         return sleeve
+ 
+@@ -442,6 +451,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
+                 return sleeve
+             self._log_over_fill(order, order.quantity)
+             sleeve = on_entry_fill(sleeve, symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
++            sleeve = replace(sleeve, locked_sale=self._unsettled_sale())
+         sleeve = replace(sleeve, buyback_order_id=None)
+         self._save(name, sleeve)
+         return sleeve
+@@ -462,7 +472,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
+         symbol = sleeve.held
+         if sleeve.mode is not Mode.INVESTED or symbol is None or sleeve.held != sleeve.want:
+             return
+-        if sleeve.stop_order_id is not None:
++        if sleeve.stop_order_id is not None or self._locked(sleeve, today):
+             return
+         assert sleeve.stop_price is not None  # an INVESTED sleeve has one
+         last = self._last_price(symbol)  # None: the broker still checks a resting stop
+diff --git a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/rule.py b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/rule.py
+index c81518a7..c763eb86 100644
+--- a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/rule.py
++++ b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/rule.py
+@@ -37,6 +37,7 @@ class Sleeve:
+     buyback_placed_session: date | None = None  # session of the buy-back order
+     seen_price: Decimal | None = None  # price of `held` when last planned; None = none since the entry
+     sold_session: date | None = None  # session of the last sale: no buy until its proceeds settle
++    locked_sale: date | None = None  # unsettled sale when `held` was bought: no sale until it settles
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/store.py b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/store.py
+index ccd9e2ba..6c005989 100644
+--- a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/store.py
++++ b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/store.py
+@@ -66,6 +66,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
+         buyback_placed_session=_date(raw["buyback_placed_session"]),
+         seen_price=_price(raw["seen_price"]),
+         sold_session=_date(raw["sold_session"]),
++        locked_sale=_date(raw["locked_sale"]),
+     )
+     # what the rule relies on, per mode
+     owns = sleeve.held is not None and sleeve.quantity > 0
+```
+
 ## 9. Testing
 
 - Unit tests (`tests/strategies/fallout_defensive_swing_leveraged/`, hand-written fakes from `tests/fakes.py`):
