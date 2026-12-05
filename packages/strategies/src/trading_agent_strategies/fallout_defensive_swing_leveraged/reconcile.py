@@ -9,6 +9,15 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode
 # The sleeve is None for shares no sleeve can take.
 Difference = tuple[str | None, str, Decimal]
 
+# new shares per old share
+_SPLIT_RATIOS = tuple(ratio for n in (2, 3, 4, 5, 10) for ratio in (Decimal(n), 1 / Decimal(n)))
+_SPLIT_TOLERANCE = Decimal("0.0001")  # relative: a split rounds fractional shares
+
+
+def is_split(saved: Decimal, held: Decimal) -> bool:
+    """Whether going from `saved` to `held` shares looks like a fund split."""
+    return saved > 0 and any(abs(held / saved / ratio - 1) <= _SPLIT_TOLERANCE for ratio in _SPLIT_RATIOS)
+
 
 def differences(
     sleeves: Mapping[str, Sleeve],

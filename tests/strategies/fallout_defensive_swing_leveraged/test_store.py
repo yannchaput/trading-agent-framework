@@ -30,6 +30,7 @@ def _full(mode: Mode, fund: str) -> Sleeve:
         planned_session=date(2026, 11, 5),
         stop_refused_session=date(2026, 11, 3),
         stop_placed_session=date(2026, 11, 4),
+        buyback_placed_session=date(2026, 11, 5),
     )
 
 

@@ -5,7 +5,7 @@ from decimal import Decimal as D
 
 import pytest
 
-from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences
+from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
 FUNDS = {"spy": {"SPY", "SSO", "UPRO"}, "qqq": {"QQQ", "QLD", "TQQQ"}}
@@ -32,3 +32,11 @@ def test_orphan_park_shares_never_go_to_a_busy_sleeve(qqq: Sleeve, taker: str | 
     sleeves = {"spy": Sleeve(want="SHV"), "qqq": qqq}
 
     assert _differences(sleeves, {"SHV": D(2)}, busy={"spy"}) == [(taker, "SHV", D(2))]
+
+
+@pytest.mark.parametrize(
+    ("held", "split"),
+    [("20", True), ("30", True), ("100", True), ("5", True), ("3.333333333", True), ("1", True), ("10", False), ("15", False), ("0", False), ("19.9", False)],
+)
+def test_only_clean_ratios_are_splits(held: str, split: bool) -> None:
+    assert is_split(D(10), D(held)) is split

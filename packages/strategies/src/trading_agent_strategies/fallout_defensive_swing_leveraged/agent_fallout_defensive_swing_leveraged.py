@@ -30,7 +30,7 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
-from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences
+from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     Mode,
     Sleeve,
@@ -49,6 +49,8 @@ ORDER_WAIT_SECONDS = 60  # a marketable limit fills in seconds; after this it is
 DAILY_BARS = 300  # daily history read for the indicators
 _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
+_FINAL = (OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR)
+_PDT_MARKS = ("pattern day", "pdt", "40310100")  # in Alpaca's body of a pattern-day-trader refusal
 
 
 class FalloutDefensiveSwingLeveragedStrategy(Strategy):
@@ -94,6 +96,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         # each sleeve's unsettled switch order, with the ATR its stop will be set from (buys of a tier fund)
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
         self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
+        self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
 
     def initialize(self) -> None:
         """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one)."""
@@ -342,9 +345,35 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     def _apply_finished(self, name: str, today: date) -> None:
         """Record the sleeve's switch, stop and buy-back orders that are final."""
-        sleeve = self._settle(name, self._load(name))
+        sleeve = self._load(name)
+        # a switch order from an earlier tick, or a DAY order from an earlier session, cannot still be working:
+        # its stream event may be lost
+        stale = [self._switch_orders[name][0].identifier] if name in self._switch_orders else []
+        placed = ((sleeve.stop_order_id, sleeve.stop_placed_session), (sleeve.buyback_order_id, sleeve.buyback_placed_session))
+        stale += [order_id for order_id, session in placed if order_id and session != today]
+        for order_id in stale:
+            order = self.broker.get_tracked_order(order_id)
+            if order is not None and order.is_active():
+                self._refresh(order)
+        sleeve = self._settle(name, sleeve)
         sleeve = self._apply_stop(name, sleeve, today)
         self._apply_buyback(name, sleeve)
+
+    def _refresh(self, order: Order) -> None:
+        """Take the broker's own status of a tracked order whose stream event may be lost.
+
+        A final one is copied onto the order and untracked, so that later lookups ask the broker again.
+        """
+        try:
+            real = self.broker.pull_order(order.identifier)
+        except Exception as exc:  # can raise a raw SDK error
+            self.log_warning(f"lookup of order {order.identifier} failed: {exc}")
+            return
+        if real is None or real is order or real.status not in _FINAL:
+            return
+        self.log_warning(f"{order.side} {order.asset.symbol} is {real.status} at the broker: no event was received")
+        order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+        self.broker.tracker.untrack(order)
 
     def _fetch(self, order_id: str) -> tuple[bool, Order | None]:
         """A checked lookup: `(False, None)` when it raised (the order may exist), `(True, None)` when there is none."""
@@ -362,9 +391,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if not found or (order is not None and order.is_active()):
             return sleeve
         if order is not None:
-            if order.status is OrderStatus.ERROR and order.order_type is OrderType.STOP:
-                self.log_warning(f"the stop of {order.asset.symbol} was rejected (pattern day trader rule?): next try next session")
-                sleeve = replace(sleeve, stop_refused_session=today)
             if order.filled_quantity > 0 and order.asset.symbol == sleeve.held:
                 self._log_over_fill(order, sleeve.quantity)
                 session = sleeve.stop_placed_session or today
@@ -409,7 +435,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         symbol = sleeve.held
         if sleeve.mode is not Mode.INVESTED or symbol is None or sleeve.held != sleeve.want:
             return
-        if sleeve.stop_order_id is not None or sleeve.stop_refused_session == today:
+        if sleeve.stop_order_id is not None:
             return
         assert sleeve.stop_price is not None  # an INVESTED sleeve has one
         try:
@@ -428,12 +454,19 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._wait_or_cancel(order)
             self._apply_stop(name, sleeve, today)
             return
-        order = self._send(symbol, sleeve.quantity, OrderSide.SELL, stop_price=sleeve.stop_price.quantize(_CENT, ROUND_DOWN))
-        if order is None:
-            self.log_warning(f"stop of {symbol} refused (pattern day trader rule?): the position is unprotected until the next session")
-            self._save(name, replace(sleeve, stop_refused_session=today))
-        else:
-            self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))
+        if sleeve.stop_refused_session == today:
+            return  # no resting stop today; the crossed check above still runs
+        stop_price = sleeve.stop_price.quantize(_CENT, ROUND_DOWN)
+        try:
+            order = self.submit_order(self.create_order(symbol, sleeve.quantity, OrderSide.SELL, stop_price=stop_price))
+        except TradingFrameworkError as exc:
+            if any(mark in str(exc).lower() for mark in _PDT_MARKS):
+                self.log_warning(f"stop of {symbol} refused by the pattern day trader rule, no resting stop until the next session: {exc}")
+                self._save(name, replace(sleeve, stop_refused_session=today))
+            else:
+                self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
+            return
+        self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))
 
     def _release_stop(self, name: str, sleeve: Sleeve, today: date) -> Sleeve | None:
         """Cancel the sleeve's stop before a switch sale.
@@ -475,7 +508,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             return
         order = self._send(fund, quantity, OrderSide.BUY, limit_price=limit)
         if order is not None:
-            self._save(name, replace(sleeve, buyback_order_id=order.identifier))
+            self._save(name, replace(sleeve, buyback_order_id=order.identifier, buyback_placed_session=today))
 
     # --- reconciliation ------------------------------------------------------------------
 
@@ -501,9 +534,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         park = self.parameters["park_symbol"]
         funds = {name: set(spec["funds"].values()) for name, spec in self.parameters["sleeves"].items()}
         blocked = {name for name, symbols in funds.items() if unknown & {*symbols, park}}
+        shares_held = {symbol: p.quantity for symbol, p in positions.items()}
+        blocked |= self._reconcile_splits(sleeves, shares_held, blocked | recorded | set(self._switch_orders), today)
         busy = blocked | recorded | set(self._switch_orders) | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
         park_busy = park_recorded or park in unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
-        found = differences(sleeves, {symbol: p.quantity for symbol, p in positions.items()}, funds, park, busy, park_busy)
+        found = differences(sleeves, shares_held, funds, park, busy, park_busy)
 
         missing: set[tuple[str, str]] = set()
         for name, symbol, shares in found:
@@ -527,6 +562,39 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 self._shares_found(name, sleeve, symbol, shares, positions[symbol])
         self._missing = missing
         return blocked
+
+    def _reconcile_splits(self, sleeves: dict[str, Sleeve], held: dict[str, Decimal], skip: set[str], today: date) -> set[str]:
+        """Rescale the INVESTED sleeves whose fund split (live only), once two reads in a row show it.
+
+        Returns:
+            The sleeves that look split: nothing else is done with them on this tick, so no stop is
+            compared with a price before both are on the same scale.
+        """
+        seen: set[str] = set()
+        for name, sleeve in sleeves.items():
+            if name in skip or sleeve.mode is not Mode.INVESTED or sleeve.held is None:
+                continue
+            stop = self.broker.get_tracked_order(sleeve.stop_order_id) if sleeve.stop_order_id else None
+            if stop is not None and stop.filled_quantity > 0:
+                continue  # the stop sold some: fewer shares, not a split
+            shares = held.get(sleeve.held, Decimal(0))
+            if not is_split(sleeve.quantity, shares):
+                continue
+            seen.add(name)
+            if name not in self._splits:
+                self.log_warning(f"[{name}] {sleeve.held} went from {sleeve.quantity} to {shares} shares, a split? waiting for a second read")
+                continue
+            with self._isolated(name):
+                released = self._release_stop(name, sleeve, today)  # the stop at the old price goes first
+                if released is None:
+                    continue
+                assert released.entry_price is not None and released.stop_price is not None  # INVESTED
+                scale = released.quantity / shares
+                scaled = replace(released, quantity=shares, entry_price=released.entry_price * scale, stop_price=released.stop_price * scale)
+                self.log_warning(f"[{name}] {released.held} split: {released.quantity} -> {shares} shares, stop {released.stop_price} -> {scaled.stop_price}")
+                self._save(name, scaled)
+        self._splits = seen
+        return seen
 
     def _clear_unknown_orders(self, today: date) -> set[str]:
         """Adopt or cancel the active orders the strategy has no record of (failed submit, restart mid-switch).
@@ -554,6 +622,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self.log_warning(f"canceling an unrecorded {order.side} {symbol} order")
             if self._cancel(order):
                 self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
+            if order.is_active():
+                self._refresh(order)  # the confirmation may be lost
             if order.is_active():
                 remaining.add(symbol)
         return remaining
@@ -613,12 +683,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         quantity: Decimal,
         side: OrderSide,
         *,
-        limit_price: Decimal | None = None,
-        stop_price: Decimal | None = None,
+        limit_price: Decimal,
     ) -> Order | None:
         """Submit a DAY order; None, with a warning, when it raises, so the other sleeve still trades."""
         try:
-            return self.submit_order(self.create_order(symbol, quantity, side, limit_price=limit_price, stop_price=stop_price))
+            return self.submit_order(self.create_order(symbol, quantity, side, limit_price=limit_price))
         except TradingFrameworkError as exc:
             self.log_warning(f"submitting {side} {symbol} failed (check the account): {exc}")
             return None
@@ -632,11 +701,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
 
     def _cancel(self, order: Order) -> bool:
-        """Ask for a cancel; False, with a warning, when the request raises."""
+        """Ask for a cancel; False, with a warning, when the request raises (then the broker is asked for the status)."""
         try:
             self.cancel_order(order)
         except TradingFrameworkError as exc:
             self.log_warning(f"could not cancel {order.side} {order.asset.symbol} (it may have filled): {exc}")
+            self._refresh(order)
             return False
         return True
 

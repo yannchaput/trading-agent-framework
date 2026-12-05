@@ -58,6 +58,7 @@ class FillingBroker(FakeBroker):
         self.rejected: set[str] = set()
         self.ignores_cancel = False
         self.refused: list[Order] = []
+        self.refusal = "rejected"
         self.unseen: list[Order] = []
         self.positions_error = False
         clock.on_wait = self.process_orders
@@ -70,7 +71,7 @@ class FillingBroker(FakeBroker):
         symbol = order.asset.symbol
         if symbol in self.rejected or (order.order_type is OrderType.STOP and f"{symbol}-stop" in self.rejected):
             self.refused.append(order)
-            raise BrokerError("rejected")
+            raise BrokerError(self.refusal)
         return super()._submit_order(order)
 
     def sync_open_orders(self) -> list[Order]:
@@ -795,9 +796,12 @@ def test_a_stop_is_placed_even_when_the_session_cannot_be_planned(tmp_path: Path
     assert len(_stops(broker)) == 2
 
 
+PDT_REFUSAL = '{"code":40310100,"message":"trade denied due to pattern day trading protection"}'
+
+
 def test_refused_stop_waits_for_the_next_session(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected = {"UPRO-stop"}
+    broker.rejected, broker.refusal = {"UPRO-stop"}, PDT_REFUSAL
 
     strategy.on_trading_iteration()
     _tick(broker, strategy)
@@ -809,13 +813,13 @@ def test_refused_stop_waits_for_the_next_session(tmp_path: Path, caplog: pytest.
     assert len(_stops(broker)) == 1
 
 
-def test_a_stop_rejected_after_acceptance_is_not_resent_every_minute(tmp_path: Path) -> None:
+def test_a_stop_rejected_after_acceptance_is_placed_again(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     broker.tracker.process_trade_event(_stops(broker)[0], OrderEvent.ERROR)
 
     _tick(broker, strategy)
 
-    assert len(_stops(broker)) == 1
+    assert len(_stops(broker)) == 2
 
 
 def test_adopts_an_unowned_fund_position_with_a_stop(tmp_path: Path) -> None:
@@ -1052,3 +1056,172 @@ def test_a_buyback_fill_waits_for_the_atr_and_is_never_bought_again(tmp_path: Pa
     broker.bar_frames["UPRO"] = frame
     _tick(broker, strategy)
     assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+
+
+def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected, broker.refusal = {"UPRO-stop"}, "connection reset"
+    strategy.on_trading_iteration()
+    _tick(broker, strategy)
+    assert _spy(strategy).stop_refused_session is None
+
+    broker.rejected = set()
+    _tick(broker, strategy)
+
+    assert len(_stops(broker)) == 1
+
+
+def test_a_crossed_stop_sells_even_on_a_refused_day(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected, broker.refusal = {"UPRO-stop"}, PDT_REFUSAL
+    strategy.on_trading_iteration()
+    _tick(broker, strategy)
+    broker.price("UPRO", D(90))
+
+    _tick(broker, strategy)
+
+    assert (_spy(strategy).mode, broker.quantity("UPRO")) == (Mode.STOPPED, 0)
+
+
+# --- lost stream events ----------------------------------------------------------------------
+
+
+def _filled_unheard(broker: FillingBroker, order: Order, price: D) -> None:
+    """The broker filled `order` but no event arrived: the tracker still has it active, REST knows better."""
+    assert order.quantity is not None
+    broker.remote_orders[order.identifier] = replace(order, status=OrderStatus.FILL, filled_quantity=order.quantity, avg_fill_price=price, transactions=[])
+    broker.hold(order.asset.symbol, broker.quantity(order.asset.symbol) + (order.quantity if order.side is OrderSide.BUY else -order.quantity))
+
+
+def test_a_lost_stop_fill_is_read_next_session_and_applied_once(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    stop = _stops(broker)[0]
+    _filled_unheard(broker, stop, D(97))
+    _next_session(broker)
+
+    strategy.on_trading_iteration()
+
+    spy = _spy(strategy)
+    assert (spy.mode, spy.sale_price, spy.stop_session, spy.stop_order_id) == (Mode.STOPPED, 97, TODAY, None)
+    assert stop not in broker.tracker.get_active_orders()
+    _tick(broker, strategy)
+    assert _spy(strategy).sale_price == 97
+
+
+def test_a_failed_stop_cancel_reads_the_fill_and_sells_nothing_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    broker, strategy = _protected(tmp_path)
+    stop = _stops(broker)[0]
+    strategy.parameters["adx_x3"] = 101
+    strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), planned_session=None)})
+    count = len(broker.submitted)
+
+    def refuse(order: Order) -> None:
+        _filled_unheard(broker, stop, D(97))
+        raise BrokerError("order is not cancelable")
+
+    monkeypatch.setattr(broker, "cancel_order", refuse)
+
+    _tick(broker, strategy)
+
+    assert broker.submitted[count:] == []
+    assert (_spy(strategy).mode, _spy(strategy).want) == (Mode.FRESH, "SSO")
+
+
+def test_a_buyback_whose_expiry_was_lost_is_placed_again(tmp_path: Path) -> None:
+    broker, strategy, _ = _stopped_out(tmp_path)
+    _new_day(broker, strategy)
+    first = _order(broker, _spy(strategy).buyback_order_id)
+    broker.remote_orders[first.identifier] = replace(first, status=OrderStatus.EXPIRED, transactions=[])
+    _next_session(broker)
+
+    strategy.on_trading_iteration()
+
+    assert _spy(strategy).buyback_order_id not in (None, first.identifier)
+    assert first not in broker.tracker.get_active_orders()
+
+
+def test_a_lost_switch_fill_is_read_on_a_later_tick(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.stuck, broker.ignores_cancel = {"UPRO"}, True
+    strategy.on_trading_iteration()
+    _filled_unheard(broker, broker.submitted[0], D("100.01"))
+
+    _tick(broker, strategy)
+
+    assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+    assert len(_buys(broker)) == 1
+
+
+def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    broker, strategy = _setup(tmp_path)
+    stray = strategy.create_order("UPRO", 10, OrderSide.BUY, limit_price=D(90))
+    broker.unseen = [stray]
+    broker.remote_orders[stray.identifier] = replace(stray, status=OrderStatus.CANCELED, transactions=[])
+
+    def refuse(order: Order) -> None:
+        raise BrokerError("order is not cancelable")
+
+    monkeypatch.setattr(broker, "cancel_order", refuse)
+
+    strategy.on_trading_iteration()
+
+    assert broker.quantity("UPRO") > 0
+
+
+# --- fund splits -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ratio", "price"), [(D(2), D(50)), (D("0.2"), D(500))])
+def test_a_split_scales_the_sleeve_on_the_second_read(tmp_path: Path, ratio: D, price: D) -> None:
+    broker, strategy = _protected(tmp_path)
+    before = _spy(strategy)
+    assert before.entry_price is not None and before.stop_price is not None
+    for order in broker.tracker.get_active_orders():
+        broker.tracker.process_trade_event(order, OrderEvent.CANCELED)  # the DAY stop expires
+    broker.hold("UPRO", before.quantity * ratio)
+    broker.price("UPRO", price)
+    _next_session(broker)
+    count = len(broker.submitted)
+
+    strategy.on_trading_iteration()
+
+    assert broker.submitted[count:] == [] and _spy(strategy).quantity == before.quantity
+
+    _tick(broker, strategy)
+
+    spy = _spy(strategy)
+    assert broker.submitted[count:] == []  # nothing is sold or placed on the tick the split is applied
+    assert (spy.mode, spy.quantity) == (Mode.INVESTED, before.quantity * ratio)
+    assert (spy.entry_price, spy.stop_price) == (before.entry_price / ratio, before.stop_price / ratio)
+
+    _tick(broker, strategy)
+
+    assert [(o.order_type, o.quantity) for o in broker.submitted[count:]] == [(OrderType.STOP, spy.quantity)]
+
+
+def test_a_split_replaces_a_resting_stop(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    old = _stops(broker)[0]
+    broker.hold("UPRO", broker.quantity("UPRO") * 2)
+
+    _tick(broker, strategy)
+    assert not old.is_canceled()
+    _tick(broker, strategy)
+    _tick(broker, strategy)
+
+    new = _order(broker, _spy(strategy).stop_order_id)
+    assert old.is_canceled()
+    assert (new.quantity, new.stop_price) == (broker.quantity("UPRO"), D("49.00"))
+
+
+def test_an_unclean_ratio_is_not_a_split(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    for order in broker.tracker.get_active_orders():
+        broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
+    stop_price = _spy(strategy).stop_price
+    broker.hold("UPRO", broker.quantity("UPRO") * D("1.5"))
+    _next_session(broker)
+
+    strategy.on_trading_iteration()
+
+    assert (_spy(strategy).quantity, _spy(strategy).stop_price) == (broker.quantity("UPRO"), stop_price)

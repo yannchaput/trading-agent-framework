@@ -63,6 +63,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
         planned_session=_date(raw["planned_session"]),
         stop_refused_session=_date(raw["stop_refused_session"]),
         stop_placed_session=_date(raw["stop_placed_session"]),
+        buyback_placed_session=_date(raw["buyback_placed_session"]),
     )
     # what the rule relies on, per mode
     owns = sleeve.held is not None and sleeve.quantity > 0
