@@ -396,7 +396,7 @@ Run `uv run agent fallout_defensive_swing backtesting` (default window 3-25 Nove
 
 ### 📈 `fallout_defensive_swing_leveraged` — SPY and QQQ trends with 1x, 2x or 3x ETFs, tight stops (no LLM)
 
-Two sleeves of 49% each hold SPY/SSO/UPRO and QQQ/QLD/TQQQ by trend strength (EMA100, ADX, MACD), or SHV while the trend is down, with a 1 x ATR stop under each fund and a limit buy-back 1% under a stop sale. Env file `env/.env.fallout_defensive_swing_leveraged.<mode>`: `BROKER=alpaca`, `ALPACA_API_*`, `ALPACA_DATA_*`. Use a dedicated account. Run `uv run agent fallout_defensive_swing_leveraged backtesting` (2025-01-02 to 2026-12-04, Alpaca minute bars). **Before the first paper run**, run `scripts/tests/smoke_alpaca_fractional_limit_stop.py` (not run yet). Leveraged ETFs can gap far through a stop, and the research figures are the best of many tries on one two-year window. Rule and known limits: the package `CLAUDE.md`.
+Two sleeves of 49% each hold SPY/SSO/UPRO and QQQ/QLD/TQQQ by trend strength (EMA100, ADX, MACD), or SHV while the trend is down, with a 1 x ATR stop under each fund and a limit buy-back 1% under a stop sale. Env file `env/.env.fallout_defensive_swing_leveraged.<mode>`: `BROKER=alpaca`, `ALPACA_API_*`, `ALPACA_DATA_*`. Use a dedicated account. Run `uv run agent fallout_defensive_swing_leveraged backtesting` (2025-01-06 to 2026-12-04, Alpaca minute bars). **Before the first paper run**, run `scripts/tests/smoke_alpaca_fractional_limit_stop.py` (not run yet). Leveraged ETFs can gap far through a stop, and the research figures are the best of many tries on one two-year window. Rule and known limits: the package `CLAUDE.md`.
 
 ### 📈 `congress_trades` — Copy Nancy Pelosi's disclosed stock holdings (researcher, portfolio manager, trader)
 

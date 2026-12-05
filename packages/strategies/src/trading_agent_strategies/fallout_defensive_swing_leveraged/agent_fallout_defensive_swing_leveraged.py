@@ -21,7 +21,7 @@ import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
-from trading_agent_framework.backtesting.time_window import PredefinedWindow
+from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
@@ -75,8 +75,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "limit_offset": Decimal("0.002"),
         "budget": 10000,
         "benchmark_symbol": "SPY",
-        "backtesting_start": PredefinedWindow.BASELINE_2Y_HI_TECH_FALL[0],
-        "backtesting_end": PredefinedWindow.BASELINE_2Y_HI_TECH_FALL[1],
+        "backtesting_start": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[0],
+        "backtesting_end": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[1],
     }
 
     def __init__(self, broker: Broker, *, mode: TradingMode = TradingMode.PAPER, fees: TradingFeeFactory | None = None, **kwargs: Any) -> None:
