@@ -119,10 +119,16 @@ def on_exit_fill(sleeve: Sleeve, quantity: Decimal) -> Sleeve:
 
 
 def on_stop_fill(sleeve: Sleeve, quantity: Decimal, price: Decimal, session: date) -> Sleeve:
-    """Subtract a stop sale; STOPPED once nothing is left (a partial fill leaves the stop working)."""
+    """Subtract a stop sale; a partial fill leaves the stop working.
+
+    Once nothing is left the sleeve is STOPPED, or FRESH if a switch to another fund was pending:
+    a buy-back priced from the old fund's sale would be wrong for the new one.
+    """
     left = sleeve.quantity - quantity
     if left > 0:
         return replace(sleeve, quantity=left)
+    if sleeve.want is not None and sleeve.want != sleeve.held:
+        return replace(_sold_out(sleeve, Mode.FRESH), sale_price=None, stop_session=None)
     return replace(_sold_out(sleeve, Mode.STOPPED), want=None, sale_price=price, stop_session=session)
 
 

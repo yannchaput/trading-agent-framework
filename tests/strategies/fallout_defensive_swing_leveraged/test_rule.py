@@ -93,16 +93,12 @@ def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped, tier, wan
     assert (s.sale_price, s.stop_session, buyback_limit(s, P)) == (None, None, None)
 
 
-def test_stopped_at_tier_0_never_waits_for_a_buyback():
-    # A stop can fill after tier 0 was planned and before the switch sale went through.
-    pending = on_stop_fill(
-        plan_session(on_entry_fill(Sleeve(), "SSO", D("1"), D("100"), D("2"), P), 0, DAY, P),
-        D("1"),
-        D("97"),
-        DAY,
-    )
-    s = plan_session(pending, 0, NEXT_DAY, P)
-    assert (s.mode, s.want, s.sale_price) == (Mode.FRESH, "SHV", None)
+@pytest.mark.parametrize(("tier", "want"), [(3, "UPRO"), (0, "SHV")])
+def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested, tier, want):
+    s = on_stop_fill(plan_session(invested, tier, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
+    assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), want, tier)
+    assert (s.sale_price, s.stop_session, s.stop_price) == (None, None, None)
+    assert buyback_limit(s, P) is None
 
 
 def test_buyback_fill_reinvests_in_the_same_fund_with_a_new_stop(stopped):
