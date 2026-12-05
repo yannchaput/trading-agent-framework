@@ -224,14 +224,14 @@ for host clock skew);
 
 ## 8. Account constraints
 
-- **A dedicated paper account** (user, 2026-12-05; paper and live refuse a non-Alpaca broker or an account with other
-  positions): the account holds only this strategy, so reconciliation treats it
+- **A dedicated paper account** (user, 2026-12-05; not enforced by code): the account holds only this strategy, so reconciliation treats it
   as the truth. The state still saves each sleeve's quantity, so when both sleeves are parked the one SHV position is
   split by those quantities (the rest, if any, goes to the sleeve with the larger saved quantity). A later combined
   strategy with bull_bear, each with its own portfolio, is a separate design.
 - **Alpaca account type:** the framework configures Alpaca with a 1x margin multiplier (no margin borrowing). That is
   a margin-type account, so there is no cash-account settlement guard here (unlike the parent, which runs on a
-  Tastytrade cash account).
+  Tastytrade cash account). **Correction (2026-12-05):** the user's real account is a cash account, so a settlement guard
+  is needed before real money (not built).
 - **Pattern day trader rule:** under $25k of equity, Alpaca refuses a 4th day trade in 5 sessions. A same-day entry
   then stop is a day trade; the spike saw at most 2 in any 5 sessions. If Alpaca refuses a stop for that reason, log a
   warning and place it at the next session's first tick (the position is unprotected for the rest of the session).

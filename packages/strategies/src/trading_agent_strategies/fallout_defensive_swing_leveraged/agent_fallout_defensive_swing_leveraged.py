@@ -21,7 +21,6 @@ import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
-from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
@@ -29,7 +28,7 @@ from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities import Asset, Order, OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
+from trading_agent_framework.utils.errors import TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
@@ -87,12 +86,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             mode: Trading mode.
             fees: Fee model of the backtests; the one of `BROKER` when omitted.
             kwargs: Passed to `Strategy`.
-
-        Raises:
-            ConfigurationError: paper or live on a broker other than Alpaca.
         """
-        if mode is not TradingMode.BACKTESTING and not isinstance(broker, AlpacaBroker):
-            raise ConfigurationError(f"{type(self).__name__} trades on Alpaca only outside backtests (BROKER=alpaca)")
         super().__init__(broker, mode=mode, **kwargs)
         self.fees = fees if fees is not None else TradingFeeFactory.from_env()
         self._daily_window: tuple[datetime, datetime] | None = None  # backtests: what to preload daily bars over
@@ -106,24 +100,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
 
     def initialize(self) -> None:
-        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one).
-
-        Raises:
-            ConfigurationError: paper or live on an account that holds anything but the sleeves' funds and the park fund.
-        """
-        if not self.is_backtesting:
-            self._require_dedicated_account()
+        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one)."""
         self.sleeptime = "1M"
         self.iteration_start_time = time(9, 31)
         self.store = StateStore(self.state_file(), log=self._log, fresh=self.is_backtesting)
         self._preload_daily_bars()
-
-    def _require_dedicated_account(self) -> None:
-        """Sizing and reconciliation treat the whole account as this strategy's."""
-        own = {self.parameters["park_symbol"], *(fund for sleeve in self.parameters["sleeves"].values() for fund in sleeve["funds"].values())}
-        others = sorted({p.asset.symbol for p in self.get_positions() if p.quantity != 0} - own)
-        if others:
-            raise ConfigurationError(f"{type(self).__name__} needs a dedicated account, it also holds: {', '.join(others)}")
 
     def on_trading_iteration(self) -> None:
         """One tick: record the finished orders, reconcile with the account, then act on each sleeve.

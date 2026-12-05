@@ -17,14 +17,12 @@ from tests.fakes import FakeBroker, FakeClock, FakeRegimeSource, bar_payload, et
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
-from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderStatus, OrderType, Position, PositionSide, Quote, TimeInForce
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
+from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_framework.utils.strategy_factory import build_strategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged import agent_fallout_defensive_swing_leveraged as agent_module
 from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
@@ -33,12 +31,6 @@ TODAY = date(2026, 11, 30)
 PRICES = {"SPY": D(700), "SSO": D(80), "UPRO": D(100), "QQQ": D(600), "QLD": D(90), "TQQQ": D(60), "SHV": D(110)}
 RISING = [100 + i * 0.5 for i in range(300)]  # tier 3
 FALLING = [500 - 0.003 * i * i for i in range(300)]  # accelerating fall: under its EMA, MACD down -> tier 0
-
-
-@pytest.fixture(autouse=True)
-def _fakes_pass_for_alpaca(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Outside backtests the strategy accepts only an `AlpacaBroker`."""
-    monkeypatch.setattr(agent_module, "AlpacaBroker", FakeBroker)
 
 
 def _daily(closes: Sequence[float]) -> pd.DataFrame:
@@ -1330,24 +1322,3 @@ def test_an_unremovable_park_order_does_not_protect_a_sleeve_with_missing_shares
     _tick(broker, strategy)
 
     assert _stops(broker) == []
-
-
-@pytest.mark.parametrize("mode", [TradingMode.PAPER, TradingMode.LIVE])
-def test_only_alpaca_outside_backtests(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: TradingMode) -> None:
-    monkeypatch.setattr(agent_module, "AlpacaBroker", AlpacaBroker)
-
-    with pytest.raises(ConfigurationError, match="Alpaca"):
-        FalloutDefensiveSwingLeveragedStrategy(FakeBroker(FakeClock(et(2026, 11, 30, 9, 31)), strategy_name=NAME), mode=mode, project_root=tmp_path)
-
-
-def test_initialize_refuses_an_account_with_other_positions(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.hold("UPRO", D(1))
-    broker.hold("SHV", D(1))
-    strategy.initialize()  # the strategy's own funds are fine
-
-    broker.hold("MSFT", D(1))
-    broker.hold("AAPL", D(2))
-
-    with pytest.raises(ConfigurationError, match="AAPL, MSFT"):
-        strategy.initialize()
