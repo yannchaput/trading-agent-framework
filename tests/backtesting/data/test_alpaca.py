@@ -258,7 +258,7 @@ def test_load_honors_its_own_start_and_end_arguments() -> None:
     request = data_client.bars_requests[0]
     # `StockBarsRequest` stores naive datetimes internally.
     assert request.start.replace(tzinfo=UTC) == other_start
-    assert request.end.replace(tzinfo=UTC) == other_end
+    assert request.end.replace(tzinfo=UTC) == datetime(2026, 2, 9, 23, 59, 59, 999999, tzinfo=MARKET_TZ).astimezone(UTC)  # end of other_end's market date
 
 
 def test_bars_lazy_fetch_uses_the_constructor_fixed_window() -> None:
@@ -276,7 +276,7 @@ def test_bars_lazy_fetch_uses_the_constructor_fixed_window() -> None:
     assert len(data_client.bars_requests) == 1
     request = data_client.bars_requests[0]
     assert request.start.replace(tzinfo=UTC) == START
-    assert request.end.replace(tzinfo=UTC) == END
+    assert request.end.replace(tzinfo=UTC) == datetime(2026, 1, 9, 23, 59, 59, 999999, tzinfo=MARKET_TZ).astimezone(UTC)  # end of END's market date
 
 
 def test_load_widened_for_warmup_reaches_bars_before_the_narrow_start() -> None:
@@ -483,3 +483,23 @@ def test_default_clients_are_built_from_env_credentials_when_not_injected(
 
     assert result is not None and list(result.df["close"]) == [150.0]
     assert built == ["data", "trading"]
+
+
+def test_minute_bars_are_requested_through_the_end_of_the_end_date() -> None:
+    """A bare-midnight `end` means "through that day" (as `sessions()` reads it): the
+    request must cover the whole date, or the last session is simulated with no minute
+    bars (2026-12-05 fallout_defensive_swing_leveraged run: equity frozen on 2026-12-04
+    while the benchmark fell 1.5%).
+    """
+    trading_client = FakeTradingClient()
+    trading_client.calendar_response = [make_alpaca_calendar("2026-01-09")]
+    data_client = FakeStockHistoricalDataClient()
+    data_client.bars["AAPL"] = [bar_payload("2026-01-09T15:00:00Z", 150.0)]
+    end = datetime(2026, 1, 9, tzinfo=MARKET_TZ)
+    source = AlpacaBacktestData(START, end, client=data_client, trading_client=trading_client)
+
+    source.bars(AAPL, datetime(2026, 1, 9, 16, tzinfo=MARKET_TZ), 1, "minute")
+
+    request_end = data_client.bars_requests[0].end.replace(tzinfo=UTC).astimezone(MARKET_TZ)
+    assert request_end.date() == date(2026, 1, 9)
+    assert request_end.hour == 23
