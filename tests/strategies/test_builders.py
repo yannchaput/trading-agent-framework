@@ -40,6 +40,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "earnings_drift",
         "earnings_drift_baseline",
         "fallout_defensive_swing",
+        "fallout_defensive_swing_leveraged",
         "insider_trades",
         "news_binary",
         "ray_dalio",

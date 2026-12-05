@@ -118,6 +118,7 @@ Cash while STOPPED, not SHV: the buy-back can fill at any minute and needs no pr
   framework's 2% `BUY_BUFFER` is the cash buffer). A buy-back reuses the sleeve's stop proceeds, capped the same way.
   (My call: sizing on portfolio value at each buy, which rebalances a little at each switch; the spike let the sleeves
   drift.)
+  As built: a buy-back is sized like any buy (`weight` x portfolio value, capped), not from the stop proceeds.
 
 ### 5.4 Timing
 
@@ -132,20 +133,26 @@ New package `packages/strategies/src/trading_agent_strategies/fallout_defensive_
 of `fallout_defensive_swing/` (tick structure, `_wait_or_cancel`, `_send`, fee helpers, state store pattern) with the
 rule rewritten:
 
-- `signals.py` -- **pure**: `tier(daily_bars, params) -> int` and `atr(daily_bars, length) -> Decimal`.
-- `rule.py` -- **pure**: `SleeveState` (state, fund held, tier, entry price, stop price, stop sale price) and
-  `decide(sleeve, tier, ...) -> list of intents` (switch, place stop, place buy-back, cancel buy-back, nothing).
-- `store.py` -- `JsonStateStore` of the two sleeves (each with its fund's quantity) (`data/fallout_defensive_swing_leveraged_state_<mode>.json`,
+- `signals.py` -- **pure**: `read_tier(frame, params) -> Reading | None` (the tier and the values behind it) and
+  `atr(frame, length) -> Decimal | None`.
+- `rule.py` -- **pure**: the frozen `Sleeve` (mode FRESH / INVESTED / PARKED / STOPPED, fund held, quantity, fund
+  wanted, tier, prices, order ids, sessions) and one transition function per event: `plan_session`, `on_entry_fill`,
+  `on_exit_fill`, `on_stop_fill`, plus `buyback_limit` and `stop_crossed`. FRESH = no position of its own yet, or
+  between two funds.
+- `reconcile.py` -- **pure**: `differences` (account against sleeves) and `is_split`.
+- `store.py` -- `JsonStateStore` of the two sleeves (`data/fallout_defensive_swing_leveraged_state_<mode>.json`,
   wiped by `fresh=` in backtests), version 1.
 - `agent_fallout_defensive_swing_leveraged.py` -- `FalloutDefensiveSwingLeveragedStrategy`: the tick, the orders,
-  reconciliation, logging.
+  reconciliation, logging. A switch sells on one tick and buys on a later one.
 - `CLAUDE.md` for the package; `builders.py` gets `build_fallout_defensive_swing_leveraged`;
   `packages/strategies/pyproject.toml` gets the entry point `fallout_defensive_swing_leveraged`; the strategies
   index `CLAUDE.md` lists it.
 
-**Reconciliation** (every tick, as in the parent): the account is the truth. A sleeve fund held but the state says
-otherwise: adopt it with entry = average cost and a stop from today's ATR. State INVESTED but nothing held and no
-stop fill recorded: treat as STOPPED at the last price. A stop order missing while INVESTED: place it.
+**Reconciliation** (every tick): the account is the truth. A sleeve fund held but the state says otherwise: adopt it
+with entry = average cost and a stop from today's ATR. Shares missing on two reads in a row: removed (an INVESTED
+sleeve with nothing left is treated as stopped at the last price). A stop order missing while INVESTED: place it. An
+unrecorded active order: adopt it if it is the sleeve's stop, else cancel it. A fund split (a clean ratio that the
+price agrees with, seen twice) rescales the quantity, entry and stop.
 
 **Parameters** (class `parameters` dict; every value overridable):
 

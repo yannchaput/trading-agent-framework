@@ -27,6 +27,7 @@ uv run ruff format --check                # formatting check
 uv run pyright                            # type check
 uv run interrogate -v                     # docstring coverage of src/ (gate: >= 80%)
 uv run python scripts/tests/smoke_alpaca_orders.py     # manual paper-trading smoke test: broker orders
+uv run python scripts/tests/smoke_alpaca_fractional_limit_stop.py  # manual paper-trading smoke test: Alpaca takes fractional DAY limit and stop orders (places paper orders)
 uv run python scripts/tests/smoke_strategy_paper.py    # manual paper-trading smoke test: strategy lifecycle
 uv run python scripts/tests/smoke_alpaca_data.py       # manual paper-account smoke test: market data + indicators (read-only)
 uv run python scripts/tests/smoke_quality_screen.py    # manual smoke test: fundamentals quality screen against real SEC + Yahoo (read-only)
@@ -64,7 +65,7 @@ Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under t
 
 The concrete strategies are a separate, optional distribution, a uv workspace member: `packages/strategies/` (`trading-agent-strategies`, importable as `trading_agent_strategies`). The core never imports it: `utils/strategy_factory.py` finds the builders through the `trading_agent_framework.strategies` entry-point group (declared in `packages/strategies/pyproject.toml`, one entry per CLI name, pointing at `trading_agent_strategies.builders:build_<name>`), and `agent` exits with an install hint when none is installed. Entry points are written at install time: after editing them run `uv sync --all-packages --extra dashboard` again. Run `agent` from the repo root (`find_project_root()` takes the nearest `pyproject.toml`). Its nested docs (paths relative to `packages/strategies/src/trading_agent_strategies/`):
 
-- `CLAUDE.md` -- the strategy index; `common/` shared code; `builders.py` the 12 builders; one `CLAUDE.md` per strategy (`bill_ackman`, `bull_bear`, `congress_trades`, `cross_momentum`, `earnings_drift`, `fallout_defensive_swing`, `insider_trades`, `news_builtin`, `ray_dalio`, `sector_pods`, `vwap_pullback`). The tests stay in the root `tests/strategies/` (they share `tests/fakes.py`).
+- `CLAUDE.md` -- the strategy index; `common/` shared code; `builders.py` the 13 builders; one `CLAUDE.md` per strategy (`bill_ackman`, `bull_bear`, `congress_trades`, `cross_momentum`, `earnings_drift`, `fallout_defensive_swing`, `fallout_defensive_swing_leveraged`, `insider_trades`, `news_builtin`, `ray_dalio`, `sector_pods`, `vwap_pullback`). The tests stay in the root `tests/strategies/` (they share `tests/fakes.py`).
 
 ## Key patterns / gotchas
 

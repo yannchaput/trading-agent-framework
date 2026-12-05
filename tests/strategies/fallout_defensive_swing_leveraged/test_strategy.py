@@ -22,6 +22,7 @@ from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderStatus, OrderType, Position, PositionSide, Quote, TimeInForce
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.strategy_factory import build_strategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
@@ -143,6 +144,12 @@ def _next_session(broker: FillingBroker) -> None:
 
 def _orders(broker: FillingBroker) -> list[tuple[OrderSide, str]]:
     return [(o.side, o.asset.symbol) for o in broker.submitted]
+
+
+def test_factory_builds_the_strategy() -> None:
+    strategy = build_strategy(NAME, FakeBroker(FakeClock(et(2026, 11, 30, 10)), strategy_name=NAME), TradingMode.PAPER)
+
+    assert isinstance(strategy, FalloutDefensiveSwingLeveragedStrategy)
 
 
 def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:

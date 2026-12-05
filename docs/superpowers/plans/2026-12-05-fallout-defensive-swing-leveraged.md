@@ -128,6 +128,7 @@ The user runs the smoke script during market hours before Task 10; a refused sto
 def test_day_bars_use_sip_fifteen_minutes_back() -> None:
     assert bars_feed("day", _END) == ("sip", _END - timedelta(minutes=15))
 
+
 def test_minute_bars_stay_on_iex_in_real_time() -> None:
     assert bars_feed("minute", _END) == ("iex", _END)
 ```
@@ -139,6 +140,7 @@ def test_get_bars_requests_daily_bars_from_sip():
     data.get_bars([Asset("SPY")], 30, "day", end=END)
     assert fake_client.bar_requests[-1].feed == DataFeed.SIP
     assert fake_client.bar_requests[-1].end == END - timedelta(minutes=15)
+
 
 def test_get_bars_requests_minute_bars_from_iex():
     data.get_bars([Asset("SPY")], 30, "minute", end=END)
@@ -185,21 +187,26 @@ def test_unfilled_day_limit_is_canceled_at_the_close_on_minute_bars() -> None:
     assert order.status is OrderStatus.CANCELED
     assert order in broker.tracker.canceled.snapshot()
 
+
 def test_day_limit_filled_during_the_session_is_not_canceled() -> None:
     assert order.status is OrderStatus.FILLED
 
+
 def test_gtc_limit_survives_the_close() -> None:
     assert order.status is OrderStatus.NEW  # still pending the next morning
+
 
 def test_day_order_on_daily_bars_keeps_filling_at_the_next_open() -> None:
     # daily frame, market buy submitted 09:30 on day 1; advance to day 2's close
     assert order.status is OrderStatus.FILLED
     assert order.avg_fill_price == Decimal(str(day2_open))
 
+
 def test_day_order_sent_after_the_close_expires_at_the_next_close() -> None:
     # submitted 16:05 on day 1 (minute bars), limit never touched; at 16:00 day 1 + 1 minute: still NEW;
     # after day 2's 16:00: CANCELED
     assert statuses == [OrderStatus.NEW, OrderStatus.CANCELED]
+
 
 def test_expiry_is_recorded_when_the_clock_passes_the_close_without_a_new_bar() -> None:
     # advance exactly to 16:00 then to 20:00 (no bars after 16:00): CANCELED by 20:00
@@ -262,26 +269,32 @@ git commit -m "feat(backtesting): expire DAY orders at the session close like li
   spread, low = close - spread). Tests:
 
 ```python
-def test_strong_uptrend_is_tier_3():      # 300 closes rising 1.0/day: ADX high, above EMA
+def test_strong_uptrend_is_tier_3():  # 300 closes rising 1.0/day: ADX high, above EMA
     assert read_tier(_frame(rising), SignalParams()).tier == 3
 
-def test_x3_threshold_is_a_parameter():   # same frame, adx_x3=1000 -> 2
+
+def test_x3_threshold_is_a_parameter():  # same frame, adx_x3=1000 -> 2
     assert read_tier(_frame(rising), SignalParams(adx_x3=1000)).tier == 2
 
-def test_weak_uptrend_is_tier_1():        # above EMA, adx_x2=1000 and adx_x3=1000
+
+def test_weak_uptrend_is_tier_1():  # above EMA, adx_x2=1000 and adx_x3=1000
     assert read_tier(_frame(rising), SignalParams(adx_x2=1000, adx_x3=1000)).tier == 1
 
-def test_downtrend_is_tier_0():           # 300 closes falling, last close below EMA, MACD under signal
+
+def test_downtrend_is_tier_0():  # 300 closes falling, last close below EMA, MACD under signal
     assert read_tier(_frame(falling), SignalParams()).tier == 0
+
 
 def test_below_ema_with_macd_turning_up_is_tier_1():  # long fall then a sharp 10-day rebound still under the EMA
     reading = read_tier(_frame(fall_then_bounce), SignalParams())
     assert reading.close < reading.ema and reading.macd_up and reading.tier == 1
 
+
 def test_too_short_history_reads_nothing():
     assert read_tier(_frame(rising[:50]), SignalParams()) is None
 
-def test_atr_of_a_constant_range_is_that_range():   # high-low = 1.0 every day, no gaps
+
+def test_atr_of_a_constant_range_is_that_range():  # high-low = 1.0 every day, no gaps
     assert atr(_frame([100.0] * 60, spread=0.5), 14) == Decimal("1.0")
 ```
 
@@ -331,46 +344,58 @@ def test_atr_of_a_constant_range_is_that_range():   # high-low = 1.0 every day, 
 ```python
 P = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D("1.0"), buyback_dip=D("0.01"))
 
+
 def test_fresh_sleeve_wants_the_tier_fund():
     assert plan_session(Sleeve(), 3, DAY, P).want == "UPRO"
 
+
 def test_tier_0_wants_the_park_fund():
     assert plan_session(Sleeve(), 0, DAY, P).want == "SHV"
+
 
 def test_entry_fill_sets_a_stop_one_atr_under_the_fill():
     s = on_entry_fill(Sleeve(want="SSO", tier=2), "SSO", D("10"), D("100"), D("2.5"), P)
     assert (s.mode, s.held, s.quantity, s.stop_price) == (Mode.INVESTED, "SSO", D("10"), D("97.5"))
 
+
 def test_park_fill_has_no_stop():
     s = on_entry_fill(Sleeve(want="SHV", tier=0), "SHV", D("5"), D("110"), None, P)
     assert (s.mode, s.stop_price) == (Mode.PARKED, None)
+
 
 def test_stop_fill_moves_to_stopped_with_a_buyback_one_percent_lower():
     s = on_stop_fill(invested_sso_10_at_100, D("10"), D("97"), DAY)
     assert (s.mode, s.held, s.want, s.sale_price) == (Mode.STOPPED, None, None, D("97"))
     assert buyback_limit(s, P) == D("96.03")
 
+
 def test_partial_stop_fill_stays_invested_with_the_rest():
     s = on_stop_fill(invested_sso_10_at_100, D("4"), D("97"), DAY)
     assert (s.mode, s.quantity) == (Mode.INVESTED, D("6"))
+
 
 def test_stopped_same_tier_keeps_waiting_for_the_buyback():
     s = plan_session(stopped_tier_2, 2, NEXT_DAY, P)
     assert (s.want, buyback_limit(s, P)) == (None, D("96.03"))
 
+
 def test_stopped_new_tier_follows_the_trend_and_drops_the_buyback():
     s = plan_session(stopped_tier_2, 1, NEXT_DAY, P)
     assert (s.want, buyback_limit(s, P)) == ("SPY", None)
 
+
 def test_stopped_tier_0_parks():
     assert plan_session(stopped_tier_2, 0, NEXT_DAY, P).want == "SHV"
+
 
 def test_buyback_fill_reinvests_in_the_same_fund_with_a_new_stop():
     s = on_entry_fill(stopped_tier_2, "SSO", D("10"), D("96.03"), D("2"), P)
     assert (s.mode, s.stop_price, s.sale_price) == (Mode.INVESTED, D("94.03"), None)
 
+
 def test_stop_crossed_only_at_or_under_the_stop():
     assert stop_crossed(invested_sso_10_at_100, D("97.5")) and not stop_crossed(invested_sso_10_at_100, D("97.51"))
+
 
 def test_switch_sale_to_zero_clears_the_holding():
     s = on_exit_fill(invested_sso_10_at_100, D("10"))
@@ -454,29 +479,40 @@ def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve():
     assert broker.quantity("UPRO") > 0 and broker.quantity("SHV") > 0
     assert [o.order_type for o in broker.submitted] == [OrderType.LIMIT, OrderType.LIMIT]
 
+
 def test_each_buy_is_49_percent_of_the_book_at_most():
     run_tick()
     assert broker.quantity("UPRO") * price("UPRO") <= D("0.49") * D(10000) + D("0.01")
 
+
 def test_buy_limit_is_ask_plus_offset_rounded_up():
     run_tick()
     assert first_buy.limit_price == (ask("UPRO") * D("1.002")).quantize(D("0.01"), ROUND_UP)
+
 
 def test_tier_change_sells_the_old_fund_before_buying_the_new_one():
     # day 2 bars: SPY ADX drops between 20 and 30 -> want SSO
     run_tick(day=2)
     assert [(o.side, o.asset.symbol) for o in day2_orders][:2] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
 
+
 def test_second_tick_of_a_session_does_not_replan():
-    run_tick(); run_tick(minute=1)
+    run_tick()
+    run_tick(minute=1)
     assert len(broker.submitted) == count_after_first_tick + stops_only
 
+
 def test_unfilled_buy_is_retried_next_tick():
-    broker.stuck = {"UPRO"}; run_tick(); broker.stuck = set(); run_tick(minute=1)
+    broker.stuck = {"UPRO"}
+    run_tick()
+    broker.stuck = set()
+    run_tick(minute=1)
     assert broker.quantity("UPRO") > 0
 
-def test_missing_bars_skips_only_that_sleeve():        # Review Focus 3
-    broker.daily.pop("QQQ"); run_tick()
+
+def test_missing_bars_skips_only_that_sleeve():  # Review Focus 3
+    broker.daily.pop("QQQ")
+    run_tick()
     assert broker.quantity("UPRO") > 0 and broker.quantity("SHV") == 0
     assert "no daily bars for QQQ" in caplog.text
 ```
@@ -525,52 +561,83 @@ Behaviour (spec 5.2, 5.3, 6 "Reconciliation", 8):
 
 ```python
 def test_entry_fill_gets_a_day_stop_one_atr_under_it():
-    run_tick(); run_tick(minute=1)
+    run_tick()
+    run_tick(minute=1)
     stop = order_by_id(state["spy"].stop_order_id)
     assert (stop.order_type, stop.time_in_force, stop.quantity) == (OrderType.STOP, TimeInForce.DAY, broker.quantity("UPRO"))
 
+
 def test_stop_fill_moves_the_sleeve_to_stopped_and_cash():
-    hit_stop("UPRO"); run_tick(minute=2)
+    hit_stop("UPRO")
+    run_tick(minute=2)
     assert state["spy"].mode is Mode.STOPPED and broker.quantity("UPRO") == 0 and broker.quantity("SHV") == shv_before
 
+
 def test_buyback_is_placed_next_session_one_percent_under_the_sale():
-    hit_stop("UPRO"); run_tick(minute=2); run_tick(day=2)
+    hit_stop("UPRO")
+    run_tick(minute=2)
+    run_tick(day=2)
     assert buyback_order().limit_price == (sale_price * D("0.99")).quantize(D("0.01"))
 
+
 def test_no_buyback_on_the_stop_session():
-    hit_stop("UPRO"); run_tick(minute=2); run_tick(minute=3)
+    hit_stop("UPRO")
+    run_tick(minute=2)
+    run_tick(minute=3)
     assert no_buy_orders_after_the_stop()
 
+
 def test_buyback_fill_reinvests_with_a_new_stop():
-    ...; fill_buyback(); run_tick(day=2, minute=1)
+    ...
+    fill_buyback()
+    run_tick(day=2, minute=1)
     assert state["spy"].mode is Mode.INVESTED and state["spy"].stop_order_id is not None
 
+
 def test_tier_change_cancels_the_buyback():
-    ...; run_tick(day=3)  # SPY bars now tier 1
+    ...
+    run_tick(day=3)  # SPY bars now tier 1
     assert old_buyback.status is OrderStatus.CANCELED and broker.quantity("SPY") > 0
 
-def test_gap_under_the_stop_sells_at_once():                       # Review Focus 2
-    set_last_price("UPRO", stop_price - 1); expire_stop(); run_tick(day=2)
+
+def test_gap_under_the_stop_sells_at_once():  # Review Focus 2
+    set_last_price("UPRO", stop_price - 1)
+    expire_stop()
+    run_tick(day=2)
     assert state["spy"].mode is Mode.STOPPED and state["spy"].sale_price == filled_price_of_the_sale
 
-def test_restart_keeps_the_resting_stop():                         # Review Focus 1
-    run_tick(); run_tick(minute=1); restarted = new_strategy_same_broker_same_state(); restarted_tick(minute=2)
+
+def test_restart_keeps_the_resting_stop():  # Review Focus 1
+    run_tick()
+    run_tick(minute=1)
+    restarted = new_strategy_same_broker_same_state()
+    restarted_tick(minute=2)
     assert count_active_stops("UPRO") == 1
 
-def test_partial_entry_gets_a_stop_on_the_filled_quantity():       # Review Focus 4
-    broker.partial = {"UPRO": D("0.4")}; run_tick(); run_tick(minute=1)
+
+def test_partial_entry_gets_a_stop_on_the_filled_quantity():  # Review Focus 4
+    broker.partial = {"UPRO": D("0.4")}
+    run_tick()
+    run_tick(minute=1)
     assert order_by_id(state["spy"].stop_order_id).quantity == broker.quantity("UPRO")
 
-def test_parked_sleeves_share_one_shv_position():                  # Review Focus 5
+
+def test_parked_sleeves_share_one_shv_position():  # Review Focus 5
     # both signals falling -> both PARKED; day 2: SPY rising -> spy sleeve sells only its own SHV
     assert broker.quantity("SHV") == state["qqq"].quantity
 
+
 def test_refused_stop_waits_for_the_next_session():
-    broker.rejected = {"UPRO-stop"}; run_tick(); run_tick(minute=1); run_tick(minute=2)
+    broker.rejected = {"UPRO-stop"}
+    run_tick()
+    run_tick(minute=1)
+    run_tick(minute=2)
     assert stop_submits("UPRO") == 1 and "pattern day trader" in caplog.text
 
+
 def test_adopts_an_unowned_fund_position_with_a_stop():
-    broker.hold("SSO", "3"); run_tick()
+    broker.hold("SSO", "3")
+    run_tick()
     assert state["spy"].held == "SSO" and state["spy"].stop_price is not None
 ```
 
