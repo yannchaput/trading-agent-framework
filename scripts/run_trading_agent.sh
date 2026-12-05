@@ -49,6 +49,11 @@ if [[ ! -f "$WHEEL" ]]; then
     exit 1
 fi
 
+if [[ ! -f "$WHEEL_STRATEGY" ]]; then
+    echo "Wheel strategy not found: $WHEEL_STRATEGY"
+    exit 1
+fi
+
 OUTPUT_FILE="./logs/agent_${STRATEGY}_$MODE.log"
 echo "Script output will be logged in $OUTPUT_FILE"
 
@@ -58,6 +63,7 @@ echo "We are in the project directory: $(pwd)"
 
 # Install the wheel (and its dependencies) if not already present
 uv pip install -q --upgrade "$WHEEL"
+uv pip install -q --upgrade "$WHEEL_STRATEGY"
 
 echo "Running $STRATEGY in $MODE mode from wheel..."
 EXTRA_QUOTED=""
