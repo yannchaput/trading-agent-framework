@@ -578,6 +578,27 @@ def _is_common_stock(symbol: str) -> bool | None:
     return quote_type == "EQUITY"
 
 
+def _soften_unknown_symbol(record: logging.LogRecord) -> bool:
+    """Logging filter: turn yfinance's "Quote not found" ERROR into a warning that says it is harmless."""
+    message = record.getMessage()
+    if "Quote not found" in message:
+        record.levelno, record.levelname = logging.WARNING, "WARNING"
+        record.msg = f"Harmless, a symbol unknown to Yahoo is left out of the universe. Yahoo said: {message}"
+        record.args = ()
+    return True  # every record is still emitted
+
+
+@contextmanager
+def _unknown_symbols_as_warnings() -> Generator[None]:
+    """Apply `_soften_unknown_symbol` to the "yfinance" logger for the duration of the block."""
+    yf_logger = logging.getLogger("yfinance")
+    yf_logger.addFilter(_soften_unknown_symbol)
+    try:
+        yield
+    finally:
+        yf_logger.removeFilter(_soften_unknown_symbol)
+
+
 def _etf_symbols(
     fetch_ishares_csv: Callable[[str], str],
     fetch_vanguard_holdings: Callable[[], dict],
@@ -625,11 +646,14 @@ def _filter_common_stocks(symbols: list[str], is_common_stock: Callable[[str], b
     kept: list[str] = []
     failed: list[str] = []
     rejected = 0
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        console=console,
-    ) as progress:
+    with (
+        _unknown_symbols_as_warnings(),
+        Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            console=console,
+        ) as progress,
+    ):
         task = progress.add_task(f"Checking {len(symbols)} symbols...", total=len(symbols))
         with ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_YF) as executor:
             futures = {executor.submit(is_common_stock, symbol): symbol for symbol in symbols}
