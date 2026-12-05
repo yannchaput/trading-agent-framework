@@ -1,11 +1,17 @@
 """fallout_defensive_swing_leveraged: each index sleeve holds a 1x, 2x or 3x ETF by trend strength, or SHV. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
-with marketable limit orders: the sale on one tick, the buy on a later one.
+with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
+after a stop sale the sleeve waits in cash for a limit buy-back.
+
+Each tick: record the finished orders, reconcile with the account, then act sleeve by sleeve.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from functools import partial
@@ -19,12 +25,23 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.entities import Asset, Order, OrderSide
+from trading_agent_framework.entities import Asset, Order, OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
-from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Sleeve, SleeveParams, on_entry_fill, on_exit_fill, plan_session
+from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences
+from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
+    Mode,
+    Sleeve,
+    SleeveParams,
+    buyback_limit,
+    on_entry_fill,
+    on_exit_fill,
+    on_stop_fill,
+    plan_session,
+    stop_crossed,
+)
 from trading_agent_strategies.fallout_defensive_swing_leveraged.signals import SignalParams, atr, read_tier
 from trading_agent_strategies.fallout_defensive_swing_leveraged.store import StateStore
 
@@ -76,6 +93,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._warned: set[str] = set()  # symbols already warned about this session
         # each sleeve's unsettled switch order, with the ATR its stop will be set from (buys of a tier fund)
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
+        self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
 
     def initialize(self) -> None:
         """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one)."""
@@ -85,18 +103,50 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._preload_daily_bars()
 
     def on_trading_iteration(self) -> None:
-        """One tick, sleeve by sleeve: record a finished order, plan the session once, move to the wanted fund."""
+        """One tick: record the finished orders, reconcile with the account, then act on each sleeve.
+
+        Resting stops and buy-backs are normal: a sleeve only waits for its own switch order.
+        """
         today = self.clock.now().astimezone(MARKET_TZ).date()
-        for name in self.parameters["sleeves"]:
-            sleeve = self._settle(name, self.store.load().get(name, Sleeve()))
-            if name in self._switch_orders:
-                continue  # its order is still active: acting now could trade twice
-            if sleeve.planned_session != today:
-                planned = self._plan(name, sleeve, today)
-                if planned is None:
-                    continue
-                sleeve = planned
-            self._converge(name, sleeve)
+        names = list(self.parameters["sleeves"])
+        before = {name: self._load(name) for name in names}
+        for name in names:
+            with self._isolated(name):
+                self._apply_finished(name, today)
+        # shares recorded a moment ago may not show in the account yet: compared from the next tick
+        recorded = {name for name, old in before.items() if (self._load(name).held, self._load(name).quantity) != (old.held, old.quantity)}
+        park_recorded = any(self.parameters["park_symbol"] in (before[name].held, self._load(name).held) for name in recorded)
+        blocked = self._reconcile(today, recorded, park_recorded)
+        if blocked is None:
+            return
+        for name in names:
+            if name not in blocked and name not in self._switch_orders:
+                with self._isolated(name):
+                    self._act(name, today)
+
+    @contextmanager
+    def _isolated(self, name: str) -> Iterator[None]:
+        """Log an error of one sleeve instead of raising it, so the other sleeve still trades."""
+        try:
+            yield
+        except (TradingFrameworkError, ValueError) as exc:
+            self.log_error(f"[{name}] {exc}")
+
+    def _act(self, name: str, today: date) -> None:
+        """Plan the session once, then buy back, protect or switch."""
+        sleeve = self._load(name)
+        if sleeve.planned_session != today:
+            planned = self._plan(name, sleeve, today)
+            if planned is None:
+                self._protect(name, self._load(name), today)  # no tier today: the held fund still needs its stop
+                return
+            sleeve = planned
+        if sleeve.want is None:
+            self._buy_back(name, sleeve, today)
+        elif sleeve.held == sleeve.want:
+            self._protect(name, sleeve, today)
+        else:
+            self._converge(name, sleeve, today)
 
     def on_new_order(self, order: Order) -> None:
         """Called when the broker accepts an order."""
@@ -172,7 +222,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if reading is None:
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
             return None
-        sleeve = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
+        planned = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
+        if sleeve.mode is Mode.STOPPED and planned.mode is not Mode.STOPPED and sleeve.buyback_order_id is not None:
+            # the tier changed: the buy-back goes before anything else, and what it filled counts
+            self._cancel_if_active(sleeve.buyback_order_id)
+            sleeve = self._apply_buyback(name, sleeve)
+            if sleeve.buyback_order_id is not None:
+                return None
+            planned = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
+        sleeve = planned
         self._save(name, sleeve)
         self.log_info(
             f"[{name}] tier {reading.tier} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, ADX {reading.adx:.1f}, "
@@ -189,44 +247,61 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             buyback_dip=self.parameters["buyback_dip"],
         )
 
+    def _load(self, name: str) -> Sleeve:
+        """One saved sleeve; a new one when the state has none."""
+        return self.store.load().get(name, Sleeve())
+
+    def _atr(self, symbol: str) -> Decimal | None:
+        """ATR of `symbol` over completed sessions, None without enough bars."""
+        frame = self._daily_frames([symbol]).get(symbol)
+        return None if frame is None else atr(frame, self.parameters["atr_length"])
+
     def _save(self, name: str, sleeve: Sleeve) -> None:
         """Save one sleeve, keeping the others."""
         self.store.save({**self.store.load(), name: sleeve})
 
     # --- orders --------------------------------------------------------------------------
 
-    def _converge(self, name: str, sleeve: Sleeve) -> Sleeve:
+    def _converge(self, name: str, sleeve: Sleeve, today: date) -> None:
         """Move the sleeve one step towards the fund it wants: sell the one it holds, or buy once it holds none.
 
-        A STOPPED sleeve wants nothing (`want` None) and is left alone. An order that does not fill, in
-        whole or in part, is finished by a later tick.
+        An order that does not fill, in whole or in part, is finished by a later tick.
         """
         want = sleeve.want
-        if want is None or sleeve.held == want:
-            return sleeve
+        assert want is not None  # `_act` sends a sleeve without one to `_buy_back`
         if sleeve.held is not None:
             limit = self._marketable_limit(sleeve.held, OrderSide.SELL)
-            # priced before the stop is canceled: with no price the fund stays protected
-            if limit is None or not self._cancel_stop(sleeve):
-                return sleeve
+            if limit is None:  # priced before the stop is canceled: with no price the fund stays protected
+                return
+            released = self._release_stop(name, sleeve, today)
+            if released is None or released.held is None:
+                return
             # the buy waits for the next tick: an account read right after the fill may not show the proceeds yet
-            return self._switch(name, sleeve, sleeve.held, sleeve.quantity, OrderSide.SELL, limit)
+            self._switch(name, released, released.held, released.quantity, OrderSide.SELL, limit)
+            return
+        if sleeve.buyback_order_id is not None:
+            return  # never two buys for a sleeve
         atr_value = None
         if want != self.parameters["park_symbol"]:  # the stop distance is needed to record the buy
-            frame = self._daily_frames([want]).get(want)
-            atr_value = None if frame is None else atr(frame, self.parameters["atr_length"])
+            atr_value = self._atr(want)
             if atr_value is None:
                 self.log_warning(f"no ATR for {want}: not bought")
-                return sleeve
+                return
         limit = self._marketable_limit(want, OrderSide.BUY)
         if limit is None:
-            return sleeve
+            return
+        quantity = self._buy_quantity(want, limit)
+        if quantity is not None:
+            self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
+
+    def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
+        """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash; None without cash."""
         budget = min(self.parameters["weight"] * self.portfolio_value, self.spendable_cash())
         quantity = (budget / limit).quantize(_SHARE_STEP, ROUND_DOWN)
         if quantity <= 0:
-            self.log_warning(f"no cash to buy {want}")
-            return sleeve
-        return self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
+            self.log_warning(f"no cash to buy {symbol}")
+            return None
+        return quantity
 
     def _switch(
         self,
@@ -237,14 +312,14 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         side: OrderSide,
         limit: Decimal,
         atr_value: Decimal | None = None,
-    ) -> Sleeve:
+    ) -> None:
         """Send one leg of a switch, wait for it and record what filled."""
         order = self._send(symbol, quantity, side, limit_price=limit)
         if order is None:
-            return sleeve
+            return
         self._switch_orders[name] = (order, atr_value)
         self._wait_or_cancel(order)
-        return self._settle(name, sleeve)
+        self._settle(name, sleeve)
 
     def _settle(self, name: str, sleeve: Sleeve) -> Sleeve:
         """Record the fill of the sleeve's switch order once the order is final; until then nothing changes."""
@@ -255,22 +330,264 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if order.filled_quantity <= 0:
             return sleeve
         if order.side is OrderSide.SELL:
+            self._log_over_fill(order, sleeve.quantity)
             sleeve = on_exit_fill(sleeve, order.filled_quantity)
         else:
-            price = order.avg_fill_price or order.limit_price
-            assert price is not None  # every switch order is a limit order
-            sleeve = on_entry_fill(sleeve, order.asset.symbol, order.filled_quantity, price, atr_value, self._sleeve_params(name))
+            self._log_over_fill(order, order.quantity)
+            sleeve = on_entry_fill(sleeve, order.asset.symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
         self._save(name, sleeve)
         return sleeve
 
-    def _cancel_stop(self, sleeve: Sleeve) -> bool:
-        """Cancel the sleeve's resting stop; True when none is left and it sold nothing, so the fund can be sold."""
-        stop = next((o for o in self.broker.tracker.get_active_orders() if o.identifier == sleeve.stop_order_id), None)
-        if stop is None:
-            return True
-        self._cancel(stop)
-        self.wait_for_order_execution(stop, ORDER_WAIT_SECONDS)
-        return stop.is_canceled() and stop.filled_quantity == 0
+    # --- stops and buy-backs -------------------------------------------------------------
+
+    def _apply_finished(self, name: str, today: date) -> None:
+        """Record the sleeve's switch, stop and buy-back orders that are final."""
+        sleeve = self._settle(name, self._load(name))
+        sleeve = self._apply_stop(name, sleeve, today)
+        self._apply_buyback(name, sleeve)
+
+    def _fetch(self, order_id: str) -> tuple[bool, Order | None]:
+        """A checked lookup: `(False, None)` when it raised (the order may exist), `(True, None)` when there is none."""
+        try:
+            return True, self.get_order(order_id)
+        except Exception as exc:  # `pull_order` can raise a raw SDK error
+            self.log_warning(f"lookup of order {order_id} failed: {exc}")
+            return False, None
+
+    def _apply_stop(self, name: str, sleeve: Sleeve, today: date) -> Sleeve:
+        """Record a final stop order (or crossed-stop sale) once, with what it filled, and forget its id."""
+        if sleeve.stop_order_id is None:
+            return sleeve
+        found, order = self._fetch(sleeve.stop_order_id)
+        if not found or (order is not None and order.is_active()):
+            return sleeve
+        if order is not None:
+            if order.status is OrderStatus.ERROR and order.order_type is OrderType.STOP:
+                self.log_warning(f"the stop of {order.asset.symbol} was rejected (pattern day trader rule?): next try next session")
+                sleeve = replace(sleeve, stop_refused_session=today)
+            if order.filled_quantity > 0 and order.asset.symbol == sleeve.held:
+                self._log_over_fill(order, sleeve.quantity)
+                session = sleeve.stop_placed_session or today
+                sleeve = on_stop_fill(sleeve, order.filled_quantity, self._fill_price(order), session)
+                self.log_warning(f"[{name}] stop sale of {order.filled_quantity} {order.asset.symbol} at {self._fill_price(order)}")
+        sleeve = replace(sleeve, stop_order_id=None)
+        self._save(name, sleeve)
+        return sleeve
+
+    def _apply_buyback(self, name: str, sleeve: Sleeve) -> Sleeve:
+        """Record a final buy-back order once, with what it filled, and forget its id."""
+        if sleeve.buyback_order_id is None:
+            return sleeve
+        found, order = self._fetch(sleeve.buyback_order_id)
+        if not found or (order is not None and order.is_active()):
+            return sleeve
+        if order is not None and order.filled_quantity > 0:
+            symbol = order.asset.symbol
+            atr_value = self._atr(symbol)
+            if atr_value is None:
+                self.log_warning(f"no ATR for {symbol}: its buy-back is not recorded yet")
+                return sleeve
+            self._log_over_fill(order, order.quantity)
+            sleeve = on_entry_fill(sleeve, symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
+        sleeve = replace(sleeve, buyback_order_id=None)
+        self._save(name, sleeve)
+        return sleeve
+
+    def _fill_price(self, order: Order) -> Decimal:
+        """Average fill price; the order's own price when the broker reports none."""
+        price = order.avg_fill_price or order.limit_price or order.stop_price
+        assert price is not None  # every order of this strategy is a limit or a stop order
+        return price
+
+    def _log_over_fill(self, order: Order, expected: Decimal | None) -> None:
+        """Warn when an order filled more than it should have."""
+        if expected is not None and order.filled_quantity > expected:
+            self.log_warning(f"over-fill: {order.side} {order.asset.symbol} filled {order.filled_quantity}, expected at most {expected}")
+
+    def _protect(self, name: str, sleeve: Sleeve, today: date) -> None:
+        """Give an INVESTED sleeve its DAY stop, or sell at once when the price is already under it."""
+        symbol = sleeve.held
+        if sleeve.mode is not Mode.INVESTED or symbol is None or sleeve.held != sleeve.want:
+            return
+        if sleeve.stop_order_id is not None or sleeve.stop_refused_session == today:
+            return
+        assert sleeve.stop_price is not None  # an INVESTED sleeve has one
+        try:
+            last = self.get_last_price(symbol)
+        except TradingFrameworkError as exc:
+            self.log_warning(f"no price for {symbol}: {exc}")
+            last = None  # the broker still checks a resting stop
+        if last is not None and stop_crossed(sleeve, last):
+            limit = self._marketable_limit(symbol, OrderSide.SELL)
+            order = None if limit is None else self._send(symbol, sleeve.quantity, OrderSide.SELL, limit_price=limit)
+            if order is None:
+                return
+            # saved as the stop order: its fill is a stop fill, recorded once even after a restart
+            sleeve = replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today)
+            self._save(name, sleeve)
+            self._wait_or_cancel(order)
+            self._apply_stop(name, sleeve, today)
+            return
+        order = self._send(symbol, sleeve.quantity, OrderSide.SELL, stop_price=sleeve.stop_price.quantize(_CENT, ROUND_DOWN))
+        if order is None:
+            self.log_warning(f"stop of {symbol} refused (pattern day trader rule?): the position is unprotected until the next session")
+            self._save(name, replace(sleeve, stop_refused_session=today))
+        else:
+            self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))
+
+    def _release_stop(self, name: str, sleeve: Sleeve, today: date) -> Sleeve | None:
+        """Cancel the sleeve's stop before a switch sale.
+
+        None when the fund must not be sold now: the stop may still be live, or it sold something (the next tick
+        works from what is left).
+        """
+        if sleeve.stop_order_id is None:
+            return sleeve
+        self._cancel_if_active(sleeve.stop_order_id)
+        after = self._apply_stop(name, sleeve, today)
+        if after.stop_order_id is not None or after.quantity != sleeve.quantity:
+            return None
+        return after
+
+    def _cancel_if_active(self, order_id: str) -> None:
+        """Cancel the order when it can still fill, and wait for the answer."""
+        _, order = self._fetch(order_id)
+        if order is not None and order.is_active() and self._cancel(order):
+            self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
+
+    def _buy_back(self, name: str, sleeve: Sleeve, today: date) -> None:
+        """Keep one DAY limit buy under the stop sale price working, from the session after the sale."""
+        if sleeve.buyback_order_id is not None:
+            _, order = self._fetch(sleeve.buyback_order_id)
+            if order is not None and order.is_active() and order.filled_quantity > 0:
+                self._cancel(order)  # partly filled: end it, so that what it bought gets its stop
+            return
+        limit = buyback_limit(sleeve, self._sleeve_params(name))
+        fund = self.parameters["sleeves"][name]["funds"].get(sleeve.tier)
+        if limit is None or fund is None or sleeve.stop_session is None or sleeve.stop_session >= today:
+            return
+        if self._atr(fund) is None:
+            self.log_warning(f"no ATR for {fund}: no buy-back")
+            return
+        limit = limit.quantize(_CENT, ROUND_DOWN)
+        quantity = self._buy_quantity(fund, limit)
+        if quantity is None:
+            return
+        order = self._send(fund, quantity, OrderSide.BUY, limit_price=limit)
+        if order is not None:
+            self._save(name, replace(sleeve, buyback_order_id=order.identifier))
+
+    # --- reconciliation ------------------------------------------------------------------
+
+    def _reconcile(self, today: date, recorded: set[str], park_recorded: bool) -> set[str] | None:
+        """Make the orders and the sleeves agree with the account, which is the truth.
+
+        Args:
+            today: Session date.
+            recorded: Sleeves whose shares changed on this tick; not compared with the account yet.
+            park_recorded: Same for the park fund.
+
+        Returns:
+            The sleeves that must not trade this tick, or None when the account cannot be read.
+        """
+        try:
+            self.broker.sync_open_orders()  # a submit can raise after the broker accepted the order
+            unknown = self._clear_unknown_orders(today)
+            positions = {p.asset.symbol: p for p in self.get_positions() if p.quantity > 0}
+        except TradingFrameworkError as exc:
+            self.log_warning(f"the account cannot be read, nothing is done this tick: {exc}")
+            return None
+        sleeves = {name: self._load(name) for name in self.parameters["sleeves"]}
+        park = self.parameters["park_symbol"]
+        funds = {name: set(spec["funds"].values()) for name, spec in self.parameters["sleeves"].items()}
+        blocked = {name for name, symbols in funds.items() if unknown & {*symbols, park}}
+        busy = blocked | recorded | set(self._switch_orders) | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
+        park_busy = park_recorded or park in unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
+        found = differences(sleeves, {symbol: p.quantity for symbol, p in positions.items()}, funds, park, busy, park_busy)
+
+        missing: set[tuple[str, str]] = set()
+        for name, symbol, shares in found:
+            if name is None:
+                self._warn_once(symbol, f"{shares} {symbol} in the account belong to no sleeve")
+                continue
+            with self._isolated(name):
+                if shares < 0:
+                    missing.add((name, symbol))
+                    blocked.add(name)
+                    if (name, symbol) in self._missing:
+                        self._shares_gone(name, symbol, -shares, today)
+                    else:  # one read may be stale or empty: believed only the second time
+                        self.log_warning(f"[{name}] {-shares} {symbol} absent from the account: waiting for a second read")
+                    continue
+                sleeve = self._load(name)
+                if sleeve.held not in (None, symbol):
+                    self._warn_once(symbol, f"[{name}] {shares} {symbol} in the account while the sleeve holds {sleeve.held}")
+                    continue
+                blocked.add(name)
+                self._shares_found(name, sleeve, symbol, shares, positions[symbol])
+        self._missing = missing
+        return blocked
+
+    def _clear_unknown_orders(self, today: date) -> set[str]:
+        """Adopt or cancel the active orders the strategy has no record of (failed submit, restart mid-switch).
+
+        Returns:
+            The symbols that still have such an order.
+        """
+        sleeves = {name: self._load(name) for name in self.parameters["sleeves"]}
+        known = {order.identifier for order, _ in self._switch_orders.values()}
+        known |= {order_id for s in sleeves.values() for order_id in (s.stop_order_id, s.buyback_order_id) if order_id}
+        remaining: set[str] = set()
+        for order in self.broker.tracker.get_active_orders():
+            if order.identifier in known or not order.is_active():
+                continue
+            symbol = order.asset.symbol
+            owner = next(
+                (n for n, s in sleeves.items() if s.mode is Mode.INVESTED and s.stop_order_id is None and (s.held, s.quantity) == (symbol, order.quantity)),
+                None,
+            )
+            if owner is not None and order.side is OrderSide.SELL and order.order_type is OrderType.STOP:
+                self.log_warning(f"[{owner}] adopting the stop of {symbol} found at the broker")
+                sleeves[owner] = replace(sleeves[owner], stop_order_id=order.identifier, stop_placed_session=today, stop_refused_session=None)
+                self._save(owner, sleeves[owner])
+                continue
+            self.log_warning(f"canceling an unrecorded {order.side} {symbol} order")
+            if self._cancel(order):
+                self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
+            if order.is_active():
+                remaining.add(symbol)
+        return remaining
+
+    def _shares_gone(self, name: str, symbol: str, shares: Decimal, today: date) -> None:
+        """Take shares the account no longer has off the sleeve; a tier fund gone entirely counts as stopped."""
+        sleeve = self._load(name)
+        if sleeve.mode is Mode.INVESTED:
+            price = self.get_last_price(symbol)
+            if price is None:
+                self.log_warning(f"no price for {symbol}: its missing shares are not recorded yet")
+                return
+            sleeve = on_stop_fill(sleeve, shares, price, today)
+        else:
+            sleeve = on_exit_fill(sleeve, shares)
+        self.log_warning(f"[{name}] {shares} {symbol} are gone: now {sleeve.mode.name} {sleeve.quantity}")
+        self._save(name, sleeve)
+
+    def _shares_found(self, name: str, sleeve: Sleeve, symbol: str, shares: Decimal, position: Position) -> None:
+        """Give the sleeve shares it did not know of; a sleeve that held nothing adopts them and is planned again."""
+        if sleeve.held == symbol:
+            sleeve = replace(sleeve, quantity=sleeve.quantity + shares)
+        else:
+            price = position.avg_fill_price or self.get_last_price(symbol)
+            atr_value = None if symbol == self.parameters["park_symbol"] else self._atr(symbol)
+            if price is None:
+                self.log_warning(f"no price for {symbol}: not adopted yet")
+                return
+            sleeve = on_entry_fill(sleeve, symbol, shares, price, atr_value, self._sleeve_params(name))
+            sleeve = replace(sleeve, planned_session=None)
+        self.log_warning(f"[{name}] adopting {shares} {symbol} found in the account")
+        self._save(name, sleeve)
+
+    # --- prices and order helpers ---------------------------------------------------------
 
     def _marketable_limit(self, symbol: str, side: OrderSide) -> Decimal | None:
         """A limit just through the quote (the last trade if the quote is one-sided), in cents; None without a price."""

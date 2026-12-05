@@ -33,6 +33,7 @@ class Sleeve:
     buyback_order_id: str | None = None
     planned_session: date | None = None
     stop_refused_session: date | None = None
+    stop_placed_session: date | None = None  # session of the stop order: a DAY order can only fill in it
 
 
 @dataclass(frozen=True)
