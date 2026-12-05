@@ -104,8 +104,7 @@ Cash while STOPPED, not SHV: the buy-back can fill at any minute and needs no pr
   only), placed after each entry fill and placed again each session at the first tick while INVESTED.
 - **Trend switches** (sell the old fund, buy the new one, both sleeves from the first tick of the session): marketable
   limit orders: buy limit = ask x (1 + `limit_offset`), sell limit = bid x (1 - `limit_offset`), `limit_offset` =
-  0.002. The sell goes first; the buy waits until it has
-  settled (the next session, section 8). Unfilled after `ORDER_WAIT_SECONDS`, cancel and
+  0.002. The sell goes first; the buy is sized after it fills. Unfilled after `ORDER_WAIT_SECONDS`, cancel and
   re-price at the next tick, for the rest of the session.
 - **Buy-back:** DAY buy limit at `stop fill price x (1 - buyback_dip)`, `buyback_dip` = 0.01, first placed at the first
   tick of the session after the stop, placed again each session at the same price while the tier is unchanged;
@@ -144,7 +143,7 @@ rule rewritten:
 - `store.py` -- `JsonStateStore` of the two sleeves (`data/fallout_defensive_swing_leveraged_state_<mode>.json`,
   wiped by `fresh=` in backtests), version 1.
 - `agent_fallout_defensive_swing_leveraged.py` -- `FalloutDefensiveSwingLeveragedStrategy`: the tick, the orders,
-  reconciliation, logging. A switch sells in one session and buys once the sale has settled.
+  reconciliation, logging. A switch sells on one tick and buys on a later one.
 - `CLAUDE.md` for the package; `builders.py` gets `build_fallout_defensive_swing_leveraged`;
   `packages/strategies/pyproject.toml` gets the entry point `fallout_defensive_swing_leveraged`; the strategies
   index `CLAUDE.md` lists it.
@@ -229,21 +228,22 @@ for host clock skew);
   as the truth. The state still saves each sleeve's quantity, so when both sleeves are parked the one SHV position is
   split by those quantities (the rest, if any, goes to the sleeve with the larger saved quantity). A later combined
   strategy with bull_bear, each with its own portfolio, is a separate design.
-- **Alpaca account type and settlement guard:** the framework configures Alpaca with a 1x margin multiplier, a
-  margin-type account. The user's real account was described as a cash account, so a settlement guard was added (user,
-  2026-12-05): no buy while any sale is unsettled, so a switch sells one session and buys the next. See the end of this
-  section: on Alpaca's 1x margin accounts the rule very likely does not apply, and the user kept the guard.
+- **Alpaca only** (user, 2026-12-05): `initialize` raises `ConfigurationError` when `BROKER` is not `alpaca`, in every
+  mode.
+- **Alpaca account type:** the framework configures Alpaca with a 1x margin multiplier, a margin-type account, and
+  Alpaca opens every account that way. There is no settlement guard (see the end of this section).
 - **Pattern day trader rule:** under $25k of equity, Alpaca refuses a 4th day trade in 5 sessions. A same-day entry
   then stop is a day trade; the spike saw at most 2 in any 5 sessions. If Alpaca refuses a stop for that reason, log a
   warning and place it at the next session's first tick (the position is unprotected for the rest of the session).
   Known limit, not modelled in backtests.
 
-### Trial 2: lock the sale instead of delaying the buy (2026-12-05, not adopted)
+### Settlement guard and trial 2: tried, then removed (2026-12-05)
 
-**Context.** The settlement guard delays every re-buy by a session. A good-faith violation is not the buy, though: it is
-selling what unsettled money bought before that money settles (any ticker; the account's cash is one pool). Also,
-[Alpaca opens every account as a margin account](https://docs.alpaca.markets/us/docs/account-plans), under $2,000 with
-1x buying power, so on Alpaca the cash-account rule very likely does not apply (inferred from the account type; no
+**Context.** The user's real account was first described as a cash account, so a guard was added (df76a171): no buy
+while any sale is unsettled, so a switch sold one session and bought the next. A good-faith violation is not the buy,
+though: it is selling what unsettled money bought before that money settles (any ticker; the account's cash is one
+pool). And [Alpaca opens every account as a margin account](https://docs.alpaca.markets/us/docs/account-plans), under
+$2,000 with 1x buying power, so on Alpaca the rule very likely does not apply (inferred from the account type; no
 Alpaca page says it in those words, and Alpaca support was not asked).
 
 **Trial 2.** Buy at once, as without the guard. A position bought while any sale is unsettled gets no sale until that
@@ -251,7 +251,7 @@ sale settles: no stop order, no crossed-stop sale, no switch. Normal rules resum
 
 **Outcome**, minute backtest 2025-01-02..2026-12-04:
 
-| | no guard (b883aa99) | trial 2 | guard (kept) | SPY |
+| | no guard (b883aa99) | trial 2 | guard | SPY |
 |---|---|---|---|---|
 | run (`logs/.../backtesting/2026-12-05_...`) | 111800 | 112653 | 091329 | |
 | total return | +56.6% | +55.4% | +26.6% | +26.7% |
@@ -264,12 +264,13 @@ sale settles: no stop order, no crossed-stop sale, no switch. Normal rules resum
 The last row is a count over the trade list (same-day sales only), not a broker's. No guard reproduces the first
 acceptance run exactly (190 fills), so the whole drop is the guard's.
 
-**Decision (user, 2026-12-05): keep the guard.** Trial 2 stays an option. Its limits: one window; a locked position has
-no protection for the rest of its buy day (to Monday for a Friday buy), which this window hardly tests on a 3x fund;
-no tests of its own, and the three guard tests of `test_strategy.py` fail on it.
+**Decision (user, 2026-12-05): remove the guard.** It was first kept, then removed because the rule does not apply on
+Alpaca. For a cash account, trial 2 is the option to revisit. Its limits: one window; a locked position has no
+protection for the rest of its buy day (to Monday for a Friday buy), which this window hardly tests on a 3x fund; no
+tests of its own.
 
-Its code, against b6db6454. The guard has since moved from `_buy_quantity` to `_awaits_settlement`: on later code,
-remove that method's two calls instead of applying the first agent hunk.
+Its code, as a patch on top of the guard (commit b6db6454, which a squash merge leaves only in the pull request's
+commits):
 
 ```diff
 diff --git a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py

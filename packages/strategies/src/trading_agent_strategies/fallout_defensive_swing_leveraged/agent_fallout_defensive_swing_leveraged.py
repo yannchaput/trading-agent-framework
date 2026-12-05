@@ -1,7 +1,7 @@
 """fallout_defensive_swing_leveraged: each index sleeve holds a 1x, 2x or 3x ETF by trend strength, or SHV. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
-with marketable limit orders: the sale in one session, the buy once it has settled (cash account). A tier fund has a DAY stop under it;
+with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
 after a stop sale the sleeve waits in cash for a limit buy-back.
 
 Each tick: record the finished orders, reconcile with the account, then act sleeve by sleeve.
@@ -23,14 +23,13 @@ from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
-from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities import Asset, Order, OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import TradingFrameworkError
+from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
-from trading_agent_strategies.common.settlement import settled
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     Mode,
@@ -101,7 +100,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
 
     def initialize(self) -> None:
-        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one)."""
+        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one).
+
+        Raises:
+            ConfigurationError: `BROKER` is not alpaca, in any mode (in a backtest it only sets the fees).
+        """
+        if self.fees.broker is not BrokerKind.ALPACA:  # the fee model carries `BROKER`
+            raise ConfigurationError(f"This broker {self.fees.broker} does not support one of the requested feature (fractional trade, stop order). Exiting now")
         self.sleeptime = "1M"
         self.iteration_start_time = time(9, 31)
         self.store = StateStore(self.state_file(), log=self._log, fresh=self.is_backtesting)
@@ -205,7 +210,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         return self._frames[symbol]
 
     def _warn_once(self, symbol: str, message: str) -> None:
-        """Warn about `symbol` once per session: the tick that hit it runs again every minute."""
+        """Warn about `symbol`'s data once per session: the tick that hit it runs again every minute."""
         if symbol not in self._warned:
             self._warned.add(symbol)
             self.log_warning(message)
@@ -297,13 +302,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             released = self._release_stop(name, sleeve, today)
             if released is None or released.held is None:
                 return
-            # the buy waits for a later session: `_awaits_settlement` holds it until the proceeds settle
+            # the buy waits for the next tick: an account read right after the fill may not show the proceeds yet
             self._switch(name, released, released.held, released.quantity, OrderSide.SELL, limit)
             return
         if sleeve.buyback_order_id is not None:
             return  # never two buys for a sleeve
-        if self._awaits_settlement(want, today):
-            return
         atr_value = None
         if want != self.parameters["park_symbol"]:  # the stop distance is needed to record the buy
             atr_value = self._atr(want)
@@ -316,17 +319,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         quantity = self._buy_quantity(want, limit)
         if quantity is not None:
             self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
-
-    def _awaits_settlement(self, symbol: str, today: date) -> bool:
-        """Whether a buy of `symbol` must wait: some sleeve's last sale has not settled.
-
-        The account's money is one pool, so the buy could spend another sleeve's unsettled proceeds, and its stop
-        would then sell what they bought. Every buy path asks this first.
-        """
-        waiting = any(s.sold_session is not None and not settled(s.sold_session, today) for s in self._load_all().values())
-        if waiting:
-            self._warn_once(symbol, f"{symbol} not bought: sale proceeds not settled yet")
-        return waiting
 
     def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
         """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash; None without cash."""
@@ -366,7 +358,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             return sleeve
         if order.side is OrderSide.SELL:
             self._log_over_fill(order, sleeve.quantity)
-            sleeve = on_exit_fill(sleeve, order.filled_quantity, self.clock.now().astimezone(MARKET_TZ).date())
+            sleeve = on_exit_fill(sleeve, order.filled_quantity)
         else:
             self._log_over_fill(order, order.quantity)
             sleeve = on_entry_fill(sleeve, order.asset.symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
@@ -527,8 +519,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         fund = self.parameters["sleeves"][name]["funds"].get(sleeve.tier)
         if limit is None or fund is None or sleeve.stop_session is None or sleeve.stop_session >= today:
             return
-        if self._awaits_settlement(fund, today):
-            return
         if self._atr(fund) is None:
             self.log_warning(f"no ATR for {fund}: no buy-back")
             return
@@ -680,7 +670,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 return
             sleeve = on_stop_fill(sleeve, shares, price, today)
         else:
-            sleeve = on_exit_fill(sleeve, shares, today)
+            sleeve = on_exit_fill(sleeve, shares)
         self.log_warning(f"[{name}] {shares} {symbol} are gone: now {sleeve.mode.name} {sleeve.quantity}")
         self._save(name, sleeve)
 

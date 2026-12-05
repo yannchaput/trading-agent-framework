@@ -21,7 +21,7 @@ from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderStatus, OrderType, Position, PositionSide, Quote, TimeInForce
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import build_strategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
@@ -152,6 +152,18 @@ def test_factory_builds_the_strategy() -> None:
     assert isinstance(strategy, FalloutDefensiveSwingLeveragedStrategy)
 
 
+@pytest.mark.parametrize(("mode", "kind"), [(TradingMode.PAPER, BrokerKind.TASTYTRADE), (TradingMode.LIVE, BrokerKind.IBKR), (TradingMode.BACKTESTING, BrokerKind.TASTYTRADE)])
+def test_initialize_refuses_a_broker_other_than_alpaca(tmp_path: Path, mode: TradingMode, kind: BrokerKind) -> None:
+    broker = FillingBroker(FakeClock(et(2026, 11, 30, 9, 31)))
+    strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=mode, project_root=tmp_path, fees=TradingFeeFactory(kind))
+
+    with pytest.raises(ConfigurationError) as error:
+        strategy.initialize()
+
+    assert str(error.value) == f"This broker {kind} does not support one of the requested feature (fractional trade, stop order). Exiting now"
+    assert not broker.submitted
+
+
 def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     _, strategy = _setup(tmp_path)
 
@@ -230,7 +242,7 @@ def test_no_price_at_all_skips_that_sleeve(tmp_path: Path, caplog: pytest.LogCap
     assert "no price for UPRO" in caplog.text
 
 
-def test_tier_change_sells_the_old_fund_and_buys_the_new_one_the_next_session(tmp_path: Path) -> None:
+def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     held, count = broker.quantity("UPRO"), len(broker.submitted)
@@ -239,16 +251,11 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_the_next_session(tm
     strategy.parameters["adx_x3"] = 101  # same bars, now tier 2
     strategy.on_trading_iteration()
 
+    # the account may not show the proceeds yet: nothing is bought on the tick of the sale
     assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
     sold = strategy.store.load()["spy"]
     assert (sold.mode, sold.held, sold.quantity, sold.want) == (Mode.FRESH, None, 0, "SSO")
 
-    strategy.on_trading_iteration()
-
-    # a cash account: what unsettled proceeds buy must not be sold, so nothing is bought before they settle
-    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
-
-    _next_session(broker)
     strategy.on_trading_iteration()
 
     assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
@@ -256,24 +263,6 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_the_next_session(tm
     assert broker.submitted[count].limit_price == D("99.79")
     spy = strategy.store.load()["spy"]
     assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SSO", broker.quantity("SSO"))
-
-
-def test_a_sale_of_one_sleeve_holds_back_the_other_sleeve_s_buy_too(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.rejected = {"SHV"}  # qqq is still in cash when spy sells
-    strategy.on_trading_iteration()
-    count = len(broker.submitted)
-
-    _next_session(broker)
-    strategy.parameters["adx_x3"] = 101
-    broker.stuck = {"SHV"}
-    strategy.on_trading_iteration()  # spy sells UPRO
-    broker.rejected, broker.stuck = set(), set()
-    strategy.on_trading_iteration()
-
-    assert (OrderSide.BUY, "SSO") not in _orders(broker)[count:]
-    assert broker.quantity("SHV") == 0
-    assert "sale proceeds not settled" in caplog.text
 
 
 def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path: Path) -> None:
@@ -342,10 +331,6 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
     assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "UPRO")]
     assert broker.quantity("UPRO") == 0
 
-    strategy.on_trading_iteration()
-    assert _orders(broker)[count + 2 :] == []  # the proceeds settle the next session
-
-    _next_session(broker)
     strategy.on_trading_iteration()
 
     assert _orders(broker)[count + 2 :] == [(OrderSide.BUY, "SSO")]
@@ -643,19 +628,6 @@ def test_buyback_is_placed_next_session_one_percent_under_the_sale(tmp_path: Pat
     assert order.quantity is not None and order.limit_price is not None
     assert D("4700") < order.quantity * order.limit_price <= D("4900")  # capped by the spendable cash
     assert len(_buys(broker)) == 2  # one live buy-back, never a second one
-
-
-def test_buyback_waits_while_another_sleeve_s_sale_is_unsettled(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy, _ = _stopped_out(tmp_path)
-    _next_session(broker)
-    today = strategy.clock.now().astimezone(MARKET_TZ).date()
-    strategy._save("qqq", replace(strategy._load("qqq"), sold_session=today))
-
-    strategy.on_trading_iteration()
-
-    assert _spy(strategy).buyback_order_id is None
-    assert len(_buys(broker)) == 1
-    assert "sale proceeds not settled" in caplog.text
 
 
 def test_buyback_fill_reinvests_with_a_new_stop(tmp_path: Path) -> None:

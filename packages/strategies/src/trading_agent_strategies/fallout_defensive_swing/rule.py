@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum, auto
-
-from trading_agent_strategies.common.settlement import settled, weekdays_after
 
 
 class Phase(StrEnum):
@@ -47,10 +45,28 @@ class SwingState:
     selling: bool = False
 
 
+def _banks_closed(day: date) -> bool:
+    """Columbus Day and Veterans Day: the exchanges trade but nothing settles."""
+    columbus = day.month == 10 and day.weekday() == 0 and 8 <= day.day <= 14
+    veterans = day.month == 11 and (day.day == 11 or (day.day == 12 and day.weekday() == 0))  # a Sunday one moves to Monday
+    return columbus or veterans
+
+
+def _weekdays_after(sale: date, session: date) -> list[date]:
+    """Weekdays after the sale session, up to and including `session`."""
+    days = (sale + timedelta(days=n) for n in range(1, (session - sale).days + 1))
+    return [day for day in days if day.weekday() < 5]
+
+
+def _settled(sale: date, session: date) -> bool:
+    """Whether the proceeds of a sale made on `sale` have settled on the trading day `session` (T+1)."""
+    return any(not _banks_closed(day) for day in _weekdays_after(sale, session))
+
+
 def trading_days_since(sale: date, session: date) -> int:
     """Trading days after the sale session, up to and including `session`."""
     # shortcut: a market holiday counts as a trading day; use the market calendar if one day early ever matters
-    return len(weekdays_after(sale, session))
+    return len(_weekdays_after(sale, session))
 
 
 def sell_target(basis: Decimal, take_profit: Decimal) -> Decimal:
@@ -98,7 +114,7 @@ def decide(
         return Action.BUY
     if state.phase is Phase.HOLDING:
         # Cash account: a sale's proceeds settle the next day, and what they bought must not be sold before then.
-        if state.last_sale_session is not None and not settled(state.last_sale_session, session):
+        if state.last_sale_session is not None and not _settled(state.last_sale_session, session):
             return Action.HOLD
         assert state.basis is not None  # every path into HOLDING sets it
         reached = value - sell_fees >= sell_target(state.basis, take_profit)

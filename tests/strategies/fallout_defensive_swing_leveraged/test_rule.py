@@ -113,22 +113,17 @@ def test_stop_crossed_only_at_or_under_the_stop(invested, stopped):
 
 
 def test_switch_sale_to_zero_clears_the_holding_and_is_fresh(invested):
-    s = on_exit_fill(invested, D("10"), DAY)
+    s = on_exit_fill(invested, D("10"))
     assert (s.mode, s.held, s.quantity, s.stop_price) == (Mode.FRESH, None, D("0"), None)
     assert (s.entry_price, s.stop_order_id) == (None, None)
 
 
 def test_partial_switch_sale_keeps_the_rest(invested):
-    s = on_exit_fill(invested, D("4"), DAY)
+    s = on_exit_fill(invested, D("4"))
     assert (s.mode, s.held, s.quantity, s.stop_price) == (Mode.INVESTED, "SSO", D("6"), D("97.5"))
 
 
 def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
-    partly_sold = on_exit_fill(invested, D("6"), DAY)
+    partly_sold = on_exit_fill(invested, D("6"))
     with pytest.raises(ValueError, match="UPRO.*SSO"):
         on_entry_fill(partly_sold, "UPRO", D("1"), D("80"), D("2"), P)
-
-
-def test_every_sale_records_its_session_for_settlement(invested):
-    assert on_exit_fill(invested, D("4"), NEXT_DAY).sold_session == NEXT_DAY
-    assert on_stop_fill(invested, D("10"), D("97"), NEXT_DAY).sold_session == NEXT_DAY
