@@ -219,6 +219,12 @@ def test_expiry_is_recorded_when_the_clock_passes_the_close_without_a_new_bar() 
 - [ ] **Step 4: Run** the new file, then `uv run pytest tests/backtesting/ tests/strategies/vwap_pullback/` -- Expected:
   PASS. If a vwap_pullback test fails because a DAY stop or limit used to survive a close, do not change the test to
   pass: report it to the user with the test name (its backtests change by design).
+- [ ] **Step 4b: Regression check on a real daily strategy** (controller runs it, not the implementer): rerun
+  `uv run agent --window <the baseline's window> cross_momentum backtesting` and compare with the baseline run
+  `logs/cross_momentum/backtesting/*11-21_203459*` (+19.5%): same window (check `settings.json`), compared at the
+  common last session from `equity.parquet`, same fills in `trades.parquet`. A difference blocks the task until it
+  is explained; one caused by something else (Yahoo data refresh, a later cross_momentum change) is shown by running
+  the same command on the parent commit.
 - [ ] **Step 5: Docs**: `backtesting/CLAUDE.md` bullet "Backtests expire DAY orders at the close, as Alpaca and
   Tastytrade do", with the daily-bar exception, the after-hours rule, and "runs before 2026-12-05 kept unfilled DAY
   limits and stops alive overnight (vwap_pullback minute backtests are not comparable across that date)".
