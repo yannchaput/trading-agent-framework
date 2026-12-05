@@ -58,25 +58,26 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     """Index sleeves, each in a leveraged ETF while its index trends up and in the park fund while it does not."""
 
     parameters = {
+        # each sleeve: the index whose daily bars set its tier, and the fund it holds at each tier (1x, 2x, 3x)
         "sleeves": {
             "spy": {"signal": "SPY", "funds": {1: "SPY", 2: "SSO", 3: "UPRO"}},
             "qqq": {"signal": "QQQ", "funds": {1: "QQQ", 2: "QLD", 3: "TQQQ"}},
         },
-        "park_symbol": "SHV",
-        "weight": Decimal("0.49"),  # of the portfolio value, per sleeve
-        "ema_length": 100,
-        "adx_length": 14,
-        "adx_x2": 20,
-        "adx_x3": 30,
-        "macd": (12, 26, 9),
-        "atr_length": 14,
-        "stop_atr": Decimal("1.0"),
-        "buyback_dip": Decimal("0.01"),
-        "limit_offset": Decimal("0.002"),
-        "budget": 10000,
-        "benchmark_symbol": "SPY",
-        "backtesting_start": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[0],
-        "backtesting_end": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[1],
+        "park_symbol": "SHV",  # cash-like fund a sleeve holds (tier 0) while its index is in a downtrend
+        "weight": Decimal("0.49"),  # of the portfolio value, per sleeve: the most a sleeve buys (also capped by spendable cash)
+        "ema_length": 100,  # trend filter: the index close above or below its EMA of this many sessions
+        "adx_length": 14,  # period of the ADX, which measures trend strength
+        "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
+        "adx_x3": 30,  # ADX above this (with the close above the EMA) raises the tier to 3
+        "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
+        "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
+        "stop_atr": Decimal("1.0"),  # the stop sits this many ATRs under the entry fill price of the fund
+        "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
+        "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
+        "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
+        "benchmark_symbol": "SPY",  # the line the dashboard compares the strategy's return against
+        "backtesting_start": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[0],  # default backtest window start
+        "backtesting_end": backtest_window(PredefinedWindow.BASELINE_2Y_HI_TECH_FALL)[1],  # default backtest window end
     }
 
     def __init__(self, broker: Broker, *, mode: TradingMode = TradingMode.PAPER, fees: TradingFeeFactory | None = None, **kwargs: Any) -> None:
