@@ -645,6 +645,19 @@ def test_buyback_is_placed_next_session_one_percent_under_the_sale(tmp_path: Pat
     assert len(_buys(broker)) == 2  # one live buy-back, never a second one
 
 
+def test_buyback_waits_while_another_sleeve_s_sale_is_unsettled(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy, _ = _stopped_out(tmp_path)
+    _next_session(broker)
+    today = strategy.clock.now().astimezone(MARKET_TZ).date()
+    strategy._save("qqq", replace(strategy._load("qqq"), sold_session=today))
+
+    strategy.on_trading_iteration()
+
+    assert _spy(strategy).buyback_order_id is None
+    assert len(_buys(broker)) == 1
+    assert "sale proceeds not settled" in caplog.text
+
+
 def test_buyback_fill_reinvests_with_a_new_stop(tmp_path: Path) -> None:
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)

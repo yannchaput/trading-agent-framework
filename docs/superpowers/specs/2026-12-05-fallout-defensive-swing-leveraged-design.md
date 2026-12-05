@@ -102,9 +102,10 @@ Cash while STOPPED, not SHV: the buy-back can fill at any minute and needs no pr
 - **Stop:** fixed at `entry fill price - stop_atr (1.0) x ATR(atr_length = 14)` of the fund held, ATR from daily bars
   up to the session before the entry. Never moved. A sell STOP order, DAY (Alpaca accepts fractional orders as DAY
   only), placed after each entry fill and placed again each session at the first tick while INVESTED.
-- **Trend switches** (sell the old fund, buy the new one, both sleeves at the first tick of the session): marketable
+- **Trend switches** (sell the old fund, buy the new one, both sleeves from the first tick of the session): marketable
   limit orders: buy limit = ask x (1 + `limit_offset`), sell limit = bid x (1 - `limit_offset`), `limit_offset` =
-  0.002. The sell goes first; the buy is sized after it fills. Unfilled after `ORDER_WAIT_SECONDS`, cancel and
+  0.002. The sell goes first; the buy waits until it has
+  settled (the next session, section 8). Unfilled after `ORDER_WAIT_SECONDS`, cancel and
   re-price at the next tick, for the rest of the session.
 - **Buy-back:** DAY buy limit at `stop fill price x (1 - buyback_dip)`, `buyback_dip` = 0.01, first placed at the first
   tick of the session after the stop, placed again each session at the same price while the tier is unchanged;
@@ -143,7 +144,7 @@ rule rewritten:
 - `store.py` -- `JsonStateStore` of the two sleeves (`data/fallout_defensive_swing_leveraged_state_<mode>.json`,
   wiped by `fresh=` in backtests), version 1.
 - `agent_fallout_defensive_swing_leveraged.py` -- `FalloutDefensiveSwingLeveragedStrategy`: the tick, the orders,
-  reconciliation, logging. A switch sells on one tick and buys on a later one.
+  reconciliation, logging. A switch sells in one session and buys once the sale has settled.
 - `CLAUDE.md` for the package; `builders.py` gets `build_fallout_defensive_swing_leveraged`;
   `packages/strategies/pyproject.toml` gets the entry point `fallout_defensive_swing_leveraged`; the strategies
   index `CLAUDE.md` lists it.
@@ -228,11 +229,10 @@ for host clock skew);
   as the truth. The state still saves each sleeve's quantity, so when both sleeves are parked the one SHV position is
   split by those quantities (the rest, if any, goes to the sleeve with the larger saved quantity). A later combined
   strategy with bull_bear, each with its own portfolio, is a separate design.
-- **Alpaca account type:** the framework configures Alpaca with a 1x margin multiplier (no margin borrowing). That is
-  a margin-type account, so there is no cash-account settlement guard here (unlike the parent, which runs on a
-  Tastytrade cash account). **Correction (2026-12-05):** the user's real account is a cash account, so a settlement guard
-  was added (user, 2026-12-05): no buy while any sale is unsettled,
-  so a switch sells one session and buys the next.
+- **Alpaca account type and settlement guard:** the framework configures Alpaca with a 1x margin multiplier, a
+  margin-type account. The user's real account was described as a cash account, so a settlement guard was added (user,
+  2026-12-05): no buy while any sale is unsettled, so a switch sells one session and buys the next. See the end of this
+  section: on Alpaca's 1x margin accounts the rule very likely does not apply, and the user kept the guard.
 - **Pattern day trader rule:** under $25k of equity, Alpaca refuses a 4th day trade in 5 sessions. A same-day entry
   then stop is a day trade; the spike saw at most 2 in any 5 sessions. If Alpaca refuses a stop for that reason, log a
   warning and place it at the next session's first tick (the position is unprotected for the rest of the session).
@@ -268,7 +268,8 @@ acceptance run exactly (190 fills), so the whole drop is the guard's.
 no protection for the rest of its buy day (to Monday for a Friday buy), which this window hardly tests on a 3x fund;
 no tests of its own, and the three guard tests of `test_strategy.py` fail on it.
 
-Its code, against b6db6454:
+Its code, against b6db6454. The guard has since moved from `_buy_quantity` to `_awaits_settlement`: on later code,
+remove that method's two calls instead of applying the first agent hunk.
 
 ```diff
 diff --git a/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py b/packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py

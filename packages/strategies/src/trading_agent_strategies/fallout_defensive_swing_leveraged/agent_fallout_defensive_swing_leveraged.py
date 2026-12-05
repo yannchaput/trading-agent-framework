@@ -205,7 +205,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         return self._frames[symbol]
 
     def _warn_once(self, symbol: str, message: str) -> None:
-        """Warn about `symbol`'s data once per session: the tick that hit it runs again every minute."""
+        """Warn about `symbol` once per session: the tick that hit it runs again every minute."""
         if symbol not in self._warned:
             self._warned.add(symbol)
             self.log_warning(message)
@@ -297,11 +297,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             released = self._release_stop(name, sleeve, today)
             if released is None or released.held is None:
                 return
-            # the buy waits for a later session: `_buy_quantity` refuses it until the proceeds settle
+            # the buy waits for a later session: `_awaits_settlement` holds it until the proceeds settle
             self._switch(name, released, released.held, released.quantity, OrderSide.SELL, limit)
             return
         if sleeve.buyback_order_id is not None:
             return  # never two buys for a sleeve
+        if self._awaits_settlement(want, today):
+            return
         atr_value = None
         if want != self.parameters["park_symbol"]:  # the stop distance is needed to record the buy
             atr_value = self._atr(want)
@@ -315,16 +317,19 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if quantity is not None:
             self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
 
-    def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
-        """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash.
+    def _awaits_settlement(self, symbol: str, today: date) -> bool:
+        """Whether a buy of `symbol` must wait: some sleeve's last sale has not settled.
 
-        None without cash, and while any sleeve's last sale has not settled: the account's money is one pool, so a buy
-        could spend another sleeve's unsettled proceeds, and its stop would then sell what they bought.
+        The account's money is one pool, so the buy could spend another sleeve's unsettled proceeds, and its stop
+        would then sell what they bought. Every buy path asks this first.
         """
-        today = self.clock.now().astimezone(MARKET_TZ).date()
-        if any(s.sold_session is not None and not settled(s.sold_session, today) for s in self._load_all().values()):
+        waiting = any(s.sold_session is not None and not settled(s.sold_session, today) for s in self._load_all().values())
+        if waiting:
             self._warn_once(symbol, f"{symbol} not bought: sale proceeds not settled yet")
-            return None
+        return waiting
+
+    def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
+        """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash; None without cash."""
         account = self.broker.get_account()
         budget = min(self.parameters["weight"] * account.portfolio_value, self.spendable_cash(account))
         quantity = (budget / limit).quantize(_SHARE_STEP, ROUND_DOWN)
@@ -521,6 +526,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         limit = buyback_limit(sleeve, self._sleeve_params(name))
         fund = self.parameters["sleeves"][name]["funds"].get(sleeve.tier)
         if limit is None or fund is None or sleeve.stop_session is None or sleeve.stop_session >= today:
+            return
+        if self._awaits_settlement(fund, today):
             return
         if self._atr(fund) is None:
             self.log_warning(f"no ATR for {fund}: no buy-back")
