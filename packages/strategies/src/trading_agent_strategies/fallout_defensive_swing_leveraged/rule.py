@@ -77,8 +77,11 @@ def on_entry_fill(
     """Add a buy fill of `fund`; a tier fund gets a stop `stop_atr` ATRs under `price`.
 
     Raises:
-        ValueError: `atr` is None for a fund other than the park fund.
+        ValueError: shares of another fund are still held, or `atr` is None for a fund other than
+            the park fund.
     """
+    if sleeve.held != fund and sleeve.quantity > 0:
+        raise ValueError(f"bought {fund} while the sleeve still holds {sleeve.held}")
     if fund == params.park:
         mode, stop_price = Mode.PARKED, None
     elif atr is None:

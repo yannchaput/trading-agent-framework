@@ -121,3 +121,9 @@ def test_switch_sale_to_zero_clears_the_holding_and_is_fresh(invested):
 def test_partial_switch_sale_keeps_the_rest(invested):
     s = on_exit_fill(invested, D("4"))
     assert (s.mode, s.held, s.quantity, s.stop_price) == (Mode.INVESTED, "SSO", D("6"), D("97.5"))
+
+
+def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
+    partly_sold = on_exit_fill(invested, D("6"))
+    with pytest.raises(ValueError, match="UPRO.*SSO"):
+        on_entry_fill(partly_sold, "UPRO", D("1"), D("80"), D("2"), P)
