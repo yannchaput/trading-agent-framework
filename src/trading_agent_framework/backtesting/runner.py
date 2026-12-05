@@ -45,6 +45,7 @@ from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide
+from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestError
 from trading_agent_framework.utils.log import setup_strategy_logging
 
@@ -394,23 +395,12 @@ def _session_equity_samples(equity_samples: list[EquitySample], sessions: list[M
     returns` (Critical review finding on Task 15: `cagr_strategy` off by ~3.5x in the
     reviewer's repro).
 
-    A session's bucket is every remaining sample with `time` strictly before the
-    NEXT session's `open` (not a cutoff at this session's own `close`): the final
-    `wait_until(session.close + minutes_after_closing)` `StrategyExecutor` makes per
-    session (`_run_session` in `core/executor.py`) produces that session's true
-    post-close equity sample, and when `minutes_after_closing > 0` that sample's
-    `time` is `> session.close` -- so a `time <= session.close` cutoff would wrongly
-    shove it into the *next* session's bucket, lagging every session's recorded value
-    by one and dropping the last session's post-close sample off the end entirely
-    (round 2 of this same review finding: `cagr_strategy` silently wrong for any
-    non-default `minutes_after_closing`, with no error). Using the next session's
-    `open` as the boundary is a safe, slightly-conservative choice: the executor's own
-    pre-open wait for session i+1 lands at `session[i+1].open - minutes_before_opening`,
-    which is always earlier than `session[i+1].open` itself, so nothing belonging to
-    session i+1 can have a `time` before that boundary. The LAST session has no next
-    session to bound it, so its bucket is simply everything not yet claimed -- with no
-    upper bound -- which correctly captures its post-close sample regardless of
-    `minutes_after_closing`.
+    A session's bucket is every remaining sample before midnight (market time) of the
+    NEXT session's date. Not this session's own `close`: with `minutes_after_closing > 0`
+    its post-close sample lands after it. Not the next session's `open` either: the
+    executor's pre-open sample for that session is priced at the next morning's
+    pre-market minute bars (Alpaca's include extended hours). The LAST session claims
+    every remaining sample.
 
     Within each bucket, keeps the LAST sample: the fully-settled end-of-session
     equity, reflecting both that session's own fills and its bar's freshly-closed
@@ -426,7 +416,8 @@ def _session_equity_samples(equity_samples: list[EquitySample], sessions: list[M
     session_count = len(sessions)
     for i, session in enumerate(sessions):
         if i + 1 < session_count:
-            boundary = sessions[i + 1].open
+            next_date = sessions[i + 1].open.astimezone(MARKET_TZ).date()
+            boundary = datetime.combine(next_date, datetime.min.time(), MARKET_TZ)
             while sample_index < len(equity_samples) and equity_samples[sample_index].time < boundary:
                 last_sample = equity_samples[sample_index]
                 sample_index += 1
