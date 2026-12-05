@@ -47,6 +47,10 @@ class SleeveParams:
     stop_atr: Decimal  # stop distance under the entry price, in ATRs
     buyback_dip: Decimal  # buy-back distance under the stop sale price, as a fraction
 
+    def fund(self, tier: int) -> str:
+        """The fund a sleeve wants at `tier`."""
+        return self.funds[tier] if tier >= 1 else self.park
+
 
 def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams) -> Sleeve:
     """Set what the sleeve wants for `session` from its tier.
@@ -58,7 +62,7 @@ def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams)
         if tier >= 1 and tier == sleeve.tier:
             return replace(sleeve, planned_session=session)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
-    want = params.funds[tier] if tier >= 1 else params.park
+    want = params.fund(tier)
     return replace(sleeve, want=want, tier=tier, planned_session=session)
 
 

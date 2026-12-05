@@ -23,8 +23,8 @@ from trading_agent_framework.entities import AccountBalances, Asset, Order, Orde
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import build_strategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
+from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy, _status
+from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve, SleeveParams
 
 NAME = "fallout_defensive_swing_leveraged"
 TODAY = date(2026, 11, 30)
@@ -172,6 +172,29 @@ def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     assert strategy.state_file().name == f"{NAME}_state_paper.json"
 
 
+STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D(1), buyback_dip=D("0.01"))
+STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_session=date(2025, 1, 10))
+
+
+@pytest.mark.parametrize(
+    ("sleeve", "expected"),
+    [
+        (STOPPED, "STOPPED: sold at 44.46 on 2025-01-10, awaiting buy-back -> limit buy SSO at 44.01"),
+        (replace(STOPPED, stop_session=TODAY), "STOPPED: sold at 44.46 on 2026-11-30, awaiting buy-back -> limit buy SSO at 44.01 from the next session"),
+        (
+            Sleeve(mode=Mode.INVESTED, held="QQQ", want="QQQ", quantity=D("9.461210"), stop_price=D("498.10")),
+            "INVESTED: 9.46 QQQ, stop 498.10 -> keep, place today's stop",
+        ),
+        (Sleeve(mode=Mode.INVESTED, held="QQQ", want="QLD", quantity=D("9.461210")), "INVESTED: 9.46 QQQ, signal now wants QLD -> sell QQQ, then buy QLD"),
+        (Sleeve(mode=Mode.PARKED, held="SHV", want="SHV", quantity=D("55.1")), "PARKED: 55.10 SHV -> keep"),
+        (Sleeve(mode=Mode.PARKED, held="SHV", want="SSO", quantity=D("55.1")), "PARKED: 55.10 SHV, signal now wants SSO -> sell SHV, then buy SSO"),
+        (Sleeve(want="UPRO"), "NO POSITION -> buy UPRO"),
+    ],
+)
+def test_status_says_where_the_sleeve_stands_and_what_comes_next(sleeve: Sleeve, expected: str) -> None:
+    assert _status(sleeve, TODAY, STATUS_PARAMS) == expected
+
+
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     caplog.set_level("INFO")
@@ -186,8 +209,9 @@ def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path
     assert spy.entry_price == D("100.01")  # the average fill price
     assert spy.stop_price == D("100.01") - D(2)  # one ATR: every bar of the frame has a range of 2
     assert (qqq.mode, qqq.held, qqq.quantity, qqq.stop_price) == (Mode.PARKED, "SHV", broker.quantity("SHV"), None)
-    assert "[spy] tier 3 (close 249.50, EMA100 " in caplog.text
-    assert "MACD down) FRESH cash 0 -> want SHV" in caplog.text
+    assert "[spy] tier 3 (overperforming) = 3x UPRO (close 249.50, EMA100 " in caplog.text
+    assert "[qqq] tier 0 (weak) = SHV (close " in caplog.text
+    assert "MACD down) | NO POSITION -> buy SHV" in caplog.text
 
 
 def test_each_buy_is_49_percent_of_the_book_at_most(tmp_path: Path) -> None:
@@ -1334,3 +1358,85 @@ def test_an_unremovable_park_order_does_not_protect_a_sleeve_with_missing_shares
     _tick(broker, strategy)
 
     assert _stops(broker) == []
+
+
+def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()  # entry
+    strategy.on_trading_iteration()  # its stop
+    quantity = f"{broker.quantity('UPRO'):.2f}"
+
+    assert f"[spy] ENTRY BUY sent: buy {quantity} UPRO, limit 100.22" in caplog.text
+    assert f"[spy] STOP ORDER sent: sell {quantity} UPRO if price falls to 98.01" in caplog.text
+
+    _next_session(broker)
+    strategy.parameters["adx_x3"] = 101  # now tier 2
+    strategy.on_trading_iteration()
+
+    assert f"[spy] SWITCH SELL sent: sell {quantity} UPRO, limit 99.79" in caplog.text
+
+
+def test_a_stop_exit_the_stop_out_and_the_buyback_are_told_apart(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    quantity = f"{broker.quantity('UPRO'):.2f}"
+    caplog.set_level("INFO")
+    broker.price("UPRO", D(95))  # already under the stop before one rests
+
+    strategy.on_trading_iteration()
+    _next_session(broker)
+    strategy.on_trading_iteration()
+
+    assert f"[spy] STOP EXIT sent: sell {quantity} UPRO, limit 94.80 (price already under stop 98.01)" in caplog.text
+    assert f"[spy] STOPPED OUT: sold {quantity} UPRO at 94.99" in caplog.text
+    assert "[spy] BUY-BACK sent: buy " in caplog.text
+    assert "UPRO, limit 94.04" in caplog.text
+
+
+@pytest.mark.parametrize(("hook", "word"), [("on_filled_order", "filled"), ("on_partially_filled_order", "partially filled")])
+def test_a_fill_repeats_the_purpose_of_its_order(tmp_path: Path, caplog: pytest.LogCaptureFixture, hook: str, word: str) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    order = broker.submitted[0]
+    caplog.set_level("INFO")
+
+    getattr(strategy, hook)(None, order, D("100.010000"), D("1.5"), 1)
+
+    assert f"[spy] ENTRY BUY {word}: buy 1.50 UPRO at 100.01" in caplog.text
+
+    caplog.clear()
+    strategy._purposes.clear()  # as after a restart
+    getattr(strategy, hook)(None, order, D(100), D(1), 1)
+
+    assert f"{word}: buy 1.00 UPRO at 100.00" in caplog.text
+    assert "ENTRY BUY" not in caplog.text
+
+
+def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected = {"UPRO"}
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    assert "[spy] ENTRY BUY sent" not in caplog.text
+    assert "[qqq] ENTRY BUY sent: buy " in caplog.text
+
+
+def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _protected(tmp_path)
+    stop = _order(broker, _spy(strategy).stop_order_id)
+    held = broker.quantity("UPRO")
+    broker.partial = {"UPRO": D("0.5")}
+    broker.price("UPRO", D(97))
+    broker.process_orders()  # half of the stop fills
+    broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    left = held - stop.filled_quantity
+    assert f"[spy] STOP PARTLY FILLED: sold {stop.filled_quantity:.2f} UPRO at 96.99, {left:.2f} left" in caplog.text
+    assert "STOPPED OUT" not in caplog.text
