@@ -8,6 +8,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource, make_close_indexed_frame
 
 from trading_agent_framework.backtesting.broker import BacktestBroker
@@ -16,6 +17,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.errors import BacktestDataError
 
 AAPL = Asset("AAPL")
 NY = ZoneInfo("America/New_York")
@@ -124,3 +126,52 @@ def test_expiry_is_recorded_when_the_clock_passes_the_close_without_a_new_bar() 
     _advance(broker, _at(DAY1, 20))
 
     assert order.status is OrderStatus.CANCELED
+
+
+def test_day_order_does_not_fill_on_extended_hours_bars_before_its_session_opens() -> None:
+    after_hours = make_close_indexed_frame([40.0] * 5, start=_at(DAY1, 16, 6), freq="1min")
+    pre_market = make_close_indexed_frame([40.0] * 5, start=_at(DAY2, 9, 26), freq="1min")  # last one stamped at the open
+    regular = make_close_indexed_frame([45.0] * 5, start=_at(DAY2, 9, 31), freq="1min")
+    broker = _broker(pd.concat([after_hours, pre_market, regular]), now=_at(DAY1, 16, 5))
+    order = _buy(broker, limit=50)
+
+    _advance(broker, _at(DAY2, 9, 30))
+    status_at_open = order.status
+    _advance(broker, _at(DAY2, 9, 35))
+
+    assert status_at_open is OrderStatus.NEW
+    assert [fill.time for fill in broker.ledger.fills] == [_at(DAY2, 9, 31)]
+
+
+def test_calendar_error_leaves_no_tracked_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = _broker(_minute_frame(), now=_at(DAY1, 10))
+
+    def fail(self: FakeBacktestDataSource, start: datetime, end: datetime) -> list[MarketSession]:
+        raise BacktestDataError("no calendar")
+
+    monkeypatch.setattr(FakeBacktestDataSource, "sessions", fail)
+
+    with pytest.raises(BacktestDataError):
+        _buy(broker)
+
+    assert broker.tracker.get_all_tracked_orders() == []
+
+
+def test_session_is_looked_up_once_until_it_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = _broker(_minute_frame(), now=_at(DAY1, 10))
+    lookups: list[datetime] = []
+    real = FakeBacktestDataSource.sessions
+
+    def counting(self: FakeBacktestDataSource, start: datetime, end: datetime) -> list[MarketSession]:
+        lookups.append(start)
+        return real(self, start, end)
+
+    monkeypatch.setattr(FakeBacktestDataSource, "sessions", counting)
+
+    _buy(broker, limit=50)
+    _advance(broker, _at(DAY1, 11))
+    _buy(broker, limit=50)
+    _advance(broker, _at(DAY1, 16))
+    _buy(broker, limit=50)
+
+    assert lookups == [_at(DAY1, 10), _at(DAY1, 16)]

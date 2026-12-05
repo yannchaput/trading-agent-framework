@@ -34,7 +34,7 @@ from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderS
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
-from trading_agent_framework.utils.clock import MarketClock
+from trading_agent_framework.utils.clock import MarketClock, MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BacktestError, BrokerError, OrderValidationError
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,9 @@ class _PendingOrder:
     # `fills.evaluate_trailing_stop`. Seeded with the latest close at submission, like a real broker
     # seeds it with the price at acceptance; the skipped forming bar does not move it (pessimistic).
     trail_reference: Decimal | None = None
-    # DAY orders only: the close of the session the order works in; None never expires.
+    # DAY orders only: the open and close of the session the order works in. No bar up to `opens_at` is evaluated
+    # (a live broker queues the order until the open); `expires_at` None never expires.
+    opens_at: datetime | None = None
     expires_at: datetime | None = None
     # True once a bar closing by `expires_at` was evaluated. Without one (daily bars: the session's bar is the
     # skipped forming bar) the order is not expired at all, so it still fills at the next open.
@@ -130,6 +132,7 @@ class BacktestBroker(Broker):
         self._positions: dict[Asset, Position] = {}
         self._news_source = news_source
         self._pending: dict[str, _PendingOrder] = {}
+        self._session: MarketSession | None = None  # last one `_session_at` looked up
         self.ledger = Ledger()
         # The tripwire (`_one_thread`): the threads inside (thread id -> depth), which of them writes, the first overlap.
         self._entry_lock = threading.Lock()
@@ -188,11 +191,13 @@ class BacktestBroker(Broker):
         projected_rejection = self._projected_rejection_reason(order)
         if projected_rejection is not None:
             raise OrderValidationError(projected_rejection)
+        now = self.clock.now()
+        # Looked up before tracking: a calendar error must not leave an order NEW but never pending.
+        session = self._session_at(now) if order.time_in_force is TimeInForce.DAY else None
         if not order.client_order_id:
             order.client_order_id = f"{self.strategy_name}:{order.identifier}"
         self.tracker.track_unprocessed(order)
         self.tracker.process_trade_event(order, OrderEvent.NEW)
-        now = self.clock.now()
         found = self._latest_bar_with_time(order.asset, now)
         # Case 1: a bar closed exactly at `now` -- nothing is mid-formation, so the next bar to
         # close is already a safe fill bar. Case 2: no bar closed exactly at `now` (either none
@@ -200,17 +205,21 @@ class BacktestBroker(Broker):
         # forming and must be skipped once before any fill (see `_PendingOrder.needs_skip`).
         needs_skip = found is None or found[1] < now
         trail_reference = found[0].close if order.order_type is OrderType.TRAIL and found is not None else None
-        expires_at = self._session_close(now) if order.time_in_force is TimeInForce.DAY else None
-        self._pending[order.identifier] = _PendingOrder(order=order, asset=order.asset, last_evaluated=now, needs_skip=needs_skip, trail_reference=trail_reference, expires_at=expires_at)
+        pending = _PendingOrder(order=order, asset=order.asset, last_evaluated=now, needs_skip=needs_skip, trail_reference=trail_reference)
+        if session is not None:
+            pending.opens_at, pending.expires_at = session.open, session.close
+        self._pending[order.identifier] = pending
         return order
 
-    def _session_close(self, now: datetime) -> datetime | None:
-        """Close of the session in progress at `now`, else of the next one; `None` when the source knows none.
+    def _session_at(self, now: datetime) -> MarketSession | None:
+        """The session in progress at `now`, else the next one; `None` when the source knows none.
 
-        Seven days ahead covers any weekend plus holiday.
+        Kept until it closes (the clock only moves forward). Seven days ahead covers any weekend plus holiday.
         """
-        sessions = self._data_source.sessions(now, now + timedelta(days=7))
-        return next((session.close for session in sessions if now < session.close), None)
+        if self._session is None or now >= self._session.close:
+            sessions = self._data_source.sessions(now, now + timedelta(days=7))
+            self._session = next((session for session in sessions if now < session.close), None)
+        return self._session
 
     @_tripwire(write=True)
     def cancel_order(self, order: Order) -> None:
@@ -599,6 +608,8 @@ class BacktestBroker(Broker):
                     # order becomes eligible starting with the next bar.
                     pending.needs_skip = False
                     continue
+                if pending.opens_at is not None and bar_time <= pending.opens_at:
+                    continue  # extended hours before the order's session
                 if self._evaluate(identifier, pending, bar, bar_time):
                     break
                 pending.bar_in_session = pending.expires_at is not None
