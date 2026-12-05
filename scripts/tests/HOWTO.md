@@ -70,7 +70,7 @@ The script:
 Refuses to run at all against a non-paper (live) account.
 
 ## Smoke Alpaca data
-Manual paper-account check of the market data layer against Alpaca's live IEX feed.
+Manual paper-account check of the market data layer against Alpaca's live feeds (IEX; SIP daily bars).
 
 NOT part of the automated test suite: the suite never touches the network. Run it by hand:
 

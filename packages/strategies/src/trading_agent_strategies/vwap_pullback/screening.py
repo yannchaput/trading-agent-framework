@@ -75,8 +75,8 @@ def daily_profile(symbol: str, daily: pd.DataFrame, bench_daily: pd.DataFrame | 
 def select_stage1(profiles: Sequence[DailyProfile], params: VwapPullbackParameters) -> list[DailyProfile]:
     """Filter on price, ATR% band and dollar-volume percentile, then keep the top `stage1_size` by mean z(ATR%), z(momentum).
 
-    The volume cut is a percentile of the whole profiled universe, not an absolute number: Alpaca's IEX
-    volume is a small slice of the consolidated tape.
+    The volume cut is a percentile of the whole profiled universe, not an absolute number, so it does not depend
+    on the feed's share of the consolidated tape.
     """
     if not profiles:
         return []

@@ -1,6 +1,6 @@
 """Yahoo as the source of cross_momentum's daily bars in paper/live.
 
-Alpaca's IEX bars carry ~5% of consolidated volume and skip a thin stock's quiet days, and their closes are the
+Alpaca's IEX daily bars (what live read then; SIP now) carried ~5% of consolidated volume and skipped a thin stock's quiet days, and their closes were the
 last IEX trade rather than the official close, so the unchanged `apply_filters` passed 307 of the 1200-symbol
 universe live against ~1,140 in a Yahoo backtest, and ranks were computed on other prices than the backtest's.
 Paper/live now read every daily bar the decision uses (the stocks, SPY for the risk overlay, GLD/IEF for the

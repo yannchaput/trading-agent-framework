@@ -198,9 +198,9 @@ class CrossMomentumStrategy(Strategy):
         self.vars.universe = [symbol for symbol in universe if symbol not in sleeve]
         self.vars.universe_history = None  # set by `run_backtesting`; None (paper/live) keeps `vars.universe` as built
 
-        # Paper/live read every daily bar the decision uses from Yahoo (see `get_historical_prices`): Alpaca's IEX bars
-        # carry ~5% of consolidated volume, skip a thin stock's quiet days and close at the last IEX trade, so the
-        # filter and the ranks ran on other data than the backtest's. A backtest's bars are already Yahoo's.
+        # Paper/live read every daily bar the decision uses from Yahoo (see `get_historical_prices`), so the
+        # filter and the ranks run on the backtest's own data (Alpaca's daily bars, then IEX, did not). A backtest's
+        # bars are already Yahoo's.
         if bars_source is None and self.trading_mode is not TradingMode.BACKTESTING:
             bars_source = YahooDailyBars()
         self.vars.bars_source = bars_source

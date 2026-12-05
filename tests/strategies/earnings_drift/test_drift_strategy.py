@@ -321,12 +321,11 @@ def test_paper_loads_sec_events_as_of_now(tmp_path: Path) -> None:
 # --- A5: the dollar-volume gate in paper/live ------------------------------------------------------
 
 
-@pytest.mark.parametrize(("mode", "threshold"), [(TradingMode.BACKTESTING, 20_000_000.0), (TradingMode.PAPER, 600_000.0)])
-def test_the_dollar_volume_gate_is_scaled_only_outside_a_backtest(tmp_path: Path, mode: TradingMode, threshold: float) -> None:
+@pytest.mark.parametrize("mode", [TradingMode.BACKTESTING, TradingMode.PAPER])
+def test_the_dollar_volume_gate_is_the_same_in_every_mode(tmp_path: Path, mode: TradingMode) -> None:
     strategy, _ = _strategy(tmp_path, mode=mode)
     assert strategy.scanner is not None
-    assert strategy.scanner._gate_params.min_dollar_volume == pytest.approx(threshold)
-    assert strategy.scanner._gate_params.min_rel_volume == 2.0  # a ratio of same-feed volumes: unchanged
+    assert strategy.scanner._params.min_dollar_volume == 20_000_000.0  # daily bars are SIP in every mode
 
 
 # --- A6: paper/live recover the desk at the open ----------------------------------------------------

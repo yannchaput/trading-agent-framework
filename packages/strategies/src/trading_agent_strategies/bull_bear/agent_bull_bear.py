@@ -111,7 +111,7 @@ class BullBearStrategy(OrderLoggingStrategy):
             raise ConfigurationError("BullBearStrategy needs a universe in paper and live trading (run `uv run batch-universe`)")
         self.universe = [symbol for symbol in universe if symbol != self.settings.parking_symbol]  # SHV is parking, never a stock
         self._history: UniverseHistory | None = None  # set by `run_backtesting`; None (paper/live) keeps `universe` as built
-        # Paper/live read Yahoo's daily bars (Alpaca's IEX volume would empty the dollar-volume filter); a backtest reads the gate.
+        # Paper/live read Yahoo's daily bars, the backtest's own source; a backtest reads the gate.
         if bars_source is None and self.trading_mode is not TradingMode.BACKTESTING:
             bars_source = YahooDailyBars()
         self._bars_source = bars_source
