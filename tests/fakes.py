@@ -12,6 +12,7 @@ import dataclasses
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -696,12 +697,15 @@ def make_memory_store(directory: Path, clock: FakeClock | None = None, *, fresh:
 
 def memory_rows(store: MemoryStore, sql: str, params: Sequence[object] = ()) -> list[dict[str, Any]]:
     """Raw rows from the store's database, read on the test's own connection."""
-    conn = sqlite3.connect(store.db_path)
-    conn.row_factory = sqlite3.Row
-    try:
+    with closing(sqlite3.connect(store.db_path)) as conn:
+        conn.row_factory = sqlite3.Row
         return [dict(row) for row in conn.execute(sql, params)]
-    finally:
-        conn.close()
+
+
+def db_rows(db_path: Path, sql: str) -> list[tuple[Any, ...]]:
+    """Rows of one query on a SQLite file, on a connection that is closed afterwards."""
+    with closing(sqlite3.connect(db_path)) as conn:
+        return conn.execute(sql).fetchall()
 
 
 class FakeToolCallingChatModel(GenericFakeChatModel):

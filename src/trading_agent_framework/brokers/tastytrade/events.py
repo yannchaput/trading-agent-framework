@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
@@ -47,7 +47,7 @@ class TastytradeOrderEvents:
         self._seen_fills: set[tuple[str, str]] = set()  # (Tastytrade order id, fill id)
 
     @contextmanager
-    def locked(self) -> Iterator[None]:
+    def locked(self) -> Generator[None]:
         """Hold the lock `apply` runs under, to make a decision atomic against the stream thread.
 
         Lock order: the broker's resolve lock, then this one, then the tracker's.

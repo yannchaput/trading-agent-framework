@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
 from langchain_core.messages import AIMessage
 from tests.backtesting.fakes import FakeBacktestDataSource
-from tests.fakes import FakeBroker, FakeClock, FakeToolCallingChatModel, et, weekday_sessions
+from tests.fakes import FakeBroker, FakeClock, FakeToolCallingChatModel, db_rows, et, weekday_sessions
 
 from trading_agent_framework.backtesting.runner import BacktestResult
 from trading_agent_framework.config.env import TradingMode
@@ -67,14 +66,14 @@ def test_telemetry_is_on_by_default_in_a_backtest_and_totals_reach_settings_json
 def test_every_call_is_saved_in_llm_stats_sqlite_under_the_run_directory_name(tmp_path: Path) -> None:
     result = _backtest(tmp_path, AgentStrategy)
 
-    rows = sqlite3.connect(_db(tmp_path)).execute("SELECT run_id, agent, input_tokens FROM llm_calls ORDER BY id").fetchall()
+    rows = db_rows(_db(tmp_path), "SELECT run_id, agent, input_tokens FROM llm_calls ORDER BY id")
     assert rows == [(result.run_dir.name, "trader", 10)] * 3
 
 
 def test_call_timestamps_are_simulated_session_time_not_the_wall_clock(tmp_path: Path) -> None:
     _backtest(tmp_path, AgentStrategy)
 
-    stamps = [ts for (ts,) in sqlite3.connect(_db(tmp_path)).execute("SELECT ts FROM llm_calls ORDER BY id")]
+    stamps = [ts for (ts,) in db_rows(_db(tmp_path), "SELECT ts FROM llm_calls ORDER BY id")]
     assert [ts[:10] for ts in stamps] == ["2026-01-05", "2026-01-06", "2026-01-07"]
 
 
@@ -97,5 +96,5 @@ def test_a_second_backtest_replaces_the_first_runs_rows(tmp_path: Path) -> None:
 
     second = _backtest(tmp_path, AgentStrategy)
 
-    run_ids = {run_id for (run_id,) in sqlite3.connect(_db(tmp_path)).execute("SELECT run_id FROM llm_calls")}
+    run_ids = {run_id for (run_id,) in db_rows(_db(tmp_path), "SELECT run_id FROM llm_calls")}
     assert run_ids == {second.run_dir.name}

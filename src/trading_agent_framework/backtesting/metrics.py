@@ -145,7 +145,7 @@ def _longest_run(mask: pd.Series) -> int:
 
 
 def _monthly_win_pct(returns: pd.Series, *, suffix: str) -> dict[str, float]:
-    monthly = returns.resample("ME").apply(lambda x: (1 + x).prod() - 1)
+    monthly = cast("pd.Series", returns.resample("ME").apply(lambda x: (1 + x).prod() - 1))
     return {f"win_month_pct_{suffix}": float((monthly > 0).mean()) if not monthly.empty else 0.0}
 
 
@@ -220,6 +220,7 @@ def _drawdown_table(returns: pd.Series) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     start = None
     for time, is_under in underwater.items():
+        time = cast("pd.Timestamp", time)
         if is_under and start is None:
             start = time
         elif not is_under and start is not None:

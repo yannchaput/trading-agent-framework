@@ -443,8 +443,8 @@ def monthly_returns_distribution(
                 opacity=0.7,
             )
         )
-    mean = s_series.mean() if not s_series.empty else 0.0
-    std = s_series.std() if not s_series.empty else 0.0
+    mean = cast(float, s_series.mean()) if not s_series.empty else 0.0
+    std = cast(float, s_series.std()) if not s_series.empty else 0.0
 
     # Benchmark — yellow bars + yellow KDE line
     if not bm_series.empty:
@@ -459,7 +459,7 @@ def monthly_returns_distribution(
             )
         )
         # Yellow KDE line for benchmark
-        bm_std = bm_series.std()
+        bm_std = cast(float, bm_series.std())
         if bm_std > 0:
             bw = 1.06 * bm_std * len(bm_series) ** (-0.2)
             x_min = bm_series.min() - 3 * bw
@@ -618,10 +618,10 @@ def _rolling_metric(
             b_rolling = b.rolling(window).std() * ann * 100
     else:
         # Rolling annualized return
-        s_ann_ret = s.rolling(window).mean() * 252
+        s_ann_ret = cast(pd.Series, s.rolling(window).mean()) * 252
         if benchmark_daily:
             b = pd.Series(benchmark_daily, index=pd.to_datetime(dates))
-            b_ann_ret = b.rolling(window).mean() * 252
+            b_ann_ret = cast(pd.Series, b.rolling(window).mean()) * 252
 
         if metric == "sharpe":
             s_std = s.rolling(window).std() * ann

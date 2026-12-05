@@ -5,7 +5,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from tests.fakes import FakeBroker, FakeClock, et, weekday_sessions
+from tests.fakes import FakeBroker, FakeClock, db_rows, et, weekday_sessions
 
 from trading_agent_framework import core
 from trading_agent_framework.config.env import TradingMode
@@ -274,14 +274,12 @@ class AgentHello(Strategy):
 
 
 def test_a_paper_run_tags_its_agent_calls_with_its_own_log_directory_name(tmp_path: Path) -> None:
-    import sqlite3
-
     strategy = _strategy(tmp_path, cls=AgentHello)
 
     strategy.run_paper_trading()
 
     [run_dir] = (tmp_path / "logs" / "momentum" / "paper").glob("*_paper")
-    rows = sqlite3.connect(tmp_path / "memory" / "momentum" / "paper" / "llm_stats.sqlite").execute("SELECT run_id, agent FROM llm_calls").fetchall()
+    rows = db_rows(tmp_path / "memory" / "momentum" / "paper" / "llm_stats.sqlite", "SELECT run_id, agent FROM llm_calls")
     assert rows == [(run_dir.name, "trader")]
 
 

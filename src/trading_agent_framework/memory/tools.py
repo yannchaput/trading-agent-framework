@@ -5,7 +5,7 @@ on every call. Validation errors come back as `{"error": ...}` so the model can 
 """
 
 import threading
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Generator, Hashable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ _CURRENT_CALL: ContextVar[_AgentCall | None] = ContextVar("memory_agent_call", d
 
 
 @contextmanager
-def agent_call_context(agent_name: str | None = None, model_call_id: str | None = None, run_id: str | None = None, force_tool: str | None = None) -> Iterator[None]:
+def agent_call_context(agent_name: str | None = None, model_call_id: str | None = None, run_id: str | None = None, force_tool: str | None = None) -> Generator[None]:
     """Attribute memory tool calls made inside this block to `agent_name` / `model_call_id`.
 
     `run_id` scopes one agent run: `remember_decision` records an identical decision only once per run.
