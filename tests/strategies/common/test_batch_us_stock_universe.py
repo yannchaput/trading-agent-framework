@@ -82,6 +82,14 @@ def test_normalize_symbol_rejects_non_letter_content() -> None:
     assert normalize_symbol("S&P500") is None
 
 
+def test_normalize_symbol_rejects_units_and_warrants() -> None:
+    # SPAC units and warrants are not common stocks, and Yahoo answers nothing for these spellings
+    assert normalize_symbol("AAC.U") is None
+    assert normalize_symbol("AAC.WS") is None
+    assert normalize_symbol("RAC/WS") is None
+    assert normalize_symbol("U") == "U"  # Unity: the ticker itself, not a suffix
+
+
 def test_parse_ishares_csv_keeps_only_equity_rows() -> None:
     assert parse_ishares_csv(_ISHARES_CSV) == {"NVDA", "MOG-A"}
 

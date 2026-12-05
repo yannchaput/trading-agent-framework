@@ -223,14 +223,15 @@ def normalize_symbol(raw: str) -> str | None:
     Uppercases and strips whitespace, then maps the space/dot/slash
     share-class separators used by iShares, Vanguard and NASDAQ
     (``"BRK B"`` / ``"BRK.B"`` / ``"BRK/B"``) onto yfinance's ``"BRK-B"``.
-    Returns None for anything that isn't left with only letters and dashes
-    (cash/futures placeholders like ``"-"`` or ``"USD"`` fall out at the
-    caller via asset-class filtering, but this still guards against junk).
+    Returns None for SPAC units and warrants (``"AAC.U"``, ``"AAC.WS"``) and
+    for anything that isn't left with only letters and dashes (cash/futures
+    placeholders like ``"-"`` or ``"USD"`` fall out at the caller via
+    asset-class filtering, but this still guards against junk).
     """
     if not raw:
         return None
     symbol = raw.strip().upper().replace(" ", "-").replace(".", "-").replace("/", "-")
-    if not symbol or not symbol.replace("-", "").isalpha():
+    if not symbol or not symbol.replace("-", "").isalpha() or symbol.endswith(("-U", "-WS")):
         return None
     return symbol
 
