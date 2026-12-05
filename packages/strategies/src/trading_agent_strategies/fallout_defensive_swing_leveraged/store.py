@@ -64,6 +64,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
         stop_refused_session=_date(raw["stop_refused_session"]),
         stop_placed_session=_date(raw["stop_placed_session"]),
         buyback_placed_session=_date(raw["buyback_placed_session"]),
+        seen_price=_price(raw["seen_price"]),
     )
     # what the rule relies on, per mode
     owns = sleeve.held is not None and sleeve.quantity > 0

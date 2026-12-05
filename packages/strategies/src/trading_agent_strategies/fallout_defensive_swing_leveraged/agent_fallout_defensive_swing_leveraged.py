@@ -21,6 +21,7 @@ import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
+from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
@@ -28,7 +29,7 @@ from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities import Asset, Order, OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import TradingFrameworkError
+from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
@@ -86,24 +87,43 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             mode: Trading mode.
             fees: Fee model of the backtests; the one of `BROKER` when omitted.
             kwargs: Passed to `Strategy`.
+
+        Raises:
+            ConfigurationError: paper or live on a broker other than Alpaca.
         """
+        if mode is not TradingMode.BACKTESTING and not isinstance(broker, AlpacaBroker):
+            raise ConfigurationError(f"{type(self).__name__} trades on Alpaca only outside backtests (BROKER=alpaca)")
         super().__init__(broker, mode=mode, **kwargs)
         self.fees = fees if fees is not None else TradingFeeFactory.from_env()
         self._daily_window: tuple[datetime, datetime] | None = None  # backtests: what to preload daily bars over
         self._frames: dict[str, pd.DataFrame] = {}  # this session's daily bars by symbol
         self._frames_session: date | None = None
         self._warned: set[str] = set()  # symbols already warned about this session
+        self._found: set[tuple[str, str]] = set()  # (sleeve, symbol) with unknown shares on the last reconcile
         # each sleeve's unsettled switch order, with the ATR its stop will be set from (buys of a tier fund)
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
         self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
 
     def initialize(self) -> None:
-        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one)."""
+        """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one).
+
+        Raises:
+            ConfigurationError: paper or live on an account that holds anything but the sleeves' funds and the park fund.
+        """
+        if not self.is_backtesting:
+            self._require_dedicated_account()
         self.sleeptime = "1M"
         self.iteration_start_time = time(9, 31)
         self.store = StateStore(self.state_file(), log=self._log, fresh=self.is_backtesting)
         self._preload_daily_bars()
+
+    def _require_dedicated_account(self) -> None:
+        """Sizing and reconciliation treat the whole account as this strategy's."""
+        own = {self.parameters["park_symbol"], *(fund for sleeve in self.parameters["sleeves"].values() for fund in sleeve["funds"].values())}
+        others = sorted({p.asset.symbol for p in self.get_positions() if p.quantity != 0} - own)
+        if others:
+            raise ConfigurationError(f"{type(self).__name__} needs a dedicated account, it also holds: {', '.join(others)}")
 
     def on_trading_iteration(self) -> None:
         """One tick: record the finished orders, reconcile with the account, then act on each sleeve.
@@ -119,13 +139,17 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         # shares recorded a moment ago may not show in the account yet: compared from the next tick
         recorded = {name for name, old in before.items() if (self._load(name).held, self._load(name).quantity) != (old.held, old.quantity)}
         park_recorded = any(self.parameters["park_symbol"] in (before[name].held, self._load(name).held) for name in recorded)
-        blocked = self._reconcile(today, recorded, park_recorded)
-        if blocked is None:
+        reconciled = self._reconcile(today, recorded, park_recorded)
+        if reconciled is None:
             return
+        blocked, protect_only = reconciled
         for name in names:
             if name not in blocked and name not in self._switch_orders:
                 with self._isolated(name):
-                    self._act(name, today)
+                    if name in protect_only:
+                        self._protect(name, self._load(name), today)
+                    else:
+                        self._act(name, today)
 
     @contextmanager
     def _isolated(self, name: str) -> Iterator[None]:
@@ -234,12 +258,24 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 return None
             planned = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
         sleeve = planned
+        if sleeve.mode is Mode.INVESTED:
+            sleeve = self._remember_price(sleeve)
         self._save(name, sleeve)
         self.log_info(
             f"[{name}] tier {reading.tier} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, ADX {reading.adx:.1f}, "
             f"MACD {'up' if reading.macd_up else 'down'}) {sleeve.mode.name} {sleeve.held or 'cash'} {sleeve.quantity} -> want {sleeve.want or 'cash'}"
         )
         return sleeve
+
+    def _remember_price(self, sleeve: Sleeve) -> Sleeve:
+        """Keep this session's price of the held fund, for the split test of a later session (once, at planning)."""
+        assert sleeve.held is not None  # an INVESTED sleeve holds a fund
+        try:
+            last = self.get_last_price(sleeve.held)
+        except TradingFrameworkError as exc:
+            self.log_warning(f"no price for {sleeve.held}: {exc}")
+            return sleeve
+        return sleeve if last is None or last <= 0 else replace(sleeve, seen_price=last)
 
     def _sleeve_params(self, name: str) -> SleeveParams:
         """The rule settings of one sleeve."""
@@ -512,7 +548,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     # --- reconciliation ------------------------------------------------------------------
 
-    def _reconcile(self, today: date, recorded: set[str], park_recorded: bool) -> set[str] | None:
+    def _reconcile(self, today: date, recorded: set[str], park_recorded: bool) -> tuple[set[str], set[str]] | None:
         """Make the orders and the sleeves agree with the account, which is the truth.
 
         Args:
@@ -521,7 +557,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             park_recorded: Same for the park fund.
 
         Returns:
-            The sleeves that must not trade this tick, or None when the account cannot be read.
+            The sleeves that must not trade this tick, and those that may only be protected (an unknown order on the
+            park fund they do not hold); None when the account cannot be read.
         """
         try:
             self.broker.sync_open_orders()  # a submit can raise after the broker accepted the order
@@ -533,14 +570,16 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         sleeves = {name: self._load(name) for name in self.parameters["sleeves"]}
         park = self.parameters["park_symbol"]
         funds = {name: set(spec["funds"].values()) for name, spec in self.parameters["sleeves"].items()}
-        blocked = {name for name, symbols in funds.items() if unknown & {*symbols, park}}
+        park_unknown = park in unknown
+        blocked = {name for name, symbols in funds.items() if unknown & (symbols - {park}) or (park_unknown and sleeves[name].held == park)}
         shares_held = {symbol: p.quantity for symbol, p in positions.items()}
         blocked |= self._reconcile_splits(sleeves, shares_held, blocked | recorded | set(self._switch_orders), today)
         busy = blocked | recorded | set(self._switch_orders) | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
-        park_busy = park_recorded or park in unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
+        park_busy = park_recorded or park_unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
         found = differences(sleeves, shares_held, funds, park, busy, park_busy)
 
         missing: set[tuple[str, str]] = set()
+        new: set[tuple[str, str]] = set()
         for name, symbol, shares in found:
             if name is None:
                 self._warn_once(symbol, f"{shares} {symbol} in the account belong to no sleeve")
@@ -559,9 +598,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                     self._warn_once(symbol, f"[{name}] {shares} {symbol} in the account while the sleeve holds {sleeve.held}")
                     continue
                 blocked.add(name)
-                self._shares_found(name, sleeve, symbol, shares, positions[symbol])
-        self._missing = missing
-        return blocked
+                new.add((name, symbol))
+                if (name, symbol) in self._found:
+                    self._shares_found(name, sleeve, symbol, shares, positions[symbol])
+                else:  # one read may be stale: believed only the second time
+                    self.log_warning(f"[{name}] {shares} {symbol} unknown in the account: waiting for a second read")
+        self._missing, self._found = missing, new
+        return blocked, set(funds) - blocked if park_unknown else set()
 
     def _reconcile_splits(self, sleeves: dict[str, Sleeve], held: dict[str, Decimal], skip: set[str], today: date) -> set[str]:
         """Rescale the INVESTED sleeves whose fund split (live only), once two reads in a row show it.
@@ -586,7 +629,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 self.log_warning(f"no price for {sleeve.held}: {exc}")
                 last = None
             assert sleeve.entry_price is not None  # an INVESTED sleeve has one
-            if not is_split(sleeve.quantity, shares, sleeve.entry_price, last):
+            if not is_split(sleeve.quantity, shares, sleeve.seen_price or sleeve.entry_price, last):
                 continue
             seen.add(name)
             if name not in self._splits:
@@ -598,7 +641,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                     continue
                 assert released.entry_price is not None and released.stop_price is not None  # INVESTED
                 scale = released.quantity / shares
-                scaled = replace(released, quantity=shares, entry_price=released.entry_price * scale, stop_price=released.stop_price * scale)
+                seen_price = None if released.seen_price is None else released.seen_price * scale
+                scaled = replace(released, quantity=shares, entry_price=released.entry_price * scale, stop_price=released.stop_price * scale, seen_price=seen_price)
                 self.log_warning(f"[{name}] {released.held} split: {released.quantity} -> {shares} shares, stop {released.stop_price} -> {scaled.stop_price}")
                 self._save(name, scaled)
         self._splits = seen

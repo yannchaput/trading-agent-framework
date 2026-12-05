@@ -39,7 +39,7 @@ def test_get_bars_returns_bars_and_windows_on_the_calendar_client() -> None:
 # alpaca-py stores a request's tz-aware end as naive UTC, hence the naive values (_NOW is 13:32 UTC).
 @pytest.mark.parametrize(
     ("timestep", "feed", "end"),
-    [("day", DataFeed.SIP, datetime(2026, 9, 10, 13, 17)), ("minute", DataFeed.IEX, datetime(2026, 9, 10, 13, 32))],
+    [("day", DataFeed.SIP, datetime(2026, 9, 10, 13, 16)), ("minute", DataFeed.IEX, datetime(2026, 9, 10, 13, 32))],
 )
 def test_get_bars_picks_the_feed_and_end_by_timestep(timestep: str, feed: DataFeed, end: datetime) -> None:
     data = FakeStockHistoricalDataClient()

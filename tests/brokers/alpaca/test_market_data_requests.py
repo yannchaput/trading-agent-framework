@@ -83,8 +83,8 @@ def test_bars_start_without_any_past_session_raises() -> None:
         bars_start(_END, 1, "day", weekday_sessions(date(2026, 9, 14), 2))
 
 
-def test_day_bars_use_sip_fifteen_minutes_back() -> None:
-    assert bars_feed("day", _END) == ("sip", _END - timedelta(minutes=15))
+def test_day_bars_use_sip_sixteen_minutes_back() -> None:
+    assert bars_feed("day", _END) == ("sip", _END - timedelta(minutes=16))
 
 
 def test_minute_bars_stay_on_iex_in_real_time() -> None:

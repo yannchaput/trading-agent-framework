@@ -35,6 +35,7 @@ class Sleeve:
     stop_refused_session: date | None = None
     stop_placed_session: date | None = None  # session of the stop order: a DAY order can only fill in it
     buyback_placed_session: date | None = None  # session of the buy-back order
+    seen_price: Decimal | None = None  # price of `held` when last planned; None = none since the entry
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,7 @@ def on_entry_fill(
         quantity=owned + quantity,
         want=fund,
         entry_price=price,
+        seen_price=None,
         stop_price=stop_price,
         sale_price=None,
         stop_session=None,
@@ -112,6 +114,7 @@ def _sold_out(sleeve: Sleeve, mode: Mode) -> Sleeve:
         held=None,
         quantity=Decimal(0),
         entry_price=None,
+        seen_price=None,
         stop_price=None,
         stop_order_id=None,
     )

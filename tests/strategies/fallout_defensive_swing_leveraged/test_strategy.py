@@ -17,12 +17,14 @@ from tests.fakes import FakeBroker, FakeClock, FakeRegimeSource, bar_payload, et
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
+from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderStatus, OrderType, Position, PositionSide, Quote, TimeInForce
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import build_strategy
+from trading_agent_strategies.fallout_defensive_swing_leveraged import agent_fallout_defensive_swing_leveraged as agent_module
 from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
@@ -31,6 +33,12 @@ TODAY = date(2026, 11, 30)
 PRICES = {"SPY": D(700), "SSO": D(80), "UPRO": D(100), "QQQ": D(600), "QLD": D(90), "TQQQ": D(60), "SHV": D(110)}
 RISING = [100 + i * 0.5 for i in range(300)]  # tier 3
 FALLING = [500 - 0.003 * i * i for i in range(300)]  # accelerating fall: under its EMA, MACD down -> tier 0
+
+
+@pytest.fixture(autouse=True)
+def _fakes_pass_for_alpaca(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Outside backtests the strategy accepts only an `AlpacaBroker`."""
+    monkeypatch.setattr(agent_module, "AlpacaBroker", FakeBroker)
 
 
 def _daily(closes: Sequence[float]) -> pd.DataFrame:
@@ -835,6 +843,10 @@ def test_adopts_an_unowned_fund_position_with_a_stop(tmp_path: Path) -> None:
 
     strategy.on_trading_iteration()
 
+    assert "spy" not in strategy.store.load() and _buys(broker) == []  # one read: the sleeve waits
+
+    _tick(broker, strategy)
+
     spy = _spy(strategy)
     assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SSO", 3)
     assert spy.stop_price == D(80) - D(2)  # no average cost on this position: the last price
@@ -847,6 +859,7 @@ def test_orphan_park_shares_go_to_one_sleeve(tmp_path: Path) -> None:
     strategy.store.save({"qqq": Sleeve(want="SHV", tier=0, planned_session=TODAY)})
 
     strategy.on_trading_iteration()
+    strategy.on_trading_iteration()  # a growth is believed the second time
 
     qqq = strategy.store.load()["qqq"]
     assert (qqq.mode, qqq.held, qqq.quantity) == (Mode.PARKED, "SHV", 10)
@@ -1232,6 +1245,7 @@ def test_an_unclean_ratio_is_not_a_split(tmp_path: Path) -> None:
     _next_session(broker)
 
     strategy.on_trading_iteration()
+    _tick(broker, strategy)  # found shares are believed the second time
 
     assert (_spy(strategy).quantity, _spy(strategy).stop_price) == (broker.quantity("UPRO"), stop_price)
 
@@ -1252,3 +1266,88 @@ def test_a_half_sale_at_an_unchanged_price_is_not_a_split(tmp_path: Path) -> Non
     spy = _spy(strategy)
     assert (spy.quantity, spy.entry_price, spy.stop_price) == (broker.quantity("UPRO"), before.entry_price, before.stop_price)
     assert [(o.order_type, o.quantity) for o in broker.submitted[count:]] == [(OrderType.STOP, spy.quantity)]
+
+
+def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    entry = _spy(strategy).entry_price
+    assert entry is not None
+    broker.price("UPRO", D(150))
+    _new_day(broker, strategy)  # this session's price is remembered
+    assert _spy(strategy).seen_price == D(150)
+    for order in broker.tracker.get_active_orders():
+        broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
+    before = _spy(strategy)
+    assert before.stop_price is not None
+    strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))  # restart
+    broker.hold("UPRO", before.quantity * 2)
+    broker.price("UPRO", D(75))
+    strategy.initialize()
+    _next_session(broker)
+    count = len(broker.submitted)
+
+    strategy.on_trading_iteration()
+    assert broker.submitted[count:] == []
+    strategy.on_trading_iteration()
+
+    spy = _spy(strategy)
+    assert broker.submitted[count:] == []
+    assert (spy.quantity, spy.entry_price, spy.stop_price, spy.seen_price) == (before.quantity * 2, entry / 2, before.stop_price / 2, D(75))
+
+
+def test_found_shares_need_two_consecutive_reads(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)  # the parked QQQ sleeve has no order that would hide a difference
+    held = broker.quantity("SHV")
+    for extra in (3, 0, 3):
+        broker.hold("SHV", held + extra)
+        _tick(broker, strategy)
+
+        assert strategy.store.load()["qqq"].quantity == held
+
+    _tick(broker, strategy)
+
+    assert strategy.store.load()["qqq"].quantity == held + 3
+
+
+def test_an_unremovable_park_order_still_protects_the_other_sleeve(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    broker.unseen = [strategy.create_order("SHV", 1, OrderSide.BUY, limit_price=D(90))]
+    broker.ignores_cancel = True
+    _new_day(broker, strategy)
+
+    assert [o.quantity for o in _stops(broker)] == [_spy(strategy).quantity]
+    assert _spy(strategy).planned_session == TODAY  # not planned: no switch while the park order is unknown
+
+
+def test_an_unremovable_park_order_does_not_protect_a_sleeve_with_missing_shares(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    broker.unseen = [strategy.create_order("SHV", 1, OrderSide.BUY, limit_price=D(90))]
+    broker.ignores_cancel = True
+    broker.positions = []
+
+    _tick(broker, strategy)
+
+    assert _stops(broker) == []
+
+
+@pytest.mark.parametrize("mode", [TradingMode.PAPER, TradingMode.LIVE])
+def test_only_alpaca_outside_backtests(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: TradingMode) -> None:
+    monkeypatch.setattr(agent_module, "AlpacaBroker", AlpacaBroker)
+
+    with pytest.raises(ConfigurationError, match="Alpaca"):
+        FalloutDefensiveSwingLeveragedStrategy(FakeBroker(FakeClock(et(2026, 11, 30, 9, 31)), strategy_name=NAME), mode=mode, project_root=tmp_path)
+
+
+def test_initialize_refuses_an_account_with_other_positions(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.hold("UPRO", D(1))
+    broker.hold("SHV", D(1))
+    strategy.initialize()  # the strategy's own funds are fine
+
+    broker.hold("MSFT", D(1))
+    broker.hold("AAPL", D(2))
+
+    with pytest.raises(ConfigurationError, match="AAPL, MSFT"):
+        strategy.initialize()

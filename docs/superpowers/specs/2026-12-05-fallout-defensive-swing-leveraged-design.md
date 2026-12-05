@@ -148,11 +148,12 @@ rule rewritten:
   `packages/strategies/pyproject.toml` gets the entry point `fallout_defensive_swing_leveraged`; the strategies
   index `CLAUDE.md` lists it.
 
-**Reconciliation** (every tick): the account is the truth. A sleeve fund held but the state says otherwise: adopt it
+**Reconciliation** (every tick): the account is the truth. A sleeve fund held but the state says otherwise (on two
+reads in a row): adopt it
 with entry = average cost and a stop from today's ATR. Shares missing on two reads in a row: removed (an INVESTED
 sleeve with nothing left is treated as stopped at the last price). A stop order missing while INVESTED: place it. An
 unrecorded active order: adopt it if it is the sleeve's stop, else cancel it. A fund split (a clean ratio that the
-price agrees with, seen twice) rescales the quantity, entry and stop.
+price saved in a previous session agrees with, seen twice) rescales the quantity, entry and stop.
 
 **Parameters** (class `parameters` dict; every value overridable):
 
@@ -194,10 +195,10 @@ and is the same whatever `BROKER` is set:
 - Its session is the one in progress when it was submitted, or the next one when it was submitted outside regular
   hours (an order sent at or after the close, as `earnings_drift` does, waits for the next session, as Alpaca queues
   it).
-- **Only when the session had at least one bar closing after the submission.** On daily bars an order sent during a
+- **On daily bars, only when the session had at least one bar closing after the submission** (on minute bars it always
+  expires at the close). On daily bars an order sent during a
   session has no bar left in it (the forming bar is skipped), so it keeps today's behaviour and fills at the next
-  open; expiring it would make every daily-bar strategy's orders vanish. On minute bars this condition is almost
-  always met.
+  open; expiring it would make every daily-bar strategy's orders vanish.
 - GTC orders are unchanged; IOC is out of scope (no strategy uses it).
 
 Effects to check and record in `backtesting/CLAUDE.md`: `vwap_pullback` sends DAY limit buys and DAY stops
@@ -210,19 +211,21 @@ the next session's close, GTC survives.
 
 `AlpacaMarketData.get_bars` asks for the IEX feed today (`build_bars_request`'s default), so live daily bars are an
 IEX slice while backtests read SIP. Change (user's decision 2026-12-05, all strategies): **day** bars use the SIP feed
-with the request's end moved 15 minutes earlier (the free plan serves SIP only for data at least 15 minutes old);
+with the request's end moved 16 minutes earlier (the free plan serves SIP only for data at least 15 minutes old, plus one
+for host clock skew);
 **minute** bars, last trades and quotes stay IEX (they must be real time). Effects:
 
 - vwap_pullback (stage 1, before the open) and earnings_drift read SIP daily bars live, like their backtests.
 - earnings_drift reads the day's final bar after the close: its `live_bar_delay_seconds` goes from 300 to 1200 (the
-  SIP bar of the session is complete only 15 minutes after the close; its orders are queued for the next open
+  SIP bar of the session is complete only 16 minutes after the close; its orders are queued for the next open
   anyway).
 - bull_bear, sector_pods and cross_momentum read Yahoo live: unchanged.
 - `brokers/CLAUDE.md` "Market data" bullet updated.
 
 ## 8. Account constraints
 
-- **A dedicated paper account** (user, 2026-12-05): the account holds only this strategy, so reconciliation treats it
+- **A dedicated paper account** (user, 2026-12-05; paper and live refuse a non-Alpaca broker or an account with other
+  positions): the account holds only this strategy, so reconciliation treats it
   as the truth. The state still saves each sleeve's quantity, so when both sleeves are parked the one SHV position is
   split by those quantities (the rest, if any, goes to the sleeve with the larger saved quantity). A later combined
   strategy with bull_bear, each with its own portfolio, is a separate design.

@@ -22,6 +22,7 @@ def _full(mode: Mode, fund: str) -> Sleeve:
         want=fund,
         tier=2,
         entry_price=D("92.28"),
+        seen_price=D("97.50"),
         stop_price=D("85.10"),
         sale_price=D("80.00"),
         stop_session=date(2026, 11, 4),
@@ -80,6 +81,7 @@ def test_fresh_wipes_the_file(tmp_path: Path) -> None:
         ("spy", {"quantity": "NaN"}),
         ("spy", {"quantity": "abc"}),
         ("spy", {"entry_price": "0"}),
+        ("spy", {"seen_price": "0"}),
         ("spy", {"stop_price": "-3"}),
         ("spy", {"sale_price": "Infinity"}),
         ("spy", {"mode": "stopped"}),  # still holds a fund

@@ -14,17 +14,18 @@ _SPLIT_RATIOS = tuple(ratio for n in (2, 3, 4, 5, 10) for ratio in (Decimal(n), 
 _SPLIT_TOLERANCE = Decimal("0.0001")  # relative: a split rounds fractional shares
 
 
-def is_split(saved: Decimal, held: Decimal, entry_price: Decimal, last: Decimal | None) -> bool:
+def is_split(saved: Decimal, held: Decimal, before: Decimal, last: Decimal | None) -> bool:
     """Whether going from `saved` to `held` shares is a fund split: a clean ratio that the price agrees with.
 
     A manual sale or a lost partial fill can leave a clean ratio too, but does not move the price: `last` times
-    the ratio must be closer (in log terms) to `entry_price` than `last` itself. False without a price.
+    the ratio must be closer (in log terms) than `last` itself to `before`, the price seen in a previous session
+    (the entry price until there is one). False without a price.
     """
     if saved <= 0 or held <= 0 or last is None or last <= 0:
         return False
     ratio = held / saved
     clean = any(abs(ratio / split - 1) <= _SPLIT_TOLERANCE for split in _SPLIT_RATIOS)
-    return clean and _distance(last * ratio, entry_price) < _distance(last, entry_price)
+    return clean and _distance(last * ratio, before) < _distance(last, before)
 
 
 def _distance(price: Decimal, other: Decimal) -> Decimal:

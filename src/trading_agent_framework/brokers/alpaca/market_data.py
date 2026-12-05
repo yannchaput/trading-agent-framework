@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 MARKET_TZ = ZoneInfo("America/New_York")
 FEED = DataFeed.IEX  # last trades and quotes; bars go through `bars_feed`
-SIP_DELAY = timedelta(minutes=15)  # the free plan serves SIP only for data at least this old
+SIP_DELAY = timedelta(minutes=16)  # the free plan refuses SIP data under 15 minutes old; one more for host clock skew
 ADJUSTMENT = Adjustment.ALL  # split- and dividend-adjusted, like lumibot's default
 MAX_SYMBOLS_PER_REQUEST = 150
 MAX_NEWS_LIMIT = 50

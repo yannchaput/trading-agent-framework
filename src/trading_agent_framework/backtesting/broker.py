@@ -60,7 +60,7 @@ class _PendingOrder:
     # (a live broker queues the order until the open); `expires_at` None never expires.
     opens_at: datetime | None = None
     expires_at: datetime | None = None
-    # True once a bar closing by `expires_at` was evaluated. Without one (daily bars: the session's bar is the
+    # True once a bar closing by `expires_at` was evaluated. Daily bars only: without one (the session's bar is the
     # skipped forming bar) the order is not expired at all, so it still fills at the next open.
     bar_in_session: bool = False
 
@@ -592,14 +592,14 @@ class BacktestBroker(Broker):
         market order at its open) or, for a limit/stop, on the first later bar that triggers it --
         however many bars one clock advance spans. Submission order is what lets a sell fund a buy
         submitted after it, so each order is settled before the next one is looked at. A DAY order still
-        unfilled when its session closes is canceled (see `_PendingOrder.bar_in_session` for the exception).
+        unfilled when its session closes is canceled (see `_PendingOrder.bar_in_session` for the daily-bar exception).
         """
         for identifier in list(self._pending):
             pending = self._pending[identifier]
             for bar, bar_time in self._bars_after(pending.asset, pending.last_evaluated, cutoff):
                 pending.last_evaluated = bar_time
                 if pending.expires_at is not None and bar_time > pending.expires_at:
-                    if pending.bar_in_session:
+                    if pending.bar_in_session or self._timestep != "day":
                         break  # past its session: expired below, never filled on this bar
                     pending.expires_at = None
                 if pending.needs_skip:
@@ -613,7 +613,8 @@ class BacktestBroker(Broker):
                 if self._evaluate(identifier, pending, bar, bar_time):
                     break
                 pending.bar_in_session = pending.expires_at is not None
-            if identifier in self._pending and pending.bar_in_session and pending.expires_at is not None and cutoff >= pending.expires_at:
+            expirable = pending.bar_in_session or self._timestep != "day"
+            if identifier in self._pending and expirable and pending.expires_at is not None and cutoff >= pending.expires_at:
                 logger.debug("DAY order %s expired at the %s close", identifier, pending.expires_at.isoformat())
                 self.cancel_order(pending.order)
 

@@ -175,3 +175,16 @@ def test_session_is_looked_up_once_until_it_closes(monkeypatch: pytest.MonkeyPat
     _buy(broker, limit=50)
 
     assert lookups == [_at(DAY1, 10), _at(DAY1, 16)]
+
+
+@pytest.mark.parametrize("limit", [50, None])
+def test_day_order_sent_in_the_last_minute_never_fills_after_hours_on_minute_bars(limit: int | None) -> None:
+    after_hours = make_close_indexed_frame([45.0] * 5, start=_at(DAY1, 16, 1), freq="1min")
+    frame = pd.concat([_minute_frame().loc[: _at(DAY1, 16)], after_hours])
+    broker = _broker(frame, now=_at(DAY1, 15, 59).replace(second=30))
+    order = _buy(broker, limit=limit)
+
+    _advance(broker, _at(DAY1, 16, 5))
+
+    assert order.status is OrderStatus.CANCELED
+    assert broker.ledger.fills == []

@@ -17,7 +17,7 @@
 
 ## Account and data
 
-- **A dedicated account.** The account is the truth for the six funds and SHV: unknown shares are adopted when a sleeve can take them (else only warned about), missing ones (seen on two reads) are removed, and an active order of this strategy that the state does not know is adopted (the stop) or canceled. The one SHV position is split by the saved quantities. Sizing uses the whole account's value.
+- **A dedicated Alpaca account.** Paper and live refuse any other broker, and `initialize` refuses an account holding anything but the sleeve funds and SHV (backtests are not checked). The account is the truth for those: unknown shares (seen on two reads) are adopted when a sleeve can take them (else only warned about), missing ones (seen on two reads) are removed, the sleeve waiting in between; and an active order of this strategy that the state does not know is adopted (the stop) or canceled. One that cannot be canceled blocks its sleeve; on SHV, a sleeve not holding SHV still gets its stop. The one SHV position is split by the saved quantities. Sizing uses the whole account's value.
 - **Pattern day trader rule** (under $25k): a stop refused for it is logged and not retried until the next session, so the fund has no resting stop that day (the crossed-stop sale still runs each tick). Not modelled in backtests.
 - Daily bars (signals and ATR) are Alpaca SIP in every mode; quotes and last trades are IEX live. Fees come from `BROKER`.
 - Backtests: Alpaca minute bars by year (`YearChunkedData`); `_preload_daily_bars` loads 300 sessions of daily history, so there is no `warmup_trading_days`. No `preload_assets`: each fund's minutes are fetched on first use, and again for each year chunk.
@@ -30,7 +30,7 @@
 
 - No stop while a switch sale keeps failing (the sleeve holds a fund it no longer wants).
 - A partly filled entry or buy-back is not topped up.
-- A fund split is recognised only for an INVESTED sleeve whose price moved with it: after more than a 41% gain since entry on a 2:1 split, or with no price, the old stop may sell once.
+- A fund split is recognised only for an INVESTED sleeve whose price moved with it, against the price saved when the sleeve was last planned (`seen_price`, else the entry price): after more than a 41% move since then on a 2:1 split, or with no price, the old stop may sell once.
 - The Alpaca stream does not replay lost order events: stop and buy-back orders of an earlier session, and switch orders of an earlier tick, are re-read over REST. A fill lost on a stop or buy-back placed today is seen only at the next session: a sleeve with such an order is not reconciled.
 - The text matched for a PDT refusal (`_PDT_MARKS`) is not verified against real Alpaca; if it differs, the stop is retried every tick.
 - A backtest's SPY EMA uses about 283 sessions of history (the benchmark's own daily preload wins), live uses 300.
@@ -45,6 +45,8 @@
 | worst drop | -14.8% (SPY -18.8%) | -14.4% | 5 points |
 | stop sales | 39 (35 stop orders, 4 crossed) | 38 | 30% |
 | switches planned | 78 | 87 | 30% |
+
+The run charged Tastytrade fees (about $33 in total), taken from the parent env file's `BROKER`, although the strategy trades on Alpaca.
 
 ## Do not tune
 

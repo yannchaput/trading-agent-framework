@@ -89,7 +89,7 @@ class AlpacaMarketData:
         end: datetime,
         include_after_hours: bool = True,
     ) -> dict[Asset, Bars]:
-        """Fetch the last `length` bars per asset ending at `end` (daily bars: 15 minutes before it, see `bars_feed`)."""
+        """Fetch the last `length` bars per asset ending at `end` (daily bars: `SIP_DELAY` before it, see `bars_feed`)."""
         if not assets:
             return {}
         client = self._require_data_client()
