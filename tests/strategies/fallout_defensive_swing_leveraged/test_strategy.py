@@ -23,8 +23,8 @@ from trading_agent_framework.entities import AccountBalances, Asset, Order, Orde
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import build_strategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
+from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy, _status
+from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve, SleeveParams
 
 NAME = "fallout_defensive_swing_leveraged"
 TODAY = date(2026, 11, 30)
@@ -172,6 +172,29 @@ def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     assert strategy.state_file().name == f"{NAME}_state_paper.json"
 
 
+STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D(1), buyback_dip=D("0.01"))
+STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_session=date(2025, 1, 10))
+
+
+@pytest.mark.parametrize(
+    ("sleeve", "expected"),
+    [
+        (STOPPED, "STOPPED: sold at 44.46 on 2025-01-10, awaiting buy-back -> limit buy SSO at 44.01"),
+        (replace(STOPPED, stop_session=TODAY), "STOPPED: sold at 44.46 on 2026-11-30, awaiting buy-back -> limit buy SSO at 44.01 from the next session"),
+        (
+            Sleeve(mode=Mode.INVESTED, held="QQQ", want="QQQ", quantity=D("9.461210"), stop_price=D("498.10")),
+            "INVESTED: 9.46 QQQ, stop 498.10 -> keep, place today's stop",
+        ),
+        (Sleeve(mode=Mode.INVESTED, held="QQQ", want="QLD", quantity=D("9.461210")), "INVESTED: 9.46 QQQ, signal now wants QLD -> sell QQQ, then buy QLD"),
+        (Sleeve(mode=Mode.PARKED, held="SHV", want="SHV", quantity=D("55.1")), "PARKED: 55.10 SHV -> keep"),
+        (Sleeve(mode=Mode.PARKED, held="SHV", want="SSO", quantity=D("55.1")), "PARKED: 55.10 SHV, signal now wants SSO -> sell SHV, then buy SSO"),
+        (Sleeve(want="UPRO"), "NO POSITION -> buy UPRO"),
+    ],
+)
+def test_status_says_where_the_sleeve_stands_and_what_comes_next(sleeve: Sleeve, expected: str) -> None:
+    assert _status(sleeve, TODAY, STATUS_PARAMS) == expected
+
+
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     caplog.set_level("INFO")
@@ -186,8 +209,9 @@ def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path
     assert spy.entry_price == D("100.01")  # the average fill price
     assert spy.stop_price == D("100.01") - D(2)  # one ATR: every bar of the frame has a range of 2
     assert (qqq.mode, qqq.held, qqq.quantity, qqq.stop_price) == (Mode.PARKED, "SHV", broker.quantity("SHV"), None)
-    assert "[spy] tier 3 (close 249.50, EMA100 " in caplog.text
-    assert "MACD down) FRESH cash 0 -> want SHV" in caplog.text
+    assert "[spy] tier 3 (overperforming) = 3x UPRO (close 249.50, EMA100 " in caplog.text
+    assert "[qqq] tier 0 (weak) = SHV (close " in caplog.text
+    assert "MACD down) | NO POSITION -> buy SHV" in caplog.text
 
 
 def test_each_buy_is_49_percent_of_the_book_at_most(tmp_path: Path) -> None:

@@ -52,6 +52,27 @@ _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
 _FINAL = (OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR)
 _PDT_MARKS = ("pattern day", "pdt", "40310100")  # in Alpaca's body of a pattern-day-trader refusal
+_TIER_LABELS = ("weak", "normal", "high", "overperforming")  # by tier, for the log
+
+
+def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
+    """The log's `status -> next action` of a sleeve just planned for `today`."""
+    if sleeve.want is None:  # STOPPED
+        limit = buyback_limit(sleeve, params)
+        assert limit is not None and sleeve.tier is not None  # a STOPPED sleeve has both
+        later = " from the next session" if sleeve.stop_session is not None and sleeve.stop_session >= today else ""
+        return (
+            f"STOPPED: sold at {sleeve.sale_price:.2f} on {sleeve.stop_session}, awaiting buy-back "
+            f"-> limit buy {params.funds[sleeve.tier]} at {limit.quantize(_CENT, ROUND_DOWN)}{later}"
+        )
+    if sleeve.held is None:
+        return f"NO POSITION -> buy {sleeve.want}"
+    holding = f"{sleeve.mode.name}: {sleeve.quantity:.2f} {sleeve.held}"
+    if sleeve.held != sleeve.want:
+        return f"{holding}, signal now wants {sleeve.want} -> sell {sleeve.held}, then buy {sleeve.want}"
+    if sleeve.mode is Mode.INVESTED:
+        return f"{holding}, stop {sleeve.stop_price:.2f} -> keep, place today's stop"
+    return f"{holding} -> keep"
 
 
 class FalloutDefensiveSwingLeveragedStrategy(Strategy):
@@ -249,9 +270,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if sleeve.mode is Mode.INVESTED:
             sleeve = self._remember_price(sleeve)
         self._save(name, sleeve)
+        sleeve_params = self._sleeve_params(name)
+        tier = reading.tier
+        fund = f"{tier}x {sleeve_params.funds[tier]}" if tier >= 1 else sleeve_params.park
         self.log_info(
-            f"[{name}] tier {reading.tier} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, ADX {reading.adx:.1f}, "
-            f"MACD {'up' if reading.macd_up else 'down'}) {sleeve.mode.name} {sleeve.held or 'cash'} {sleeve.quantity} -> want {sleeve.want or 'cash'}"
+            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {fund} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
+            f"ADX {reading.adx:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
 
