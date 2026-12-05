@@ -5,10 +5,12 @@ VERSION=0.1.3
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 WHEEL="$PROJECT_DIR/dist/trading_agent_framework-$VERSION-py3-none-any.whl"
+WHEEL_STRATEGY="$PROJECT_DIR/dist/trading_agent_strategies-$VERSION-py3-none-any.whl"
 
 echo "Script directory: $SCRIPT_DIR"
 echo "Project directory: $PROJECT_DIR"
-echo "Wheel path: $WHEEL"
+echo "Wheel core path: $WHEEL"
+echo "Wheel strategy path: $WHEEL_STRATEGY"
 
 # Show help if no arguments are provided
 if [ $# -eq 0 ] || [ "$1" = "--help" ]; then
