@@ -17,7 +17,6 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.clock import MarketSession
-from trading_agent_framework.utils.errors import BacktestDataError
 
 AAPL = Asset("AAPL")
 NY = ZoneInfo("America/New_York")
@@ -37,8 +36,9 @@ def _minute_frame() -> pd.DataFrame:
 def _broker(frame: pd.DataFrame, *, now: datetime, timestep: str = "minute") -> BacktestBroker:
     source = FakeBacktestDataSource()
     source.set_bars(AAPL, frame)
-    source.set_sessions([MarketSession(open=_at(day, 9, 30), close=_at(day, 16)) for day in (DAY1, DAY2)])
-    clock = BacktestClock(start=now, sessions=[])
+    sessions = [MarketSession(open=_at(day, 9, 30), close=_at(day, 16)) for day in (DAY1, DAY2)]
+    source.set_sessions(sessions)
+    clock = BacktestClock(start=now, sessions=sessions)
     broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000), timestep=timestep)
     clock.on_advance = broker.on_advance
     return broker
@@ -141,40 +141,6 @@ def test_day_order_does_not_fill_on_extended_hours_bars_before_its_session_opens
 
     assert status_at_open is OrderStatus.NEW
     assert [fill.time for fill in broker.ledger.fills] == [_at(DAY2, 9, 31)]
-
-
-def test_calendar_error_leaves_no_tracked_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    broker = _broker(_minute_frame(), now=_at(DAY1, 10))
-
-    def fail(self: FakeBacktestDataSource, start: datetime, end: datetime) -> list[MarketSession]:
-        raise BacktestDataError("no calendar")
-
-    monkeypatch.setattr(FakeBacktestDataSource, "sessions", fail)
-
-    with pytest.raises(BacktestDataError):
-        _buy(broker)
-
-    assert broker.tracker.get_all_tracked_orders() == []
-
-
-def test_session_is_looked_up_once_until_it_closes(monkeypatch: pytest.MonkeyPatch) -> None:
-    broker = _broker(_minute_frame(), now=_at(DAY1, 10))
-    lookups: list[datetime] = []
-    real = FakeBacktestDataSource.sessions
-
-    def counting(self: FakeBacktestDataSource, start: datetime, end: datetime) -> list[MarketSession]:
-        lookups.append(start)
-        return real(self, start, end)
-
-    monkeypatch.setattr(FakeBacktestDataSource, "sessions", counting)
-
-    _buy(broker, limit=50)
-    _advance(broker, _at(DAY1, 11))
-    _buy(broker, limit=50)
-    _advance(broker, _at(DAY1, 16))
-    _buy(broker, limit=50)
-
-    assert lookups == [_at(DAY1, 10), _at(DAY1, 16)]
 
 
 @pytest.mark.parametrize("limit", [50, None])

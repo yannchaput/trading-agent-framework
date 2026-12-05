@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, ClassVar, cast
 from uuid import uuid4
@@ -34,7 +34,7 @@ from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderS
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
-from trading_agent_framework.utils.clock import MarketClock, MarketSession
+from trading_agent_framework.utils.clock import MarketClock
 from trading_agent_framework.utils.errors import BacktestDataError, BacktestError, BrokerError, OrderValidationError
 
 logger = logging.getLogger(__name__)
@@ -132,7 +132,6 @@ class BacktestBroker(Broker):
         self._positions: dict[Asset, Position] = {}
         self._news_source = news_source
         self._pending: dict[str, _PendingOrder] = {}
-        self._session: MarketSession | None = None  # last one `_session_at` looked up
         self.ledger = Ledger()
         # The tripwire (`_one_thread`): the threads inside (thread id -> depth), which of them writes, the first overlap.
         self._entry_lock = threading.Lock()
@@ -192,8 +191,7 @@ class BacktestBroker(Broker):
         if projected_rejection is not None:
             raise OrderValidationError(projected_rejection)
         now = self.clock.now()
-        # Looked up before tracking: a calendar error must not leave an order NEW but never pending.
-        session = self._session_at(now) if order.time_in_force is TimeInForce.DAY else None
+        session = self.clock.next_session() if order.time_in_force is TimeInForce.DAY else None
         if not order.client_order_id:
             order.client_order_id = f"{self.strategy_name}:{order.identifier}"
         self.tracker.track_unprocessed(order)
@@ -210,16 +208,6 @@ class BacktestBroker(Broker):
             pending.opens_at, pending.expires_at = session.open, session.close
         self._pending[order.identifier] = pending
         return order
-
-    def _session_at(self, now: datetime) -> MarketSession | None:
-        """The session in progress at `now`, else the next one; `None` when the source knows none.
-
-        Kept until it closes (the clock only moves forward). Seven days ahead covers any weekend plus holiday.
-        """
-        if self._session is None or now >= self._session.close:
-            sessions = self._data_source.sessions(now, now + timedelta(days=7))
-            self._session = next((session for session in sessions if now < session.close), None)
-        return self._session
 
     @_tripwire(write=True)
     def cancel_order(self, order: Order) -> None:

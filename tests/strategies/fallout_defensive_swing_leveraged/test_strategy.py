@@ -280,7 +280,7 @@ def test_today_s_partial_bar_is_not_read(tmp_path: Path) -> None:
     partial.index = pd.DatetimeIndex([et(2026, 11, 30)], name="timestamp")
     broker.bar_frames["SPY"] = pd.concat([frame, partial])
 
-    assert len(strategy._daily_frames(["SPY"])["SPY"]) == 299
+    assert len(strategy._daily_frame("SPY")) == 299
 
 
 def test_unfilled_buy_is_canceled_and_retried_next_tick(tmp_path: Path) -> None:
@@ -521,7 +521,7 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
     sleeves = strategy.store.load()
     assert {name: (s.mode, s.held) for name, s in sleeves.items()} == {"spy": (Mode.INVESTED, "UPRO"), "qqq": (Mode.INVESTED, "TQQQ")}
     assert all(s.quantity > 0 and s.stop_price is not None for s in sleeves.values())
-    assert len(strategy._daily_frames(["QQQ"])["QQQ"]) == 300
+    assert len(strategy._daily_frame("QQQ")) == 300
 
 
 # --- stops, buy-backs and reconciliation ---------------------------------------------------

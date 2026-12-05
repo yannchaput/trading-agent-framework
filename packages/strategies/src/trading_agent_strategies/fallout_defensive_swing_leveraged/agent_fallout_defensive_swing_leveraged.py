@@ -132,13 +132,14 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         """
         today = self.clock.now().astimezone(MARKET_TZ).date()
         names = list(self.parameters["sleeves"])
-        before = {name: self._load(name) for name in names}
+        before = self._load_all()
         for name in names:
             with self._isolated(name):
                 self._apply_finished(name, today)
         # shares recorded a moment ago may not show in the account yet: compared from the next tick
-        recorded = {name for name, old in before.items() if (self._load(name).held, self._load(name).quantity) != (old.held, old.quantity)}
-        park_recorded = any(self.parameters["park_symbol"] in (before[name].held, self._load(name).held) for name in recorded)
+        after = self._load_all()
+        recorded = {name for name, old in before.items() if (after[name].held, after[name].quantity) != (old.held, old.quantity)}
+        park_recorded = any(self.parameters["park_symbol"] in (before[name].held, after[name].held) for name in recorded)
         reconciled = self._reconcile(today, recorded, park_recorded)
         if reconciled is None:
             return
@@ -203,14 +204,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     # --- signals -------------------------------------------------------------------------
 
-    def _daily_frames(self, symbols: list[str]) -> dict[str, pd.DataFrame]:
-        """Daily bars of completed sessions, read once per session; a symbol without any is left out and retried."""
+    def _daily_frame(self, symbol: str) -> pd.DataFrame | None:
+        """Daily bars of completed sessions, read once per session; None when there are none (retried next call)."""
         today = self.clock.now().astimezone(MARKET_TZ).date()
         if today != self._frames_session:
             self._frames, self._frames_session, self._warned = {}, today, set()
-        for symbol in symbols:
-            if symbol in self._frames:
-                continue
+        if symbol not in self._frames:
             reason = ""
             try:
                 bars = self.get_historical_prices(symbol, DAILY_BARS, "day")
@@ -219,9 +218,9 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             frame = None if bars is None else completed_bars(bars.df, today)
             if frame is None or frame.empty:
                 self._warn_once(symbol, f"no daily bars for {symbol}{reason}")
-            else:
-                self._frames[symbol] = frame
-        return {symbol: self._frames[symbol] for symbol in symbols if symbol in self._frames}
+                return None
+            self._frames[symbol] = frame
+        return self._frames[symbol]
 
     def _warn_once(self, symbol: str, message: str) -> None:
         """Warn about `symbol`'s data once per session: the tick that hit it runs again every minute."""
@@ -232,7 +231,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     def _plan(self, name: str, sleeve: Sleeve, today: date) -> Sleeve | None:
         """Set and save what the sleeve wants today from its index's tier; None when the bars do not allow it."""
         signal = self.parameters["sleeves"][name]["signal"]
-        frame = self._daily_frames([signal]).get(signal)
+        frame = self._daily_frame(signal)
         if frame is None:
             return None
         fast, slow, smoothing = self.parameters["macd"]
@@ -270,11 +269,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     def _remember_price(self, sleeve: Sleeve) -> Sleeve:
         """Keep this session's price of the held fund, for the split test of a later session (once, at planning)."""
         assert sleeve.held is not None  # an INVESTED sleeve holds a fund
-        try:
-            last = self.get_last_price(sleeve.held)
-        except TradingFrameworkError as exc:
-            self.log_warning(f"no price for {sleeve.held}: {exc}")
-            return sleeve
+        last = self._last_price(sleeve.held)
         return sleeve if last is None or last <= 0 else replace(sleeve, seen_price=last)
 
     def _sleeve_params(self, name: str) -> SleeveParams:
@@ -290,9 +285,14 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         """One saved sleeve; a new one when the state has none."""
         return self.store.load().get(name, Sleeve())
 
+    def _load_all(self) -> dict[str, Sleeve]:
+        """Every configured sleeve, from one read of the state; a new one for a sleeve it has none of."""
+        saved = self.store.load()
+        return {name: saved.get(name, Sleeve()) for name in self.parameters["sleeves"]}
+
     def _atr(self, symbol: str) -> Decimal | None:
         """ATR of `symbol` over completed sessions, None without enough bars."""
-        frame = self._daily_frames([symbol]).get(symbol)
+        frame = self._daily_frame(symbol)
         return None if frame is None else atr(frame, self.parameters["atr_length"])
 
     def _save(self, name: str, sleeve: Sleeve) -> None:
@@ -335,7 +335,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
         """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash; None without cash."""
-        budget = min(self.parameters["weight"] * self.portfolio_value, self.spendable_cash())
+        account = self.broker.get_account()
+        budget = min(self.parameters["weight"] * account.portfolio_value, self.spendable_cash(account))
         quantity = (budget / limit).quantize(_SHARE_STEP, ROUND_DOWN)
         if quantity <= 0:
             self.log_warning(f"no cash to buy {symbol}")
@@ -474,11 +475,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if sleeve.stop_order_id is not None:
             return
         assert sleeve.stop_price is not None  # an INVESTED sleeve has one
-        try:
-            last = self.get_last_price(symbol)
-        except TradingFrameworkError as exc:
-            self.log_warning(f"no price for {symbol}: {exc}")
-            last = None  # the broker still checks a resting stop
+        last = self._last_price(symbol)  # None: the broker still checks a resting stop
         if last is not None and stop_crossed(sleeve, last):
             limit = self._marketable_limit(symbol, OrderSide.SELL)
             order = None if limit is None else self._send(symbol, sleeve.quantity, OrderSide.SELL, limit_price=limit)
@@ -521,8 +518,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     def _cancel_if_active(self, order_id: str) -> None:
         """Cancel the order when it can still fill, and wait for the answer."""
         _, order = self._fetch(order_id)
-        if order is not None and order.is_active() and self._cancel(order):
-            self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
+        if order is not None and order.is_active():
+            self._cancel_and_wait(order)
 
     def _buy_back(self, name: str, sleeve: Sleeve, today: date) -> None:
         """Keep one DAY limit buy under the stop sale price working, from the session after the sale."""
@@ -567,14 +564,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         except TradingFrameworkError as exc:
             self.log_warning(f"the account cannot be read, nothing is done this tick: {exc}")
             return None
-        sleeves = {name: self._load(name) for name in self.parameters["sleeves"]}
+        sleeves = self._load_all()
         park = self.parameters["park_symbol"]
         funds = {name: set(spec["funds"].values()) for name, spec in self.parameters["sleeves"].items()}
         park_unknown = park in unknown
         blocked = {name for name, symbols in funds.items() if unknown & (symbols - {park}) or (park_unknown and sleeves[name].held == park)}
         shares_held = {symbol: p.quantity for symbol, p in positions.items()}
-        blocked |= self._reconcile_splits(sleeves, shares_held, blocked | recorded | set(self._switch_orders), today)
-        busy = blocked | recorded | set(self._switch_orders) | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
+        in_flight = recorded | set(self._switch_orders)
+        blocked |= self._reconcile_splits(sleeves, shares_held, blocked | in_flight, today)
+        busy = blocked | in_flight | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
         park_busy = park_recorded or park_unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
         found = differences(sleeves, shares_held, funds, park, busy, park_busy)
 
@@ -623,11 +621,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             shares = held.get(sleeve.held, Decimal(0))
             if shares == sleeve.quantity:
                 continue
-            try:
-                last = self.get_last_price(sleeve.held)
-            except TradingFrameworkError as exc:
-                self.log_warning(f"no price for {sleeve.held}: {exc}")
-                last = None
+            last = self._last_price(sleeve.held)
             assert sleeve.entry_price is not None  # an INVESTED sleeve has one
             if not is_split(sleeve.quantity, shares, sleeve.seen_price or sleeve.entry_price, last):
                 continue
@@ -654,7 +648,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         Returns:
             The symbols that still have such an order.
         """
-        sleeves = {name: self._load(name) for name in self.parameters["sleeves"]}
+        sleeves = self._load_all()
         known = {order.identifier for order, _ in self._switch_orders.values()}
         known |= {order_id for s in sleeves.values() for order_id in (s.stop_order_id, s.buyback_order_id) if order_id}
         remaining: set[str] = set()
@@ -672,8 +666,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 self._save(owner, sleeves[owner])
                 continue
             self.log_warning(f"canceling an unrecorded {order.side} {symbol} order")
-            if self._cancel(order):
-                self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
+            self._cancel_and_wait(order)
             if order.is_active():
                 self._refresh(order)  # the confirmation may be lost
             if order.is_active():
@@ -710,6 +703,14 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._save(name, sleeve)
 
     # --- prices and order helpers ---------------------------------------------------------
+
+    def _last_price(self, symbol: str) -> Decimal | None:
+        """The last trade price; None, with a warning, when the request raises (None from the broker is not logged)."""
+        try:
+            return self.get_last_price(symbol)
+        except TradingFrameworkError as exc:
+            self.log_warning(f"no price for {symbol}: {exc}")
+            return None
 
     def _marketable_limit(self, symbol: str, side: OrderSide) -> Decimal | None:
         """A limit just through the quote (the last trade if the quote is one-sided), in cents; None without a price."""
@@ -749,6 +750,10 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if self.wait_for_order_execution(order, ORDER_WAIT_SECONDS):
             return
         self.log_warning(f"{order.side} {order.asset.symbol} not final after {ORDER_WAIT_SECONDS}s: canceling it")
+        self._cancel_and_wait(order)
+
+    def _cancel_and_wait(self, order: Order) -> None:
+        """Cancel the order and, when the request went through, wait for its final status."""
         if self._cancel(order):
             self.wait_for_order_execution(order, ORDER_WAIT_SECONDS)
 
