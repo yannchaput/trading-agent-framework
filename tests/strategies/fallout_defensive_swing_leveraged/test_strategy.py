@@ -230,7 +230,7 @@ def test_no_price_at_all_skips_that_sleeve(tmp_path: Path, caplog: pytest.LogCap
     assert "no price for UPRO" in caplog.text
 
 
-def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tmp_path: Path) -> None:
+def test_tier_change_sells_the_old_fund_and_buys_the_new_one_the_next_session(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     held, count = broker.quantity("UPRO"), len(broker.submitted)
@@ -239,11 +239,16 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tm
     strategy.parameters["adx_x3"] = 101  # same bars, now tier 2
     strategy.on_trading_iteration()
 
-    # the account may not show the proceeds yet: nothing is bought on the tick of the sale
     assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
     sold = strategy.store.load()["spy"]
     assert (sold.mode, sold.held, sold.quantity, sold.want) == (Mode.FRESH, None, 0, "SSO")
 
+    strategy.on_trading_iteration()
+
+    # a cash account: what unsettled proceeds buy must not be sold, so nothing is bought before they settle
+    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
+
+    _next_session(broker)
     strategy.on_trading_iteration()
 
     assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
@@ -251,6 +256,24 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tm
     assert broker.submitted[count].limit_price == D("99.79")
     spy = strategy.store.load()["spy"]
     assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SSO", broker.quantity("SSO"))
+
+
+def test_a_sale_of_one_sleeve_holds_back_the_other_sleeve_s_buy_too(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected = {"SHV"}  # qqq is still in cash when spy sells
+    strategy.on_trading_iteration()
+    count = len(broker.submitted)
+
+    _next_session(broker)
+    strategy.parameters["adx_x3"] = 101
+    broker.stuck = {"SHV"}
+    strategy.on_trading_iteration()  # spy sells UPRO
+    broker.rejected, broker.stuck = set(), set()
+    strategy.on_trading_iteration()
+
+    assert (OrderSide.BUY, "SSO") not in _orders(broker)[count:]
+    assert broker.quantity("SHV") == 0
+    assert "sale proceeds not settled" in caplog.text
 
 
 def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path: Path) -> None:
@@ -319,6 +342,10 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
     assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "UPRO")]
     assert broker.quantity("UPRO") == 0
 
+    strategy.on_trading_iteration()
+    assert _orders(broker)[count + 2 :] == []  # the proceeds settle the next session
+
+    _next_session(broker)
     strategy.on_trading_iteration()
 
     assert _orders(broker)[count + 2 :] == [(OrderSide.BUY, "SSO")]

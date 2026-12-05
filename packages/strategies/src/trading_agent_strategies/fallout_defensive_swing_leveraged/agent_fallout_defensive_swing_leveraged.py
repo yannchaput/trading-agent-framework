@@ -1,7 +1,7 @@
 """fallout_defensive_swing_leveraged: each index sleeve holds a 1x, 2x or 3x ETF by trend strength, or SHV. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
-with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
+with marketable limit orders: the sale in one session, the buy once it has settled (cash account). A tier fund has a DAY stop under it;
 after a stop sale the sleeve waits in cash for a limit buy-back.
 
 Each tick: record the finished orders, reconcile with the account, then act sleeve by sleeve.
@@ -30,6 +30,7 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
+from trading_agent_strategies.common.settlement import settled
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     Mode,
@@ -296,7 +297,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             released = self._release_stop(name, sleeve, today)
             if released is None or released.held is None:
                 return
-            # the buy waits for the next tick: an account read right after the fill may not show the proceeds yet
+            # the buy waits for a later session: `_buy_quantity` refuses it until the proceeds settle
             self._switch(name, released, released.held, released.quantity, OrderSide.SELL, limit)
             return
         if sleeve.buyback_order_id is not None:
@@ -315,7 +316,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._switch(name, sleeve, want, quantity, OrderSide.BUY, limit, atr_value)
 
     def _buy_quantity(self, symbol: str, limit: Decimal) -> Decimal | None:
-        """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash; None without cash."""
+        """Shares of a sleeve's buy at `limit`: its weight of the book, capped by the spendable cash.
+
+        None without cash, and while any sleeve's last sale has not settled: the account's money is one pool, so a buy
+        could spend another sleeve's unsettled proceeds, and its stop would then sell what they bought.
+        """
+        today = self.clock.now().astimezone(MARKET_TZ).date()
+        if any(s.sold_session is not None and not settled(s.sold_session, today) for s in self._load_all().values()):
+            self._warn_once(symbol, f"{symbol} not bought: sale proceeds not settled yet")
+            return None
         account = self.broker.get_account()
         budget = min(self.parameters["weight"] * account.portfolio_value, self.spendable_cash(account))
         quantity = (budget / limit).quantize(_SHARE_STEP, ROUND_DOWN)
@@ -352,7 +361,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             return sleeve
         if order.side is OrderSide.SELL:
             self._log_over_fill(order, sleeve.quantity)
-            sleeve = on_exit_fill(sleeve, order.filled_quantity)
+            sleeve = on_exit_fill(sleeve, order.filled_quantity, self.clock.now().astimezone(MARKET_TZ).date())
         else:
             self._log_over_fill(order, order.quantity)
             sleeve = on_entry_fill(sleeve, order.asset.symbol, order.filled_quantity, self._fill_price(order), atr_value, self._sleeve_params(name))
@@ -664,7 +673,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 return
             sleeve = on_stop_fill(sleeve, shares, price, today)
         else:
-            sleeve = on_exit_fill(sleeve, shares)
+            sleeve = on_exit_fill(sleeve, shares, today)
         self.log_warning(f"[{name}] {shares} {symbol} are gone: now {sleeve.mode.name} {sleeve.quantity}")
         self._save(name, sleeve)
 

@@ -36,6 +36,7 @@ class Sleeve:
     stop_placed_session: date | None = None  # session of the stop order: a DAY order can only fill in it
     buyback_placed_session: date | None = None  # session of the buy-back order
     seen_price: Decimal | None = None  # price of `held` when last planned; None = none since the entry
+    sold_session: date | None = None  # session of the last sale: no buy until its proceeds settle
 
 
 @dataclass(frozen=True)
@@ -120,9 +121,10 @@ def _sold_out(sleeve: Sleeve, mode: Mode) -> Sleeve:
     )
 
 
-def on_exit_fill(sleeve: Sleeve, quantity: Decimal) -> Sleeve:
+def on_exit_fill(sleeve: Sleeve, quantity: Decimal, session: date) -> Sleeve:
     """Subtract a switch sale; FRESH once nothing is left."""
     left = sleeve.quantity - quantity
+    sleeve = replace(sleeve, sold_session=session)
     return replace(sleeve, quantity=left) if left > 0 else _sold_out(sleeve, Mode.FRESH)
 
 
@@ -133,6 +135,7 @@ def on_stop_fill(sleeve: Sleeve, quantity: Decimal, price: Decimal, session: dat
     a buy-back priced from the old fund's sale would be wrong for the new one.
     """
     left = sleeve.quantity - quantity
+    sleeve = replace(sleeve, sold_session=session)
     if left > 0:
         return replace(sleeve, quantity=left)
     if sleeve.want is not None and sleeve.want != sleeve.held:

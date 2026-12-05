@@ -231,7 +231,8 @@ for host clock skew);
 - **Alpaca account type:** the framework configures Alpaca with a 1x margin multiplier (no margin borrowing). That is
   a margin-type account, so there is no cash-account settlement guard here (unlike the parent, which runs on a
   Tastytrade cash account). **Correction (2026-12-05):** the user's real account is a cash account, so a settlement guard
-  is needed before real money (not built).
+  was added (user, 2026-12-05): no buy while any sale is unsettled,
+  so a switch sells one session and buys the next.
 - **Pattern day trader rule:** under $25k of equity, Alpaca refuses a 4th day trade in 5 sessions. A same-day entry
   then stop is a day trade; the spike saw at most 2 in any 5 sessions. If Alpaca refuses a stop for that reason, log a
   warning and place it at the next session's first tick (the position is unprotected for the rest of the session).
