@@ -1171,7 +1171,7 @@ def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, mon
 # --- fund splits -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("ratio", "price"), [(D(2), D(50)), (D("0.2"), D(500))])
+@pytest.mark.parametrize(("ratio", "price"), [(D(2), D(50)), (D("0.1"), D(1000))])
 def test_a_split_scales_the_sleeve_on_the_second_read(tmp_path: Path, ratio: D, price: D) -> None:
     broker, strategy = _protected(tmp_path)
     before = _spy(strategy)
@@ -1203,6 +1203,8 @@ def test_a_split_replaces_a_resting_stop(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     old = _stops(broker)[0]
     broker.hold("UPRO", broker.quantity("UPRO") * 2)
+    broker.price("UPRO", D(50))
+    broker.stuck = {"UPRO"}  # the broker does not trigger the old stop on a split
 
     _tick(broker, strategy)
     assert not old.is_canceled()
@@ -1225,3 +1227,21 @@ def test_an_unclean_ratio_is_not_a_split(tmp_path: Path) -> None:
     strategy.on_trading_iteration()
 
     assert (_spy(strategy).quantity, _spy(strategy).stop_price) == (broker.quantity("UPRO"), stop_price)
+
+
+def test_a_half_sale_at_an_unchanged_price_is_not_a_split(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    for order in broker.tracker.get_active_orders():
+        broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
+    before = _spy(strategy)
+    broker.hold("UPRO", before.quantity / 2)
+    _next_session(broker)
+    count = len(broker.submitted)
+
+    strategy.on_trading_iteration()
+    _tick(broker, strategy)
+    _tick(broker, strategy)
+
+    spy = _spy(strategy)
+    assert (spy.quantity, spy.entry_price, spy.stop_price) == (broker.quantity("UPRO"), before.entry_price, before.stop_price)
+    assert [(o.order_type, o.quantity) for o in broker.submitted[count:]] == [(OrderType.STOP, spy.quantity)]

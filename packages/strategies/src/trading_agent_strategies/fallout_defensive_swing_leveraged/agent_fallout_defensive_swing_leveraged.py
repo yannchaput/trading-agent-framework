@@ -578,7 +578,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             if stop is not None and stop.filled_quantity > 0:
                 continue  # the stop sold some: fewer shares, not a split
             shares = held.get(sleeve.held, Decimal(0))
-            if not is_split(sleeve.quantity, shares):
+            if shares == sleeve.quantity:
+                continue
+            try:
+                last = self.get_last_price(sleeve.held)
+            except TradingFrameworkError as exc:
+                self.log_warning(f"no price for {sleeve.held}: {exc}")
+                last = None
+            assert sleeve.entry_price is not None  # an INVESTED sleeve has one
+            if not is_split(sleeve.quantity, shares, sleeve.entry_price, last):
                 continue
             seen.add(name)
             if name not in self._splits:

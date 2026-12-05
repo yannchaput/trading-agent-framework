@@ -39,4 +39,11 @@ def test_orphan_park_shares_never_go_to_a_busy_sleeve(qqq: Sleeve, taker: str | 
     [("20", True), ("30", True), ("100", True), ("5", True), ("3.333333333", True), ("1", True), ("10", False), ("15", False), ("0", False), ("19.9", False)],
 )
 def test_only_clean_ratios_are_splits(held: str, split: bool) -> None:
-    assert is_split(D(10), D(held)) is split
+    price_after_a_split = D(1000) / D(held) if D(held) else D(100)
+
+    assert is_split(D(10), D(held), D(100), price_after_a_split) is split
+
+
+@pytest.mark.parametrize("last", [D(100), None])
+def test_a_split_needs_a_price_that_agrees(last: D | None) -> None:
+    assert is_split(D(10), D(5), D(100), last) is False
