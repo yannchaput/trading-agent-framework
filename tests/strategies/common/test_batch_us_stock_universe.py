@@ -18,6 +18,7 @@ from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.batch_us_stock_universe import (
     RateLimitGate,
+    _filter_common_stocks,
     build_history_pool,
     get_extra_universe_symbols,
     is_rate_limit_error,
@@ -322,6 +323,23 @@ def test_parse_nasdaq_symbols_has_no_cap_or_price_filter_and_dedups() -> None:
     ]
 
     assert parse_nasdaq_symbols(rows) == ["BRK-B", "TINY"]
+
+
+def test_history_pool_logs_an_unknown_symbol_as_a_harmless_warning(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    yf_logger = logging.getLogger("yfinance")
+    monkeypatch.setattr(yf_logger, "propagate", True)  # `yfinance_download()` switches it off for the whole process
+
+    def lookup(symbol: str) -> bool:
+        yf_logger.error('HTTP Error 404: {"description":"Quote not found for symbol: %s"}', symbol)
+        yf_logger.error("HTTP Error 500: server error")
+        return True
+
+    _filter_common_stocks(["INH"], lookup)
+    yf_logger.error("Quote not found for symbol: AFTER")  # outside the symbol check: untouched
+
+    assert [r.levelname for r in caplog.records] == ["WARNING", "ERROR", "ERROR"]
+    assert "Harmless" in caplog.records[0].getMessage()
+    assert "Quote not found for symbol: INH" in caplog.records[0].getMessage()
 
 
 def test_history_pool_keeps_small_and_cheap_listings() -> None:
