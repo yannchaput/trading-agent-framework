@@ -1,5 +1,6 @@
 """One sleeve's transitions (`rule.py`)."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
 
@@ -127,3 +128,27 @@ def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
     partly_sold = on_exit_fill(invested, D("6"))
     with pytest.raises(ValueError, match="UPRO.*SSO"):
         on_entry_fill(partly_sold, "UPRO", D("1"), D("80"), D("2"), P)
+
+
+R = replace(P, recovery_reentry=True)
+
+
+def test_recovery_reenters_when_the_fund_closed_above_the_sale(stopped):
+    s = plan_session(stopped, 2, NEXT_DAY, R, fund_close=D("97.50"))
+    assert (s.mode, s.want, s.tier, s.sale_price, s.stop_session) == (Mode.FRESH, "SSO", 2, None, None)
+    assert buyback_limit(s, R) is None
+
+
+@pytest.mark.parametrize("close", [D("97"), D("96"), None])
+def test_recovery_keeps_waiting_at_or_under_the_sale_or_without_a_close(stopped, close):
+    s = plan_session(stopped, 2, NEXT_DAY, R, fund_close=close)
+    assert (s.mode, buyback_limit(s, R)) == (Mode.STOPPED, D("96.03"))
+
+
+def test_recovery_is_off_by_default(stopped):
+    assert plan_session(stopped, 2, NEXT_DAY, P, fund_close=D("120")).mode is Mode.STOPPED
+
+
+def test_recovery_ignores_the_close_when_the_tier_changed(stopped):
+    s = plan_session(stopped, 3, NEXT_DAY, R, fund_close=D("50"))
+    assert (s.mode, s.want, s.tier) == (Mode.FRESH, "UPRO", 3)

@@ -40,26 +40,30 @@ class Sleeve:
 
 @dataclass(frozen=True)
 class SleeveParams:
-    """A sleeve's funds per tier (1-3), its park fund (tier 0), stop and buy-back distances."""
+    """A sleeve's funds per tier (1-3), its park fund (tier 0), stop and buy-back distances, re-entry on recovery."""
 
     funds: Mapping[int, str]
     park: str
     stop_atr: Decimal  # stop distance under the entry price, in ATRs
     buyback_dip: Decimal  # buy-back distance under the stop sale price, as a fraction
+    recovery_reentry: bool = False  # a STOPPED sleeve re-enters once its fund closed above the sale price
 
     def fund(self, tier: int) -> str:
         """The fund a sleeve wants at `tier`."""
         return self.funds[tier] if tier >= 1 else self.park
 
 
-def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams) -> Sleeve:
+def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams, fund_close: Decimal | None = None) -> Sleeve:
     """Set what the sleeve wants for `session` from its tier.
 
     A STOPPED sleeve keeps waiting for its buy-back while the tier (>= 1) is unchanged; otherwise
-    it drops the buy-back and becomes FRESH. Other modes change only on a fill.
+    it drops the buy-back and becomes FRESH. With `recovery_reentry`, it also becomes FRESH (wanting
+    the same fund) when `fund_close`, the fund's last daily close, is above the sale price. Other
+    modes change only on a fill.
     """
     if sleeve.mode is Mode.STOPPED:
-        if tier >= 1 and tier == sleeve.tier:
+        recovered = params.recovery_reentry and fund_close is not None and sleeve.sale_price is not None and fund_close > sleeve.sale_price
+        if tier >= 1 and tier == sleeve.tier and not recovered:
             return replace(sleeve, planned_session=session)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
     want = params.fund(tier)

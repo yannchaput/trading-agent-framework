@@ -91,6 +91,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.0"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
+        "recovery_reentry": False,  # a stopped sleeve buys again at the next session's first tick once its fund closed back above the stop's sale price (tier unchanged)
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
         "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
         "benchmark_symbol": "SPY",  # the line the dashboard compares the strategy's return against
@@ -263,14 +264,17 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
             return None
         sleeve_params = self._sleeve_params(name)
-        planned = plan_session(sleeve, reading.tier, today, sleeve_params)
+        fund_close = self._fund_close(sleeve, sleeve_params)
+        planned = plan_session(sleeve, reading.tier, today, sleeve_params, fund_close)
+        if sleeve.mode is Mode.STOPPED and planned.mode is Mode.FRESH and planned.tier == sleeve.tier and fund_close is not None:
+            self.log_info(f"[{name}] RECOVERY re-entry: {planned.want} closed {fund_close:.2f} above the sale at {sleeve.sale_price:.2f}")
         if sleeve.mode is Mode.STOPPED and planned.mode is not Mode.STOPPED and sleeve.buyback_order_id is not None:
             # the tier changed: the buy-back goes before anything else, and what it filled counts
             self._cancel_if_active(sleeve.buyback_order_id)
             sleeve = self._apply_buyback(name, sleeve)
             if sleeve.buyback_order_id is not None:
                 return None
-            planned = plan_session(sleeve, reading.tier, today, sleeve_params)
+            planned = plan_session(sleeve, reading.tier, today, sleeve_params, fund_close)
         sleeve = planned
         if sleeve.mode is Mode.INVESTED:
             sleeve = self._remember_price(sleeve)
@@ -283,6 +287,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             f"ADX {reading.adx:.1f}, +DI {reading.plus_di:.1f}, -DI {reading.minus_di:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
+
+    def _fund_close(self, sleeve: Sleeve, params: SleeveParams) -> Decimal | None:
+        """The last daily close of a STOPPED sleeve's fund when `recovery_reentry` is on, else None (no re-entry)."""
+        if not params.recovery_reentry or sleeve.mode is not Mode.STOPPED or not sleeve.tier:
+            return None
+        frame = self._daily_frame(params.fund(sleeve.tier))
+        return None if frame is None else Decimal(str(frame["close"].iloc[-1]))
 
     def _remember_price(self, sleeve: Sleeve) -> Sleeve:
         """Keep this session's price of the held fund, for the split test of a later session (once, at planning)."""
@@ -297,6 +308,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             park=self.parameters["park_symbol"],
             stop_atr=self.parameters["stop_atr"],
             buyback_dip=self.parameters["buyback_dip"],
+            recovery_reentry=self.parameters["recovery_reentry"],
         )
 
     def _load(self, name: str) -> Sleeve:
