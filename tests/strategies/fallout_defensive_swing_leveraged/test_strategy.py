@@ -1444,19 +1444,6 @@ def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplo
     assert "STOPPED OUT" not in caplog.text
 
 
-RISE_THEN_DROP = [100.0 + 2.0 * i for i in range(290)] + [678.0 - 8.0 * i for i in range(1, 11)]  # as in test_signals.py
-
-
-def test_di_filter_parameter_reaches_the_tier(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.bar_frames["SPY"] = _daily(RISE_THEN_DROP)
-    strategy.parameters["di_filter"] = True
-
-    strategy.on_trading_iteration()
-
-    assert strategy.store.load()["spy"].want == "SPY"  # tier 1, not SSO/UPRO
-
-
 def test_recovery_reentry_buys_the_fund_when_it_closed_above_the_sale(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.parameters["recovery_reentry"] = True

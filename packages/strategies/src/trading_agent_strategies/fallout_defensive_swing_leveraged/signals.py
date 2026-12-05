@@ -9,7 +9,7 @@ import pandas_ta_classic as ta
 
 @dataclass(frozen=True)
 class SignalParams:
-    """Indicator lengths (in sessions), the ADX levels of the 2x and 3x tiers and the direction filter."""
+    """Indicator lengths (in sessions) and the ADX levels of the 2x and 3x tiers."""
 
     ema_length: int = 100
     adx_length: int = 14
@@ -18,7 +18,6 @@ class SignalParams:
     macd_fast: int = 12
     macd_slow: int = 26
     macd_signal: int = 9
-    di_filter: bool = False  # tiers 2 and 3 also need +DI above -DI (a rising trend, not a falling one)
 
 
 @dataclass(frozen=True)
@@ -29,8 +28,6 @@ class Reading:
     close: Decimal
     ema: Decimal
     adx: Decimal
-    plus_di: Decimal
-    minus_di: Decimal
     macd_up: bool
 
 
@@ -57,27 +54,24 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
         close.iloc[-1],
         ema.iloc[-1],
         adx[f"ADX_{params.adx_length}"].iloc[-1],
-        adx[f"DMP_{params.adx_length}"].iloc[-1],
-        adx[f"DMN_{params.adx_length}"].iloc[-1],
         macd[f"MACD_{suffix}"].iloc[-1],
         macd[f"MACDs_{suffix}"].iloc[-1],
     )
     if any(pd.isna(value) for value in values):
         return None
-    last, average, strength, plus_di, minus_di, line, signal = (float(value) for value in values)
+    last, average, strength, line, signal = (float(value) for value in values)
 
     up = last > average
-    leveraged = up and (plus_di > minus_di or not params.di_filter)
     macd_up = line > signal
-    if leveraged and strength > params.adx_x3:
+    if up and strength > params.adx_x3:
         tier = 3
-    elif leveraged and strength > params.adx_x2:
+    elif up and strength > params.adx_x2:
         tier = 2
     elif up or macd_up:
         tier = 1
     else:
         tier = 0
-    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(strength)), Decimal(str(plus_di)), Decimal(str(minus_di)), macd_up)
+    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(strength)), macd_up)
 
 
 def atr(frame: pd.DataFrame, length: int) -> Decimal | None:

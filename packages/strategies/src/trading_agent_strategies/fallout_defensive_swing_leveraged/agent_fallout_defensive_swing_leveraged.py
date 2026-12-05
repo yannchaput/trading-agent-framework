@@ -86,7 +86,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "adx_length": 14,  # period of the ADX, which measures trend strength
         "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
         "adx_x3": 30,  # ADX above this (with the close above the EMA) raises the tier to 3
-        "di_filter": False,  # tiers 2 and 3 also need +DI above -DI (the trend rising, not falling)
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.0"),  # the stop sits this many ATRs under the entry fill price of the fund
@@ -257,7 +256,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             macd_fast=fast,
             macd_slow=slow,
             macd_signal=smoothing,
-            di_filter=self.parameters["di_filter"],
         )
         reading = read_tier(frame, params)
         if reading is None:
@@ -284,7 +282,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         wanted = f"{tier}x {fund}" if tier >= 1 else fund
         self.log_info(
             f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {wanted} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
-            f"ADX {reading.adx:.1f}, +DI {reading.plus_di:.1f}, -DI {reading.minus_di:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
+            f"ADX {reading.adx:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
 

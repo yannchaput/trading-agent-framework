@@ -61,26 +61,3 @@ def test_atr_of_a_constant_range_is_that_range():
 
 def test_atr_of_too_short_history_is_none():
     assert atr(_frame([100.0] * 5), 14) is None
-
-
-# Steep rise, then a sharp drop that stays above the EMA100: up, ADX still high, but -DI > +DI.
-RISE_THEN_DROP = [100.0 + 2.0 * i for i in range(290)] + [678.0 - 8.0 * i for i in range(1, 11)]
-
-
-def test_rise_then_drop_is_up_with_a_falling_direction():
-    reading = read_tier(_frame(RISE_THEN_DROP), SignalParams())
-    assert reading is not None
-    assert reading.close > reading.ema and reading.minus_di > reading.plus_di
-    assert reading.tier >= 2
-
-
-def test_di_filter_drops_a_falling_strong_trend_to_tier_1():
-    assert _tier(RISE_THEN_DROP, SignalParams(di_filter=True)) == 1
-
-
-def test_di_filter_keeps_a_rising_strong_trend_at_tier_3():
-    assert _tier(RISING, SignalParams(di_filter=True)) == 3
-
-
-def test_di_filter_leaves_a_downtrend_at_tier_0():
-    assert _tier(FALLING, SignalParams(di_filter=True)) == 0
