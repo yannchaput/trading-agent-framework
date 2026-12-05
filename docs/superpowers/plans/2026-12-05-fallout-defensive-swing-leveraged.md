@@ -11,6 +11,8 @@ its transitions) under a thin strategy class that ticks every minute, converges 
 the fund it wants with marketable limit orders, and keeps one resting DAY stop or buy-back per sleeve. State is a
 `JsonStateStore`. Core changes are isolated in `brokers/alpaca/orders.py` and `backtesting/broker.py`.
 
+**Note:** Task 2 (SIP daily bars) was added after the user's choice on 2026-12-05; it applies to every strategy.
+
 **Tech Stack:** Python 3.14, uv, pandas, `pandas-ta-classic` (`import pandas_ta_classic as ta`: `ta.ema`, `ta.adx`,
 `ta.macd`, `ta.atr`), pytest with hand-written fakes (`tests/fakes.py`, `tests/backtesting/fakes.py`).
 
@@ -35,15 +37,15 @@ the fund it wants with marketable limit orders, and keeps one resting DAY stop o
 ## Review Focus
 
 1. **Restart during a session with a resting stop or buy-back at the broker** -> the saved order id is found among
-   the active orders and no second stop/buy-back is placed (Task 7 test `test_restart_keeps_the_resting_stop`).
+   the active orders and no second stop/buy-back is placed (Task 8 test `test_restart_keeps_the_resting_stop`).
 2. **The fund opens under yesterday's stop** -> sold at once with a marketable limit, sleeve STOPPED at the fill
-   price, buy-back from that price next session (Task 7 test `test_gap_under_the_stop_sells_at_once`).
+   price, buy-back from that price next session (Task 8 test `test_gap_under_the_stop_sells_at_once`).
 3. **No quote / no daily bars for a symbol** -> that sleeve does nothing this tick, one warning, the other sleeve
-   still trades (Task 6 test `test_missing_bars_skips_only_that_sleeve`).
+   still trades (Task 7 test `test_missing_bars_skips_only_that_sleeve`).
 4. **A switch buy only partly fills and is canceled at the wait limit** -> the sleeve records the filled quantity and
-   its stop covers exactly that quantity (Task 7 test `test_partial_entry_gets_a_stop_on_the_filled_quantity`).
+   its stop covers exactly that quantity (Task 8 test `test_partial_entry_gets_a_stop_on_the_filled_quantity`).
 5. **Both sleeves parked in SHV** -> one SHV position split by the saved quantities; a later switch sells only the
-   sleeve's own share (Task 7 test `test_parked_sleeves_share_one_shv_position`).
+   sleeve's own share (Task 8 test `test_parked_sleeves_share_one_shv_position`).
 
 ---
 
@@ -101,12 +103,65 @@ git add src/trading_agent_framework/brokers/alpaca/orders.py tests/brokers/alpac
 git commit -m "feat(alpaca): accept fractional limit and stop orders (DAY only)"
 ```
 
-The user runs the smoke script during market hours before Task 9; a refused stop switches Task 7 to its fallback
-(see Task 7, "Fallback").
+The user runs the smoke script during market hours before Task 10; a refused stop switches Task 8 to its fallback
+(see Task 8, "Fallback").
 
 ---
 
-### Task 2: The backtester expires DAY orders at the close
+### Task 2: Alpaca daily bars on the SIP feed (all strategies)
+
+**Files:**
+- Modify: `src/trading_agent_framework/brokers/alpaca/market_data.py` (a pure `bars_feed(timestep: str, end: datetime) -> tuple[str, datetime]`)
+- Modify: `src/trading_agent_framework/brokers/alpaca/data.py:83-105` (`get_bars` uses it)
+- Modify: `tests/brokers/alpaca/test_market_data_requests.py`, `tests/brokers/alpaca/test_alpaca_data.py`
+- Modify: `packages/strategies/src/trading_agent_strategies/earnings_drift/parameters.py:59` (`live_bar_delay_seconds` 300.0 -> 1200.0, docstring says why)
+- Modify: `src/trading_agent_framework/brokers/CLAUDE.md` ("Market data" bullet), `packages/strategies/src/trading_agent_strategies/earnings_drift/CLAUDE.md` (the 300 s mention)
+
+**Interfaces:**
+- Produces: `bars_feed("day", end) == ("sip", end - timedelta(minutes=15))`; `bars_feed("minute", end) == ("iex", end)`.
+  `AlpacaMarketData.get_bars` builds every request with that feed and end; its sessions window still uses the
+  caller's `end`. Constant `SIP_DELAY = timedelta(minutes=15)` in `market_data.py`.
+
+- [ ] **Step 1: Failing tests**
+
+```python
+def test_day_bars_use_sip_fifteen_minutes_back() -> None:
+    assert bars_feed("day", _END) == ("sip", _END - timedelta(minutes=15))
+
+def test_minute_bars_stay_on_iex_in_real_time() -> None:
+    assert bars_feed("minute", _END) == ("iex", _END)
+```
+
+and in `test_alpaca_data.py`, with its fake data client recording requests:
+
+```python
+def test_get_bars_requests_daily_bars_from_sip():
+    data.get_bars([Asset("SPY")], 30, "day", end=END)
+    assert fake_client.bar_requests[-1].feed == DataFeed.SIP
+    assert fake_client.bar_requests[-1].end == END - timedelta(minutes=15)
+
+def test_get_bars_requests_minute_bars_from_iex():
+    data.get_bars([Asset("SPY")], 30, "minute", end=END)
+    assert fake_client.bar_requests[-1].feed == DataFeed.IEX
+```
+
+- [ ] **Step 2: Run** `uv run pytest tests/brokers/alpaca/ -v` -- Expected: the new tests FAIL.
+- [ ] **Step 3: Implement** `bars_feed` and use it in `get_bars`; change earnings_drift's default.
+- [ ] **Step 4: Run** `uv run pytest tests/brokers/ tests/strategies/earnings_drift/ tests/strategies/vwap_pullback/` -- Expected: PASS (a test pinning 300 s is updated to 1200 s: it pins a default, not a behaviour).
+- [ ] **Step 5: Docs** (the two `CLAUDE.md` bullets), gate, commit:
+
+```bash
+git add src/trading_agent_framework/brokers/alpaca/market_data.py src/trading_agent_framework/brokers/alpaca/data.py \
+  tests/brokers/alpaca/ packages/strategies/src/trading_agent_strategies/earnings_drift/ src/trading_agent_framework/brokers/CLAUDE.md
+git commit -m "feat(alpaca): daily bars from the SIP feed in paper and live"
+```
+
+The user runs `uv run python scripts/tests/smoke_alpaca_data.py` once during market hours afterwards (read-only):
+it must still print daily bars (SIP) and minute bars (IEX).
+
+---
+
+### Task 3: The backtester expires DAY orders at the close
 
 **Files:**
 - Modify: `src/trading_agent_framework/backtesting/broker.py` (`_PendingOrder`, `_submit_order`, `_process_pending`)
@@ -177,11 +232,11 @@ git commit -m "feat(backtesting): expire DAY orders at the session close like li
 
 ---
 
-### Task 3: `signals.py` -- tier and ATR from daily bars
+### Task 4: `signals.py` -- tier and ATR from daily bars
 
 **Files:**
 - Create: `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/__init__.py` (empty
-  docstring module for now; Task 8 exports the class)
+  docstring module for now; Task 9 exports the class)
 - Create: `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/signals.py`
 - Create: `tests/strategies/fallout_defensive_swing_leveraged/__init__.py`, `.../test_signals.py`
 
@@ -232,7 +287,7 @@ def test_atr_of_a_constant_range_is_that_range():   # high-low = 1.0 every day, 
 
 ---
 
-### Task 4: `rule.py` -- one sleeve's state and transitions (pure)
+### Task 5: `rule.py` -- one sleeve's state and transitions (pure)
 
 **Files:**
 - Create: `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/rule.py`
@@ -326,14 +381,14 @@ def test_switch_sale_to_zero_clears_the_holding():
 
 ---
 
-### Task 5: `store.py` -- the two sleeves on disk
+### Task 6: `store.py` -- the two sleeves on disk
 
 **Files:**
 - Create: `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/store.py`
 - Create: `tests/strategies/fallout_defensive_swing_leveraged/test_store.py`
 
 **Interfaces:**
-- Consumes: `Sleeve`, `Mode` (Task 4); `JsonStateStore`, `InvalidState` (`common/json_state.py`).
+- Consumes: `Sleeve`, `Mode` (Task 5); `JsonStateStore`, `InvalidState` (`common/json_state.py`).
 - Produces: `STATE_VERSION = 1`; `class StateStore(JsonStateStore[dict[str, Sleeve]])` with
   `__init__(self, path: Path, *, log: ColorLogger, fresh: bool = False)`; empty = `{}`; JSON =
   `{"sleeves": {"spy": {...}, "qqq": {...}}}`, Decimals and dates as strings, `None` as null.
@@ -351,18 +406,17 @@ def test_switch_sale_to_zero_clears_the_holding():
 
 ---
 
-### Task 6: The strategy -- session plan and converging each sleeve
+### Task 7: The strategy -- session plan and converging each sleeve
 
 **Files:**
 - Create: `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py`
 - Create: `tests/strategies/fallout_defensive_swing_leveraged/test_strategy.py`
 
 **Interfaces:**
-- Consumes: `read_tier`, `atr`, `SignalParams` (Task 3); `Sleeve`, `SleeveParams`, `plan_session`, `on_entry_fill`,
-  `on_exit_fill` (Task 4); `StateStore` (Task 5); `YahooDailyBars` (`backtesting/data/yahoo_daily_bars.py`) and
-  `completed_bars` (`common/sessions.py`).
+- Consumes: `read_tier`, `atr`, `SignalParams` (Task 4); `Sleeve`, `SleeveParams`, `plan_session`, `on_entry_fill`,
+  `on_exit_fill` (Task 5); `StateStore` (Task 6); `completed_bars` (`common/sessions.py`).
 - Produces: `class FalloutDefensiveSwingLeveragedStrategy(Strategy)`, constructor
-  `(broker, *, mode=TradingMode.PAPER, fees=None, bars_source: BarsSource | None = None, **kwargs)`; class
+  `(broker, *, mode=TradingMode.PAPER, fees=None, **kwargs)`; class
   `parameters` with every default of Global Constraints (sleeves as
   `{"spy": {"signal": "SPY", "funds": {1: "SPY", 2: "SSO", 3: "UPRO"}}, "qqq": {...}}`); helpers later tasks use:
   `_daily_frames(symbols: list[str]) -> dict[str, pd.DataFrame]`, `_marketable_limit(symbol: str, side: OrderSide) -> Decimal | None`,
@@ -370,11 +424,8 @@ def test_switch_sale_to_zero_clears_the_holding():
 
 Behaviour (spec 5.3-5.4):
 - `initialize`: `sleeptime = "1M"`, `iteration_start_time = time(9, 31)`, store with `fresh=self.is_backtesting`.
-- Daily bars: paper/live `YahooDailyBars().bars(symbols, today)` (one download per session, cached in memory for the
-  session); backtests `self.get_historical_prices(symbol, 300, "day")`; both cut with `completed_bars(df, today)`.
-  (Deviation from spec 5.1, recorded in the package `CLAUDE.md`: backtests read the gate's day bars, which are Alpaca
-  SIP, consolidated like Yahoo; reading Yahoo inside a backtest would bypass the no-look-ahead chokepoint. The user's
-  pending note -- Yahoo daily bars as the backtest default -- would close the gap.)
+- Daily bars: `self.get_historical_prices(symbol, 300, "day")` in every mode (Alpaca SIP after Task 2; the backtest
+  data source in backtests), cut with `completed_bars(df, today)`; read once per session and kept in memory.
 - First tick of a session (any sleeve's `planned_session != today`): `read_tier` on each signal symbol, `plan_session`
   per sleeve, save, log one line per sleeve (`[spy] tier 3 (close .., EMA100 .., ADX .., MACD up) INVESTED UPRO 10.5 -> want UPRO`).
 - Every tick, per sleeve, converge `held` -> `want`: sell the sleeve's own `quantity` of `held` (never more) with a
@@ -388,7 +439,7 @@ Behaviour (spec 5.3-5.4):
   price at all (the sleeve skips this tick with a warning).
 
 - [ ] **Step 1: Failing tests** with a `FillingBroker` like the parent's (`tests/strategies/fallout_defensive_swing/test_strategy.py`:
-  fills on wait, `stuck` symbols, quotes = last price +/- 0.01) and an injected `bars_source` returning hand-built
+  fills on wait, `stuck` symbols, quotes = last price +/- 0.01) whose `get_bars(..., "day")` returns hand-built
   frames (rising for SPY, falling for QQQ):
 
 ```python
@@ -419,7 +470,7 @@ def test_unfilled_buy_is_retried_next_tick():
     assert broker.quantity("UPRO") > 0
 
 def test_missing_bars_skips_only_that_sleeve():        # Review Focus 3
-    bars_source.drop("QQQ"); run_tick()
+    broker.daily.pop("QQQ"); run_tick()
     assert broker.quantity("UPRO") > 0 and broker.quantity("SHV") == 0
     assert "no daily bars for QQQ" in caplog.text
 ```
@@ -433,14 +484,14 @@ def test_missing_bars_skips_only_that_sleeve():        # Review Focus 3
 
 ---
 
-### Task 7: The strategy -- stops, buy-backs, reconciliation
+### Task 8: The strategy -- stops, buy-backs, reconciliation
 
 **Files:**
 - Modify: `.../fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py`
 - Modify: `tests/strategies/fallout_defensive_swing_leveraged/test_strategy.py`
 
 **Interfaces:**
-- Consumes: Task 4 `on_stop_fill`, `buyback_limit`, `stop_crossed`, `on_entry_fill`; Task 6 helpers.
+- Consumes: Task 5 `on_stop_fill`, `buyback_limit`, `stop_crossed`, `on_entry_fill`; Task 7 helpers.
 - Produces: `_protect(name, sleeve, price) -> Sleeve` (stop handling), `_buy_back(name, sleeve) -> Sleeve`,
   `_reconcile(sleeves) -> dict[str, Sleeve]`.
 
@@ -524,7 +575,7 @@ def test_adopts_an_unowned_fund_position_with_a_stop():
 
 ---
 
-### Task 8: Register the strategy and document it
+### Task 9: Register the strategy and document it
 
 **Files:**
 - Modify: `.../fallout_defensive_swing_leveraged/__init__.py` (export the class)
@@ -544,13 +595,13 @@ def test_adopts_an_unowned_fund_position_with_a_stop():
 - [ ] **Step 3: Implement**, then `uv sync --all-packages --extra dashboard` (entry points are written at install).
 - [ ] **Step 4: Run** the test and `uv run agent --help` listing -- Expected: PASS, name listed.
 - [ ] **Step 5: Package `CLAUDE.md`**: the rule in 10 lines (tiers, states, orders, timing); the dedicated-account
-  assumption; the PDT limit; the daily-bars deviation (Task 6); the fallback status from Task 1's smoke test; "do not
+  assumption; the PDT limit; daily bars are Alpaca SIP in every mode (Task 2); the fallback status from Task 1's smoke test; "do not
   tune the defaults to the 2025-2026 window" with the spike numbers (spec section 3).
 - [ ] **Step 6: Gate and commit** (`git add -f` for any doc under `docs/`; `git commit -m "feat(fallout_leveraged): register the strategy"`).
 
 ---
 
-### Task 9: Acceptance backtest
+### Task 10: Acceptance backtest
 
 **Files:**
 - Modify: `.../fallout_defensive_swing_leveraged/CLAUDE.md` (result line)

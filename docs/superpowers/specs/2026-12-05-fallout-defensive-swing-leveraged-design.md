@@ -69,9 +69,10 @@ All six funds and SHV are `fractionable` on Alpaca (checked 2026-12-05).
 
 ### 5.1 Tier (once per session, from daily bars up to yesterday's close)
 
-Daily bars for the signals and the ATR come from Yahoo in every mode (`YahooDailyBars`, cut at the last session
-closed before `strategy.clock.now()`, as the market regime does), so live, backtest and spike read the same
-consolidated highs and lows (Alpaca live bars are IEX only). (My call.)
+Daily bars for the signals and the ATR are Alpaca **SIP** bars in every mode (user's decision 2026-12-05):
+`strategy.get_historical_prices(symbol, n, "day")`, completed sessions only. Backtests already read SIP; paper/live
+get it from the core change in 7.3. Live, the quote used to price a limit stays IEX real time (orders route to the
+whole market whatever the data feed).
 
 For the sleeve's index: `up` = close > EMA(`ema_length` = 100); ADX(`adx_length` = 14); MACD(12, 26, 9) `macd_up` =
 MACD line > signal line.
@@ -197,6 +198,20 @@ Effects to check and record in `backtesting/CLAUDE.md`: `vwap_pullback` sends DA
 stops are GTC (unchanged) and its entries are sent at the close (next session, unchanged). Tests in
 `tests/backtesting/`: expiry at the close on minute bars, no expiry on daily bars, after-hours submission expires at
 the next session's close, GTC survives.
+
+### 7.3 Alpaca daily bars on the SIP feed in every mode, for every strategy
+
+`AlpacaMarketData.get_bars` asks for the IEX feed today (`build_bars_request`'s default), so live daily bars are an
+IEX slice while backtests read SIP. Change (user's decision 2026-12-05, all strategies): **day** bars use the SIP feed
+with the request's end moved 15 minutes earlier (the free plan serves SIP only for data at least 15 minutes old);
+**minute** bars, last trades and quotes stay IEX (they must be real time). Effects:
+
+- vwap_pullback (stage 1, before the open) and earnings_drift read SIP daily bars live, like their backtests.
+- earnings_drift reads the day's final bar after the close: its `live_bar_delay_seconds` goes from 300 to 1200 (the
+  SIP bar of the session is complete only 15 minutes after the close; its orders are queued for the next open
+  anyway).
+- bull_bear, sector_pods and cross_momentum read Yahoo live: unchanged.
+- `brokers/CLAUDE.md` "Market data" bullet updated.
 
 ## 8. Account constraints
 
