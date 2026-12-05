@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual paper-account check of the market data layer against Alpaca's live IEX feed.
+"""Manual paper-account check of the market data layer against Alpaca's live feeds (IEX; SIP daily bars).
 
 NOT part of the automated test suite: the suite never touches the network. Run it by hand:
 

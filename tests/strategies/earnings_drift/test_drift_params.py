@@ -12,12 +12,11 @@ def test_defaults_match_the_spec() -> None:
     assert (params.min_trail_percent, params.default_trail_percent, params.max_trail_percent) == (3.0, 8.0, 15.0)
     assert (params.min_abnormal_pct, params.min_hold_ratio, params.min_close_location, params.min_rel_volume) == (0.03, 0.5, 0.5, 2.0)
     assert (params.min_price, params.min_dollar_volume) == (10.0, 20_000_000.0)
-    assert params.live_bar_delay_seconds == 300.0
+    assert params.live_bar_delay_seconds == 1200.0
     assert params.tool_budget_per_item == 4
     assert params.news_limit == 50
     assert not hasattr(params, "surprise_lookback_hours") and not hasattr(params, "surprise_window_hours")
     assert not hasattr(params, "news_symbols_per_call")
-    assert params.live_volume_share == 0.03
 
 
 @pytest.mark.parametrize(
@@ -35,9 +34,6 @@ def test_defaults_match_the_spec() -> None:
         ({"bars_lookback_sessions": 20}, "bars_lookback_sessions"),
         ({"news_limit": 0}, "news_limit"),
         ({"live_bar_delay_seconds": -1.0}, "live_bar_delay_seconds"),
-        ({"live_volume_share": 0.0}, "live_volume_share"),
-        ({"live_volume_share": 1.5}, "live_volume_share"),
-        ({"live_volume_share": float("nan")}, "finite"),
         ({"sec_hollow_fraction": 1.5}, "sec_hollow_fraction"),
         ({"agent_temperature": 3.0}, "agent_temperature"),
     ],
@@ -49,7 +45,3 @@ def test_invalid_values_are_refused(overrides: dict[str, object], message: str) 
 
 def test_zero_live_delay_and_no_temperature_are_allowed() -> None:
     DriftParams(live_bar_delay_seconds=0.0, agent_temperature=None)
-
-
-def test_a_full_volume_share_is_allowed() -> None:
-    assert DriftParams(live_volume_share=1.0).live_volume_share == 1.0

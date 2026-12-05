@@ -1,4 +1,4 @@
-"""`AlpacaMarketData`: Alpaca IEX prices, quotes and bars, plus the calendar they are windowed on.
+"""`AlpacaMarketData`: Alpaca IEX prices, quotes and minute bars, SIP daily bars, plus the calendar they are windowed on.
 
 Extracted from `AlpacaBroker` so a broker that trades elsewhere (`IbkrBroker`) reuses the exact
 same data path. I/O only: every request and parse lives in the pure `market_data`/`account` modules.
@@ -89,16 +89,17 @@ class AlpacaMarketData:
         end: datetime,
         include_after_hours: bool = True,
     ) -> dict[Asset, Bars]:
-        """Fetch the last `length` bars per asset ending at `end`."""
+        """Fetch the last `length` bars per asset ending at `end` (daily bars: `SIP_DELAY` before it, see `bars_feed`)."""
         if not assets:
             return {}
         client = self._require_data_client()
         sessions = self._sessions_before(end, length, timestep)
         start = market_data.bars_start(end, length, timestep, sessions)
         in_session = None if include_after_hours else sessions
+        feed, request_end = market_data.bars_feed(timestep, end)
         bars: dict[Asset, Bars] = {}
         for chunk in market_data.chunk_assets(assets):
-            request = market_data.build_bars_request(chunk, timestep, start, end)
+            request = market_data.build_bars_request(chunk, timestep, start, request_end, feed=feed)
             try:
                 barset = client.get_stock_bars(request)
             except Exception as exc:

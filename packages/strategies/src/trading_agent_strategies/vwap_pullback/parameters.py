@@ -23,7 +23,7 @@ class VwapPullbackParameters:
     stage1_lookback_sessions: int = 70  # daily bars fetched per symbol (ATR, 20-day momentum, 60-day beta)
     min_price: float = 5.0  # last close floor, in dollars (no penny stocks)
     atr_pct_band: tuple[float, float] = (0.015, 0.08)  # ATR / close must fall in [low, high]: moves enough, not a lottery ticket
-    dollar_volume_percentile: float = 0.60  # keep the top 60% by 20-day dollar volume (a percentile: IEX volume is a slice of the tape)
+    dollar_volume_percentile: float = 0.60  # keep the top 60% by 20-day dollar volume (a percentile: independent of the feed's share of the tape)
     stage1_size: int = 150  # survivors kept for the intraday scan
     beta_lookback_sessions: int = 60  # daily returns used for beta to SPY (feeds the beta-adjusted RS)
     atr_length: int = 14  # ATR window (daily bars)

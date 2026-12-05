@@ -261,21 +261,28 @@ def conform_order(order: Order) -> Order:
 
 _OPENING_CLOSING_TIF = frozenset({TimeInForce.OPG, TimeInForce.CLS})
 _OPENING_CLOSING_ORDER_TYPES = frozenset({OrderType.MARKET, OrderType.LIMIT})
+_FRACTIONAL_ORDER_TYPES = frozenset({OrderType.MARKET, OrderType.LIMIT, OrderType.STOP, OrderType.STOP_LIMIT})
 
 
 def validate_order(order: Order) -> None:
     """Enforce Alpaca server-side order rules that alpaca-py's pydantic request models do not check.
 
     Covers exactly four rules -- deliberately not an attempt to mirror every
-    Alpaca constraint, which is how lumibot grew its dead code. Raises
-    OrderValidationError; never a raw pydantic ValidationError.
+    Alpaca constraint, which is how lumibot grew its dead code:
+
+    1. notional only on MARKET orders;
+    2. fractional quantity only on MARKET, LIMIT, STOP and STOP_LIMIT orders (never TRAIL);
+    3. fractional quantity only with time_in_force=DAY;
+    4. OPG and CLS only on MARKET and LIMIT orders.
+
+    Raises OrderValidationError; never a raw pydantic ValidationError.
     """
     if order.notional is not None and order.order_type is not OrderType.MARKET:
         raise OrderValidationError(f"notional is only supported for MARKET orders (order_type={order.order_type})")
 
     if order.quantity is not None and order.quantity % 1 != 0:
-        if order.order_type is not OrderType.MARKET:
-            raise OrderValidationError(f"fractional quantity is only supported for MARKET orders (order_type={order.order_type})")
+        if order.order_type not in _FRACTIONAL_ORDER_TYPES:
+            raise OrderValidationError(f"fractional quantity is only supported for MARKET, LIMIT, STOP and STOP_LIMIT orders (order_type={order.order_type})")
         if order.time_in_force is not TimeInForce.DAY:
             raise OrderValidationError(f"fractional quantity requires time_in_force=DAY (time_in_force={order.time_in_force})")
 

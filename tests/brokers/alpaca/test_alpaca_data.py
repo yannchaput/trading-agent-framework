@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
+from alpaca.data.enums import DataFeed
 from tests.fakes import (
     FakeStockHistoricalDataClient,
     FakeTradingClient,
@@ -23,7 +24,7 @@ AAPL = Asset("AAPL")
 _NOW = et(2026, 9, 10, 9, 32)
 
 
-def test_get_bars_ends_at_the_given_end_and_windows_on_the_calendar_client() -> None:
+def test_get_bars_returns_bars_and_windows_on_the_calendar_client() -> None:
     data = FakeStockHistoricalDataClient()
     data.bars = {"AAPL": [bar_payload("2026-09-09T04:00:00Z", 100.0), bar_payload("2026-09-10T04:00:00Z", 101.0)]}
     calendar = FakeTradingClient()
@@ -32,11 +33,24 @@ def test_get_bars_ends_at_the_given_end_and_windows_on_the_calendar_client() -> 
     bars = AlpacaMarketData(data, calendar).get_bars([AAPL], 2, "day", end=_NOW)
 
     assert AAPL in bars
-    [request] = data.bars_requests
-    # alpaca-py's BaseTimeseriesDataRequest.__init__ converts a tz-aware end/start to naive UTC
-    # before storing it, so the request never keeps _NOW's tzinfo; compare against that UTC value.
-    assert request.end == datetime(2026, 9, 10, 13, 32)
     assert calendar.calendar_requests  # the session window came from the calendar client
+
+
+# alpaca-py stores a request's tz-aware end as naive UTC, hence the naive values (_NOW is 13:32 UTC).
+@pytest.mark.parametrize(
+    ("timestep", "feed", "end"),
+    [("day", DataFeed.SIP, datetime(2026, 9, 10, 13, 16)), ("minute", DataFeed.IEX, datetime(2026, 9, 10, 13, 32))],
+)
+def test_get_bars_picks_the_feed_and_end_by_timestep(timestep: str, feed: DataFeed, end: datetime) -> None:
+    data = FakeStockHistoricalDataClient()
+    calendar = FakeTradingClient()
+    calendar.calendar_response = [make_alpaca_calendar("2026-09-09"), make_alpaca_calendar("2026-09-10")]
+
+    AlpacaMarketData(data, calendar).get_bars([AAPL], 2, timestep, end=_NOW)
+
+    [request] = data.bars_requests
+    assert request.feed == feed
+    assert request.end == end
 
 
 def test_get_last_price_reads_the_latest_trade() -> None:

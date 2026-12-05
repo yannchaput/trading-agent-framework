@@ -33,15 +33,33 @@ def test_validate_order_rejects_notional_on_non_market_order() -> None:
         validate_order(order)
 
 
-# Rule 2: fractional quantity and order_type is not MARKET.
-def test_validate_order_rejects_fractional_quantity_on_non_market_order() -> None:
-    order = make_order(
-        quantity=Decimal("1.5"),
-        order_type=OrderType.LIMIT,
-        time_in_force=TimeInForce.DAY,
-    )
+# Rule 2: fractional quantity and a TRAIL order, or a non-DAY limit/stop order.
+_PRICES: dict[OrderType, dict[str, Decimal]] = {
+    OrderType.LIMIT: {"limit_price": Decimal("100")},
+    OrderType.STOP: {"stop_price": Decimal("90")},
+    OrderType.STOP_LIMIT: {"stop_price": Decimal("90"), "stop_limit_price": Decimal("89")},
+    OrderType.TRAIL: {"trail_percent": Decimal("5")},
+}
+
+
+def make_fractional_order(order_type: OrderType, time_in_force: TimeInForce) -> Order:
+    return make_order(quantity=Decimal("1.5"), order_type=order_type, time_in_force=time_in_force, **_PRICES[order_type])
+
+
+@pytest.mark.parametrize("order_type", [OrderType.LIMIT, OrderType.STOP, OrderType.STOP_LIMIT])
+def test_validate_order_accepts_fractional_limit_and_stop_orders_with_day_tif(order_type: OrderType) -> None:
+    validate_order(make_fractional_order(order_type, TimeInForce.DAY))
+
+
+@pytest.mark.parametrize("order_type", [OrderType.LIMIT, OrderType.STOP, OrderType.STOP_LIMIT])
+def test_validate_order_rejects_fractional_limit_and_stop_orders_with_gtc(order_type: OrderType) -> None:
     with pytest.raises(OrderValidationError, match="quantity"):
-        validate_order(order)
+        validate_order(make_fractional_order(order_type, TimeInForce.GTC))
+
+
+def test_validate_order_rejects_fractional_trailing_stop() -> None:
+    with pytest.raises(OrderValidationError, match="quantity"):
+        validate_order(make_fractional_order(OrderType.TRAIL, TimeInForce.DAY))
 
 
 # Rule 3: fractional quantity and time_in_force is not DAY.

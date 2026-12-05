@@ -1,7 +1,7 @@
 """Where a strategy's daily bars come from: one Yahoo batch in paper/live, the backtest gate otherwise.
 
-Paper/live read Yahoo for the same reason as cross_momentum: Alpaca's IEX bars carry ~5% of consolidated volume, so
-any volume-based filter would see far too little. Both sources hand the strategy completed sessions only (the bar
+Paper/live read Yahoo, as cross_momentum does: the backtest's own source (the choice dates from when Alpaca's daily
+bars were IEX, ~5% of consolidated volume; they are SIP now). Both sources hand the strategy completed sessions only (the bar
 dated today is partial while the session is open), at most `HISTORY_BARS` of them.
 """
 

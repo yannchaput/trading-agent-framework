@@ -19,6 +19,7 @@ from trading_agent_strategies.cross_momentum.utils import load_cross_momentum_un
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
+from trading_agent_strategies.fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
@@ -82,6 +83,11 @@ def build_sector_pods(broker: Broker, mode: TradingMode, parameters: Mapping[str
 def build_fallout_defensive_swing(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
     """Build the fallout_defensive_swing strategy (a fixed ETF mix: no universe file)."""
     return FalloutDefensiveSwingStrategy(broker=broker, mode=mode, parameters=parameters)
+
+
+def build_fallout_defensive_swing_leveraged(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the fallout_defensive_swing_leveraged strategy (fixed index ETFs: no universe file)."""
+    return FalloutDefensiveSwingLeveragedStrategy(broker=broker, mode=mode, parameters=parameters)
 
 
 def build_congress_trades(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:

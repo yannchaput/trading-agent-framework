@@ -30,7 +30,7 @@ from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, OrderType, PositionSide
+from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -56,6 +56,13 @@ class _PendingOrder:
     # `fills.evaluate_trailing_stop`. Seeded with the latest close at submission, like a real broker
     # seeds it with the price at acceptance; the skipped forming bar does not move it (pessimistic).
     trail_reference: Decimal | None = None
+    # DAY orders only: the open and close of the session the order works in. No bar up to `opens_at` is evaluated
+    # (a live broker queues the order until the open); `expires_at` None never expires.
+    opens_at: datetime | None = None
+    expires_at: datetime | None = None
+    # True once a bar closing by `expires_at` was evaluated. Daily bars only: without one (the session's bar is the
+    # skipped forming bar) the order is not expired at all, so it still fills at the next open.
+    bar_in_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -183,11 +190,12 @@ class BacktestBroker(Broker):
         projected_rejection = self._projected_rejection_reason(order)
         if projected_rejection is not None:
             raise OrderValidationError(projected_rejection)
+        now = self.clock.now()
+        session = self.clock.next_session() if order.time_in_force is TimeInForce.DAY else None
         if not order.client_order_id:
             order.client_order_id = f"{self.strategy_name}:{order.identifier}"
         self.tracker.track_unprocessed(order)
         self.tracker.process_trade_event(order, OrderEvent.NEW)
-        now = self.clock.now()
         found = self._latest_bar_with_time(order.asset, now)
         # Case 1: a bar closed exactly at `now` -- nothing is mid-formation, so the next bar to
         # close is already a safe fill bar. Case 2: no bar closed exactly at `now` (either none
@@ -195,7 +203,10 @@ class BacktestBroker(Broker):
         # forming and must be skipped once before any fill (see `_PendingOrder.needs_skip`).
         needs_skip = found is None or found[1] < now
         trail_reference = found[0].close if order.order_type is OrderType.TRAIL and found is not None else None
-        self._pending[order.identifier] = _PendingOrder(order=order, asset=order.asset, last_evaluated=now, needs_skip=needs_skip, trail_reference=trail_reference)
+        pending = _PendingOrder(order=order, asset=order.asset, last_evaluated=now, needs_skip=needs_skip, trail_reference=trail_reference)
+        if session is not None:
+            pending.opens_at, pending.expires_at = session.open, session.close
+        self._pending[order.identifier] = pending
         return order
 
     @_tripwire(write=True)
@@ -568,20 +579,32 @@ class BacktestBroker(Broker):
         Next-bar-open (design spec section 2): an order fills on the first bar after submission (a
         market order at its open) or, for a limit/stop, on the first later bar that triggers it --
         however many bars one clock advance spans. Submission order is what lets a sell fund a buy
-        submitted after it, so each order is settled before the next one is looked at.
+        submitted after it, so each order is settled before the next one is looked at. A DAY order still
+        unfilled when its session closes is canceled (see `_PendingOrder.bar_in_session` for the daily-bar exception).
         """
         for identifier in list(self._pending):
             pending = self._pending[identifier]
             for bar, bar_time in self._bars_after(pending.asset, pending.last_evaluated, cutoff):
                 pending.last_evaluated = bar_time
+                if pending.expires_at is not None and bar_time > pending.expires_at:
+                    if pending.bar_in_session or self._timestep != "day":
+                        break  # past its session: expired below, never filled on this bar
+                    pending.expires_at = None
                 if pending.needs_skip:
                     # This is the bar that was still forming at submission time -- "nothing fills
                     # within the submitting bar" (design spec section 2/6.1). Skip it once; the
                     # order becomes eligible starting with the next bar.
                     pending.needs_skip = False
                     continue
+                if pending.opens_at is not None and bar_time <= pending.opens_at:
+                    continue  # extended hours before the order's session
                 if self._evaluate(identifier, pending, bar, bar_time):
                     break
+                pending.bar_in_session = pending.expires_at is not None
+            expirable = pending.bar_in_session or self._timestep != "day"
+            if identifier in self._pending and expirable and pending.expires_at is not None and cutoff >= pending.expires_at:
+                logger.debug("DAY order %s expired at the %s close", identifier, pending.expires_at.isoformat())
+                self.cancel_order(pending.order)
 
     def _evaluate(self, identifier: str, pending: _PendingOrder, bar: fills.Bar, bar_time: datetime) -> bool:
         """Try to fill `pending` on `bar`; True once it has left the queue (filled, rejected or errored)."""

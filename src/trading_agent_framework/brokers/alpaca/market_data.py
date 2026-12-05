@@ -38,7 +38,8 @@ if TYPE_CHECKING:
     from alpaca.data.models.news import NewsSet
 
 MARKET_TZ = ZoneInfo("America/New_York")
-FEED = DataFeed.IEX
+FEED = DataFeed.IEX  # last trades and quotes; bars go through `bars_feed`
+SIP_DELAY = timedelta(minutes=16)  # the free plan refuses SIP data under 15 minutes old; one more for host clock skew
 ADJUSTMENT = Adjustment.ALL  # split- and dividend-adjusted, like lumibot's default
 MAX_SYMBOLS_PER_REQUEST = 150
 MAX_NEWS_LIMIT = 50
@@ -112,6 +113,16 @@ def bars_start(end: datetime, length: int, timestep: str, sessions: Sequence[Mar
     return datetime.combine(first.open.astimezone(MARKET_TZ).date(), time(0), tzinfo=MARKET_TZ)
 
 
+def bars_feed(timestep: str, end: datetime) -> tuple[str, datetime]:
+    """The feed and request end for live/paper bars ending at `end`.
+
+    Daily bars come from SIP (every exchange, like backtests), `SIP_DELAY` back; minute bars must be real time, so IEX.
+    """
+    if timestep == "day":
+        return "sip", end - SIP_DELAY
+    return "iex", end
+
+
 def chunk_assets(assets: Iterable[Asset]) -> Iterator[list[Asset]]:
     """Unique assets, in order, in batches small enough for one Alpaca request."""
     unique = list(dict.fromkeys(assets))
@@ -128,7 +139,7 @@ _FEEDS = {"iex": DataFeed.IEX, "sip": DataFeed.SIP}
 
 
 def build_bars_request(assets: Sequence[Asset], timestep: str, start: datetime, end: datetime, *, feed: str = "iex") -> StockBarsRequest:
-    """`feed` is `"iex"` (live/paper) or `"sip"` (backtests: all exchanges, but never data under 15 minutes old)."""
+    """`feed` is `"iex"` (one exchange, real time) or `"sip"` (all exchanges, but never data under 15 minutes old)."""
     if feed not in _FEEDS:
         raise ValueError(f"unknown feed {feed!r}: expected one of {sorted(_FEEDS)}")
     return StockBarsRequest(

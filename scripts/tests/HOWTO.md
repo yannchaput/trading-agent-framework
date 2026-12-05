@@ -29,6 +29,19 @@ on_new_order and on_canceled_order to have fired, and on_strategy_end last. The 
 logs/smoke/paper/<timestamp>_paper/paper.log (open it with VS Code's ANSI
 Colors plugin). Refuses to run against a live account.
 
+## Smoke Alpaca Fractional Limit Stop
+Manual paper-trading check that Alpaca takes fractional DAY limit and stop orders.
+
+NOT part of the automated test suite. Run by hand during US market hours (it prints SKIP and
+sends nothing when the market is closed or closes in under 5 minutes):
+
+    uv run python scripts/tests/smoke_alpaca_fractional_limit_stop.py
+
+Same env/.env.alpaca.integration-tests as smoke_alpaca_orders.py; refuses a live account. It buys
+0.5 SPY at market, sends a far buy limit then a far sell stop (one at a time), cancels them and
+sells the shares. Exit 0 with a PASS line means both were accepted (exit 0 with SKIP is not a pass).
+A "CLEAN BY HAND" line means something may be left on the account.
+
 ## Smoke Alpaca Orders
 Manual paper-trading sanity check for the Alpaca broker order layer.
 
@@ -57,7 +70,7 @@ The script:
 Refuses to run at all against a non-paper (live) account.
 
 ## Smoke Alpaca data
-Manual paper-account check of the market data layer against Alpaca's live IEX feed.
+Manual paper-account check of the market data layer against Alpaca's live feeds (IEX; SIP daily bars).
 
 NOT part of the automated test suite: the suite never touches the network. Run it by hand:
 
