@@ -483,7 +483,7 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert (seen["data_source"].func, seen["data_source"].keywords) == (YearChunkedData, {"inner": AlpacaBacktestData})
     assert seen["fees"] is strategy.fees and "warmup_trading_days" not in seen
     assert "warmup_trading_days" not in strategy.parameters  # the daily preload is the only warm-up
-    assert strategy.resolved_window() == (et(2025, 1, 2), et(2026, 12, 4))
+    assert strategy.resolved_window() == (et(2025, 1, 6), et(2026, 12, 4))
     assert strategy.parameters["budget"] == 10000 and strategy.parameters["weight"] == D("0.49")
 
 
