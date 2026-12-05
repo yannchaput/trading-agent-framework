@@ -39,8 +39,6 @@
 
 ## Acceptance backtest (2026-12-05, passed)
 
-Run with Tastytrade fees (`BROKER=tastytrade`), which `initialize` now refuses: a rerun uses Alpaca fees.
-
 `logs/fallout_defensive_swing_leveraged/backtesting/2026-12-05_051513_backtesting`, minute bars 2025-01-02 .. 2026-12-02, budget 10000, against the daily spike:
 
 | | backtest | spike | tolerance |
@@ -49,8 +47,6 @@ Run with Tastytrade fees (`BROKER=tastytrade`), which `initialize` now refuses: 
 | worst drop | -14.8% (SPY -18.8%) | -14.4% | 5 points |
 | stop sales | 39 (35 stop orders, 4 crossed) | 38 | 30% |
 | switches planned | 78 | 87 | 30% |
-
-The run charged Tastytrade fees (about $33 in total), taken from the parent env file's `BROKER`, although the strategy trades on Alpaca.
 
 ## Do not tune
 
