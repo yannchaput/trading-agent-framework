@@ -1358,3 +1358,68 @@ def test_an_unremovable_park_order_does_not_protect_a_sleeve_with_missing_shares
     _tick(broker, strategy)
 
     assert _stops(broker) == []
+
+
+def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()  # entry
+    strategy.on_trading_iteration()  # its stop
+    quantity = f"{broker.quantity('UPRO'):.2f}"
+
+    assert f"[spy] ENTRY BUY sent: buy {quantity} UPRO, limit 100.22" in caplog.text
+    assert f"[spy] STOP ORDER sent: sell {quantity} UPRO if price falls to 98.01" in caplog.text
+
+    _next_session(broker)
+    strategy.parameters["adx_x3"] = 101  # now tier 2
+    strategy.on_trading_iteration()
+
+    assert f"[spy] SWITCH SELL sent: sell {quantity} UPRO, limit 99.79" in caplog.text
+
+
+def test_a_stop_exit_the_stop_out_and_the_buyback_are_told_apart(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    quantity = f"{broker.quantity('UPRO'):.2f}"
+    caplog.set_level("INFO")
+    broker.price("UPRO", D(95))  # already under the stop before one rests
+
+    strategy.on_trading_iteration()
+    _next_session(broker)
+    strategy.on_trading_iteration()
+
+    assert f"[spy] STOP EXIT sent: sell {quantity} UPRO, limit 94.80 (price already under stop 98.01)" in caplog.text
+    assert f"[spy] STOPPED OUT: sold {quantity} UPRO at 94.99" in caplog.text
+    assert "[spy] BUY-BACK sent: buy " in caplog.text
+    assert "UPRO, limit 94.04" in caplog.text
+
+
+@pytest.mark.parametrize(("hook", "word"), [("on_filled_order", "filled"), ("on_partially_filled_order", "partially filled")])
+def test_a_fill_repeats_the_purpose_of_its_order(tmp_path: Path, caplog: pytest.LogCaptureFixture, hook: str, word: str) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.on_trading_iteration()
+    order = broker.submitted[0]
+    caplog.set_level("INFO")
+
+    getattr(strategy, hook)(None, order, D("100.010000"), D("1.5"), 1)
+
+    assert f"[spy] ENTRY BUY {word}: buy 1.50 UPRO at 100.01" in caplog.text
+
+    caplog.clear()
+    strategy._purposes.clear()  # as after a restart
+    getattr(strategy, hook)(None, order, D(100), D(1), 1)
+
+    assert f"{word}: buy 1.00 UPRO at 100.00" in caplog.text
+    assert "ENTRY BUY" not in caplog.text
+
+
+def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected = {"UPRO"}
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    assert "[spy] ENTRY BUY sent" not in caplog.text
+    assert "[qqq] ENTRY BUY sent: buy " in caplog.text

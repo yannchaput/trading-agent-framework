@@ -61,10 +61,7 @@ def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
         limit = buyback_limit(sleeve, params)
         assert limit is not None and sleeve.tier is not None  # a STOPPED sleeve has both
         later = " from the next session" if sleeve.stop_session is not None and sleeve.stop_session >= today else ""
-        return (
-            f"STOPPED: sold at {sleeve.sale_price:.2f} on {sleeve.stop_session}, awaiting buy-back "
-            f"-> limit buy {params.funds[sleeve.tier]} at {limit.quantize(_CENT, ROUND_DOWN)}{later}"
-        )
+        return f"STOPPED: sold at {sleeve.sale_price:.2f} on {sleeve.stop_session}, awaiting buy-back -> limit buy {params.funds[sleeve.tier]} at {limit.quantize(_CENT, ROUND_DOWN)}{later}"
     if sleeve.held is None:
         return f"NO POSITION -> buy {sleeve.want}"
     holding = f"{sleeve.mode.name}: {sleeve.quantity:.2f} {sleeve.held}"
@@ -121,6 +118,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
         self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
+        # order id -> (sleeve, why it was sent), for the fill lines; memory only: a restart loses the purpose
+        self._purposes: dict[str, tuple[str, str]] = {}
 
     def initialize(self) -> None:
         """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one).
@@ -186,10 +185,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         else:
             self._converge(name, sleeve, today)
 
-    def on_new_order(self, order: Order) -> None:
-        """Called when the broker accepts an order."""
-        self.log_info(f"submitted {order.side} {order.asset.symbol} {order.quantity}")
-
     def on_partially_filled_order(
         self,
         position: Position | None,
@@ -199,7 +194,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         multiplier: int,
     ) -> None:
         """Called on each partial fill; `quantity` is the size of this fill."""
-        self.log_info(f"partially filled {order.side} {order.asset.symbol} {quantity} at {price}")
+        self._log_fill("partially filled", order, price, quantity)
 
     def on_filled_order(
         self,
@@ -210,7 +205,18 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         multiplier: int,
     ) -> None:
         """Called when an order is completely filled."""
-        self.log_info(f"filled {order.side} {order.asset.symbol} {quantity} at {price}")
+        self._log_fill("filled", order, price, quantity)
+
+    def _log_fill(self, word: str, order: Order, price: Decimal, quantity: Decimal) -> None:
+        """Log a fill with the sleeve and purpose of its order, when they are known."""
+        known = self._purposes.get(order.identifier)
+        prefix = "" if known is None else f"[{known[0]}] {known[1]} "
+        self.log_info(f"{prefix}{word}: {order.side} {quantity:.2f} {order.asset.symbol} at {price:.2f}")
+
+    def _announce(self, name: str, purpose: str, order: Order, detail: str) -> None:
+        """Log a just-submitted order with why it was sent, and remember that for its fills."""
+        self._purposes[order.identifier] = (name, purpose)
+        self.log_info(f"[{name}] {purpose} sent: {order.side} {order.quantity:.2f} {order.asset.symbol}{detail}")
 
     # --- signals -------------------------------------------------------------------------
 
@@ -367,7 +373,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         atr_value: Decimal | None = None,
     ) -> None:
         """Send one leg of a switch, wait for it and record what filled."""
-        order = self._send(symbol, quantity, side, limit_price=limit)
+        purpose = "SWITCH SELL" if side is OrderSide.SELL else "ENTRY BUY"
+        order = self._send(symbol, quantity, side, limit_price=limit, name=name, purpose=purpose)
         if order is None:
             return
         self._switch_orders[name] = (order, atr_value)
@@ -445,7 +452,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 self._log_over_fill(order, sleeve.quantity)
                 session = sleeve.stop_placed_session or today
                 sleeve = on_stop_fill(sleeve, order.filled_quantity, self._fill_price(order), session)
-                self.log_warning(f"[{name}] stop sale of {order.filled_quantity} {order.asset.symbol} at {self._fill_price(order)}")
+                self.log_warning(f"[{name}] STOPPED OUT: sold {order.filled_quantity:.2f} {order.asset.symbol} at {self._fill_price(order):.2f}")
         sleeve = replace(sleeve, stop_order_id=None)
         self._save(name, sleeve)
         return sleeve
@@ -491,7 +498,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         last = self._last_price(symbol)  # None: the broker still checks a resting stop
         if last is not None and stop_crossed(sleeve, last):
             limit = self._marketable_limit(symbol, OrderSide.SELL)
-            order = None if limit is None else self._send(symbol, sleeve.quantity, OrderSide.SELL, limit_price=limit)
+            under = f" (price already under stop {sleeve.stop_price:.2f})"
+            order = None if limit is None else self._send(symbol, sleeve.quantity, OrderSide.SELL, limit_price=limit, name=name, purpose="STOP EXIT", note=under)
             if order is None:
                 return
             # saved as the stop order: its fill is a stop fill, recorded once even after a restart
@@ -512,6 +520,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             else:
                 self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
             return
+        self._announce(name, "STOP ORDER", order, f" if price falls to {stop_price}")
         self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))
 
     def _release_stop(self, name: str, sleeve: Sleeve, today: date) -> Sleeve | None:
@@ -552,7 +561,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         quantity = self._buy_quantity(fund, limit)
         if quantity is None:
             return
-        order = self._send(fund, quantity, OrderSide.BUY, limit_price=limit)
+        order = self._send(fund, quantity, OrderSide.BUY, limit_price=limit, name=name, purpose="BUY-BACK")
         if order is not None:
             self._save(name, replace(sleeve, buyback_order_id=order.identifier, buyback_placed_session=today))
 
@@ -750,13 +759,18 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         side: OrderSide,
         *,
         limit_price: Decimal,
+        name: str,
+        purpose: str,
+        note: str = "",
     ) -> Order | None:
-        """Submit a DAY order; None, with a warning, when it raises, so the other sleeve still trades."""
+        """Submit and announce a DAY order; None, with a warning, when it raises, so the other sleeve still trades."""
         try:
-            return self.submit_order(self.create_order(symbol, quantity, side, limit_price=limit_price))
+            order = self.submit_order(self.create_order(symbol, quantity, side, limit_price=limit_price))
         except TradingFrameworkError as exc:
             self.log_warning(f"submitting {side} {symbol} failed (check the account): {exc}")
             return None
+        self._announce(name, purpose, order, f", limit {limit_price}{note}")
+        return order
 
     def _wait_or_cancel(self, order: Order) -> None:
         """Wait for a final status, canceling an order that takes too long."""
