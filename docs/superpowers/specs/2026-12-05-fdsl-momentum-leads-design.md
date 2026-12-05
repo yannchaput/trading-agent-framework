@@ -61,3 +61,23 @@ strategy's parameters, not by editing the default). Results go in a short table 
 - Where the agent reads the fund's last daily close for lead 2 (the same daily bars as the ATR).
 - Log wording for the re-entry ("RECOVERY re-entry: <fund> closed X above sale Y").
 - Removing the switch and code of a lead that fails, after the runs.
+
+## Results (2026-12-06)
+
+Minute backtests of 2025-01-06 .. 2026-12-04, one parameter changed per run. All complete.
+
+| Run | Dir (`logs/fallout_defensive_swing_leveraged/backtesting/`) | Return | Worst drop | Sharpe | Fills | Stop fills | Invested share | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| baseline | `2026-12-05_225513_backtesting` | +50.4% | -15.3% | 1.23 | 192 | 36 | 0.71 | -- |
+| `di_filter` | `2026-12-05_233716_backtesting` | +28.5% | -15.9% | 0.86 | 210 | 35 | 0.71 | FAIL |
+| `recovery_reentry` (36 re-entries) | `2026-12-05_234802_backtesting` | +32.4% | -21.0% | 0.79 | 238 | 49 | 0.91 | FAIL |
+| `stop_atr` 1.5 | `2026-12-06_000041_backtesting` | +38.4% | -16.1% | 0.91 | 176 | 22 | 0.77 | FAIL |
+
+No lead passed, so there is no combined run. Where each loses against the baseline (monthly returns):
+
+- `di_filter`: mostly 2025-01 (-4.4 pts), 2025-10 (-6.2) and 2025-11 (-3.7).
+- `recovery_reentry`: more time invested (0.91) and 13 more stop fills; a deeper worst drop.
+- `stop_atr` 1.5: 14 fewer stop fills, but 2025-04 lost 9.2% against 1.8%.
+
+One window, one run per setting: this rejects the leads for this strategy here, it does not show they would fail
+everywhere.
