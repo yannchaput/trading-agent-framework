@@ -11,20 +11,20 @@
 3. States: FRESH (nothing, or between funds), INVESTED (tier fund + stop), PARKED (SHV), STOPPED (cash + buy-back).
 4. Ticks every minute from 09:31 ET; a sleeve is planned once per session, on the first tick that has its bars.
 5. Switch: marketable DAY limits (quote -/+ 0.2%, last trade when the quote is one-sided); the sale on one tick, the buy on a later one; an order not final after 60 s is canceled and re-priced later.
-6. Stop: DAY sell stop at entry fill - 1 x ATR(14) of the fund (completed sessions), never moved, re-placed each session. Price already at or under it: sell at once with a marketable limit, recorded as a stop fill.
+6. Stop: DAY sell stop at entry fill - 1 x ATR(14) of the fund (completed sessions), never moved (only rescaled on a recognised fund split), re-placed each session. Price already at or under it: sell at once with a marketable limit, recorded as a stop fill.
 7. Stop fill -> STOPPED: from the next session, a DAY buy limit at sale price - 1%, re-placed each session while the tier is unchanged; a new tier cancels it (tier 0 -> SHV). A stop that fills while a switch is pending gives no buy-back.
 8. Every tick: record finished orders, reconcile with the account, then act sleeve by sleeve (one sleeve's error does not stop the other).
 
 ## Account and data
 
-- **A dedicated account.** The account is the truth for the six funds and SHV: unknown shares are adopted, missing ones (seen on two reads) are removed, and an active order of this strategy that the state does not know is adopted (the stop) or canceled. The one SHV position is split by the saved quantities. Sizing uses the whole account's value.
+- **A dedicated account.** The account is the truth for the six funds and SHV: unknown shares are adopted when a sleeve can take them (else only warned about), missing ones (seen on two reads) are removed, and an active order of this strategy that the state does not know is adopted (the stop) or canceled. The one SHV position is split by the saved quantities. Sizing uses the whole account's value.
 - **Pattern day trader rule** (under $25k): a stop refused for it is logged and not retried until the next session, so the fund has no resting stop that day (the crossed-stop sale still runs each tick). Not modelled in backtests.
 - Daily bars (signals and ATR) are Alpaca SIP in every mode; quotes and last trades are IEX live. Fees come from `BROKER`.
 - Backtests: Alpaca minute bars by year (`YearChunkedData`); `_preload_daily_bars` loads 300 sessions of daily history, so there is no `warmup_trading_days`. No `preload_assets`: each fund's minutes are fetched on first use, and again for each year chunk.
 
 ## Smoke test not run yet
 
-`scripts/tests/smoke_alpaca_fractional_limit_stop.py` (does Alpaca accept a fractional DAY stop?) has **not been run**. Run it before any paper run. No fallback (a stop checked by the strategy) is built: if Alpaca refuses fractional stops, positions have only the per-tick crossed-stop check, which runs only while no stop order is recorded, and each refused submit is retried every minute.
+`scripts/tests/smoke_alpaca_fractional_limit_stop.py` (does Alpaca accept a fractional DAY stop?) has **not been run**. Run it before any paper run: it also checks the fractional DAY limit orders that every buy, switch sale and buy-back uses. No fallback (a stop checked by the strategy) is built: if Alpaca refuses fractional stops, positions have only the per-tick crossed-stop check, which runs only while no stop order is recorded, and each refused submit is retried every minute.
 
 ## Known limits
 
@@ -34,6 +34,17 @@
 - The Alpaca stream does not replay lost order events: stop and buy-back orders of an earlier session, and switch orders of an earlier tick, are re-read over REST. A fill lost on a stop or buy-back placed today is seen only at the next session: a sleeve with such an order is not reconciled.
 - The text matched for a PDT refusal (`_PDT_MARKS`) is not verified against real Alpaca; if it differs, the stop is retried every tick.
 - A backtest's SPY EMA uses about 283 sessions of history (the benchmark's own daily preload wins), live uses 300.
+
+## Acceptance backtest (2026-12-05, passed)
+
+`logs/fallout_defensive_swing_leveraged/backtesting/2026-12-05_051513_backtesting`, minute bars 2025-01-02 .. 2026-12-02, budget 10000, against the daily spike:
+
+| | backtest | spike | tolerance |
+|---|---|---|---|
+| total return | +56.6% (SPY +26.7%) | +64.8% | 15 points |
+| worst drop | -14.8% (SPY -18.8%) | -14.4% | 5 points |
+| stop sales | 39 (35 stop orders, 4 crossed) | 38 | 30% |
+| switches planned | 78 | 87 | 30% |
 
 ## Do not tune
 
