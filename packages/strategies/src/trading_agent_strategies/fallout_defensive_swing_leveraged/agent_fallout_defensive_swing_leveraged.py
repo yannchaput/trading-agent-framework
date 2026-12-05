@@ -118,8 +118,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
         self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
-        # order id -> (sleeve, why it was sent), for the fill lines; memory only: a restart loses the purpose
-        self._purposes: dict[str, tuple[str, str]] = {}
+        # order id -> `[sleeve] PURPOSE ` prefix of its fill lines; memory only: a restart loses the purpose
+        self._purposes: dict[str, str] = {}
 
     def initialize(self) -> None:
         """Tick every minute from 09:31 market time and open the state file (a backtest starts from an empty one).
@@ -209,13 +209,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     def _log_fill(self, word: str, order: Order, price: Decimal, quantity: Decimal) -> None:
         """Log a fill with the sleeve and purpose of its order, when they are known."""
-        known = self._purposes.get(order.identifier)
-        prefix = "" if known is None else f"[{known[0]}] {known[1]} "
+        prefix = self._purposes.get(order.identifier, "")
         self.log_info(f"{prefix}{word}: {order.side} {quantity:.2f} {order.asset.symbol} at {price:.2f}")
 
     def _announce(self, name: str, purpose: str, order: Order, detail: str) -> None:
         """Log a just-submitted order with why it was sent, and remember that for its fills."""
-        self._purposes[order.identifier] = (name, purpose)
+        self._purposes[order.identifier] = f"[{name}] {purpose} "
         self.log_info(f"[{name}] {purpose} sent: {order.side} {order.quantity:.2f} {order.asset.symbol}{detail}")
 
     # --- signals -------------------------------------------------------------------------
@@ -264,23 +263,24 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if reading is None:
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
             return None
-        planned = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
+        sleeve_params = self._sleeve_params(name)
+        planned = plan_session(sleeve, reading.tier, today, sleeve_params)
         if sleeve.mode is Mode.STOPPED and planned.mode is not Mode.STOPPED and sleeve.buyback_order_id is not None:
             # the tier changed: the buy-back goes before anything else, and what it filled counts
             self._cancel_if_active(sleeve.buyback_order_id)
             sleeve = self._apply_buyback(name, sleeve)
             if sleeve.buyback_order_id is not None:
                 return None
-            planned = plan_session(sleeve, reading.tier, today, self._sleeve_params(name))
+            planned = plan_session(sleeve, reading.tier, today, sleeve_params)
         sleeve = planned
         if sleeve.mode is Mode.INVESTED:
             sleeve = self._remember_price(sleeve)
         self._save(name, sleeve)
-        sleeve_params = self._sleeve_params(name)
         tier = reading.tier
-        fund = f"{tier}x {sleeve_params.funds[tier]}" if tier >= 1 else sleeve_params.park
+        fund = sleeve_params.fund(tier)
+        wanted = f"{tier}x {fund}" if tier >= 1 else fund
         self.log_info(
-            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {fund} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
+            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {wanted} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
             f"ADX {reading.adx:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
