@@ -1,4 +1,4 @@
-# fallout_defensive_swing_leveraged/ -- SPY and QQQ sleeves in 1x/2x/3x ETFs by trend (no LLM)
+# fallout_defensive_swing_leveraged/ -- SPY and QQQ sleeves in 1x/2x ETFs by trend (3x off, no LLM)
 
 > Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Design: `docs/superpowers/specs/2026-12-05-fallout-defensive-swing-leveraged-design.md`.
 

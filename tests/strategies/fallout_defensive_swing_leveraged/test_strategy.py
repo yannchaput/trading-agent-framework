@@ -749,6 +749,7 @@ def test_restart_keeps_the_resting_stop(tmp_path: Path) -> None:
     broker, _ = _protected(tmp_path)
     restarted = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     restarted.initialize()
+    _use_3x_and_one_atr_stop(restarted)
 
     _tick(broker, restarted)
 
@@ -1334,6 +1335,7 @@ def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -
     broker.hold("UPRO", before.quantity * 2)
     broker.price("UPRO", D(75))
     strategy.initialize()
+    _use_3x_and_one_atr_stop(strategy)
     _next_session(broker)
     count = len(broker.submitted)
 
