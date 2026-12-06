@@ -15,8 +15,8 @@ import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock
 
-from trading_agent_framework.backtesting.ledger import FillRecord
-from trading_agent_framework.backtesting.runner import BacktestResult, _fee_totals, run_backtest
+from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord
+from trading_agent_framework.backtesting.runner import BacktestResult, _fee_totals, _session_equity_samples, run_backtest
 from trading_agent_framework.backtesting.warmup import warmup_calendar_days
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind
@@ -974,3 +974,31 @@ def test_fee_totals_sum_each_side_separately() -> None:
         "sell_value": 1650.0,
         "sell_fees": 2.05,
     }
+
+
+def test_session_equity_ignores_the_next_sessions_pre_open_sample() -> None:
+    """A session's equity is its own post-close sample, not the next morning's pre-open one.
+
+    The executor samples equity before the next session opens (08:30 under the default
+    `minutes_before_opening=60`); with minute bars that include extended hours, that
+    sample is priced at pre-market trades of the NEXT day (2026-12-05 run of
+    fallout_defensive_swing_leveraged: daily returns correlated 0.22 with the next day's SPY).
+    """
+
+    def at(day: int, hour: int, minute: int = 0) -> datetime:
+        return datetime(2026, 12, day, hour, minute, tzinfo=ET)
+
+    def sample(when: datetime, value: str) -> EquitySample:
+        return EquitySample(time=when, portfolio_value=Decimal(value), cash=Decimal(0), positions_value=Decimal(value))
+
+    sessions = [MarketSession(open=at(2, 9, 30), close=at(2, 16)), MarketSession(open=at(3, 9, 30), close=at(3, 16))]
+    samples = [
+        sample(at(2, 8, 30), "100"),
+        sample(at(2, 16), "110"),  # session 1 at its close
+        sample(at(3, 8, 30), "95"),  # session 2's pre-open, priced at pre-market
+        sample(at(3, 16), "120"),
+    ]
+
+    reduced = _session_equity_samples(samples, sessions)
+
+    assert [(s.time, s.portfolio_value) for s in reduced] == [(at(2, 16), Decimal(110)), (at(3, 16), Decimal(120))]

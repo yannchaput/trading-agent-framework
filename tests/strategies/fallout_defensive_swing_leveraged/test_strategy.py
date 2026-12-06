@@ -132,10 +132,18 @@ class FillingBroker(FakeBroker):
             self.positions.append(Position(strategy_name=NAME, asset=Asset(symbol), quantity=quantity, side=PositionSide.LONG))
 
 
-def _setup(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
+def _use_3x_and_one_atr_stop(strategy: FalloutDefensiveSwingLeveragedStrategy) -> None:
+    """Most tests exercise the 3x tier and a one-ATR stop; the shipped defaults (no 3x, 1.5 ATR) have their own test."""
+    strategy.parameters["adx_x3"] = 30
+    strategy.parameters["stop_atr"] = D(1)
+
+
+def _setup(tmp_path: Path, shipped_defaults: bool = False) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
     broker = FillingBroker(FakeClock(et(2026, 11, 30, 9, 31)))
     strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.initialize()
+    if not shipped_defaults:
+        _use_3x_and_one_atr_stop(strategy)
     return broker, strategy
 
 
@@ -194,6 +202,17 @@ STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_sess
 )
 def test_status_says_where_the_sleeve_stands_and_what_comes_next(sleeve: Sleeve, expected: str) -> None:
     assert _status(sleeve, TODAY, STATUS_PARAMS) == expected
+
+
+def test_shipped_defaults_cap_a_strong_trend_at_the_2x_fund_with_a_1_5_atr_stop(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]  # ADX is far above 30, yet never the 3x fund
+    spy = strategy.store.load()["spy"]
+    assert (spy.held, spy.tier) == ("SSO", 2)
+    assert spy.stop_price == spy.entry_price - D(3)  # 1.5 ATR: every bar of the frame has a range of 2
 
 
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -539,6 +558,7 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
     placeholder = FakeBroker(FakeClock(et(2026, 11, 30, 9, 0)), strategy_name=NAME)
     strategy = FalloutDefensiveSwingLeveragedStrategy(placeholder, mode=TradingMode.BACKTESTING, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.regime_source = FakeRegimeSource()
+    _use_3x_and_one_atr_stop(strategy)
     history: Any = _AlpacaHistory()
 
     strategy.run_backtesting(
@@ -729,6 +749,7 @@ def test_restart_keeps_the_resting_stop(tmp_path: Path) -> None:
     broker, _ = _protected(tmp_path)
     restarted = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     restarted.initialize()
+    _use_3x_and_one_atr_stop(restarted)
 
     _tick(broker, restarted)
 
@@ -1040,6 +1061,7 @@ def test_a_minute_backtest_stops_out_and_buys_back(tmp_path: Path) -> None:
     placeholder = FakeBroker(FakeClock(et(2026, 11, 30, 9, 0)), strategy_name=NAME)
     strategy = FalloutDefensiveSwingLeveragedStrategy(placeholder, mode=TradingMode.BACKTESTING, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.regime_source = FakeRegimeSource()
+    _use_3x_and_one_atr_stop(strategy)
     history: Any = _AlpacaDrop()
 
     strategy.run_backtesting(
@@ -1313,6 +1335,7 @@ def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -
     broker.hold("UPRO", before.quantity * 2)
     broker.price("UPRO", D(75))
     strategy.initialize()
+    _use_3x_and_one_atr_stop(strategy)
     _next_session(broker)
     count = len(broker.submitted)
 

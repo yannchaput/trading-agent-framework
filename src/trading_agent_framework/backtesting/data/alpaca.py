@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Protocol, cast
 
 from trading_agent_framework.backtesting.data.base import FULL_HISTORY, BacktestDataSource
@@ -222,8 +222,10 @@ class AlpacaBacktestData(BacktestDataSource):
         import pandas as pd
 
         parsed: dict[Asset, Bars] = {}
+        # `end` is a calendar date, as `sessions()` reads it: a bare midnight would cut that day's minute bars.
+        request_end = datetime.combine(end.astimezone(market_data.MARKET_TZ).date(), time.max, market_data.MARKET_TZ)
         for chunk in market_data.chunk_assets(assets):
-            request = market_data.build_bars_request(chunk, timestep, start, end, feed=self._feed)
+            request = market_data.build_bars_request(chunk, timestep, start, request_end, feed=self._feed)
             try:
                 with self._client_lock:
                     barset = self._real_client().get_stock_bars(request)

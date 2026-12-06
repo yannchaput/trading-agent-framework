@@ -14,7 +14,7 @@ class SignalParams:
     ema_length: int = 100
     adx_length: int = 14
     adx_x2: float = 20
-    adx_x3: float = 30
+    adx_x3: float = 101  # above ADX's ceiling of 100: the 3x tier is off, as in the strategy's defaults
     macd_fast: int = 12
     macd_slow: int = 26
     macd_signal: int = 9

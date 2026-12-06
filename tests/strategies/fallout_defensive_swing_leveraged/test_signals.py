@@ -22,12 +22,12 @@ def _tier(closes: list[float], params: SignalParams) -> int:
     return reading.tier
 
 
-def test_strong_uptrend_is_tier_3():
-    assert _tier(RISING, SignalParams()) == 3
+def test_strong_uptrend_is_tier_3_when_the_3x_tier_is_on():
+    assert _tier(RISING, SignalParams(adx_x3=30)) == 3
 
 
-def test_x3_threshold_is_a_parameter():
-    assert _tier(RISING, SignalParams(adx_x3=1000)) == 2
+def test_strong_uptrend_stays_tier_2_by_default():  # the 3x tier is off: its threshold is above ADX's ceiling of 100
+    assert _tier(RISING, SignalParams()) == 2
 
 
 def test_weak_uptrend_is_tier_1():
