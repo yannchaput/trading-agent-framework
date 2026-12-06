@@ -166,6 +166,7 @@ class VwapPullbackStrategy(Strategy):
             # Alpaca: minute bars with enough history (Yahoo keeps ~30 days of minutes), one year at a time
             # (a 5Y window of minutes for 150 symbols in one fetch was OOM-killed at 58 GB)
             data_source=partial(YearChunkedData, inner=AlpacaBacktestData),
+            daily_assets=[Asset(symbol) for symbol in self.universe],  # stage 1 reads their daily bars every session
             timestep="minute",
             agent_telemetry=False,  # no agent runs: nothing to record
         )

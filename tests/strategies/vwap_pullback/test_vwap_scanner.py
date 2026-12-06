@@ -60,6 +60,18 @@ def test_prepare_session_runs_stage_one_and_builds_rvol_baselines(tmp_path: Path
     assert all(call[3] is False for call in minute_calls)
 
 
+def test_prepare_session_asks_only_for_the_minute_preload(tmp_path: Path) -> None:
+    """The daily bars of the universe are preloaded once by the framework (`daily_assets`), not at every session."""
+    strategy, broker = _strategy(tmp_path, et(2026, 9, 2, 8, 30))
+    start = et(2026, 6, 1)
+    broker.timestep_frames = {("AAA", "day"): make_bars_frame([90.0 + 0.5 * i for i in range(71)], start=start), ("SPY", "day"): make_bars_frame([400.0] * 71, start=start)}
+    preloads: list[tuple[list[str], str]] = []
+
+    Scanner(strategy, PARAMS, ["AAA"], preload=lambda assets, timestep: preloads.append(([a.symbol for a in assets], timestep))).prepare_session()
+
+    assert preloads == [(["AAA", "SPY"], "minute")]
+
+
 def _state(**candidates: CandidateInfo) -> SessionState:
     return SessionState(day=DAY, session=make_session(DAY), bar_stamp="open", session_open_equity=Decimal("25000"), candidates=dict(candidates))
 

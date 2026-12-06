@@ -110,6 +110,48 @@ def test_a_minute_run_keeps_its_warmup_and_preloads_only_its_benchmarks_daily_wi
     assert source.load_windows == [(start - timedelta(days=warmup_calendar_days(DAILY_WARMUP_FLOOR)), end)]
 
 
+def test_a_minute_run_preloads_its_daily_assets_with_the_benchmark_in_one_load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("trading_agent_framework.backtesting.runner.run_backtest", lambda strategy, **kwargs: None)
+    start = datetime(2026, 1, 5, 8, 30, tzinfo=ET)
+    end = datetime(2026, 1, 9, tzinfo=ET)
+    source = FakeBacktestDataSource()
+
+    # QQQ is the benchmark and also asked for: loaded once. The window is the benchmark's, from before the minute window.
+    _strategy(tmp_path, start).run_backtesting(
+        start=start,
+        end=end,
+        fees=FEES,
+        timestep="minute",
+        benchmark="QQQ",
+        data_source=source,
+        daily_assets=[Asset("UPRO"), Asset("QQQ")],
+    )
+
+    assert source.load_calls == [(Asset("QQQ"), Asset("UPRO"))]
+    assert source.load_timesteps == ["day"]
+    assert source.load_windows == [(start - timedelta(days=warmup_calendar_days(DAILY_WARMUP_FLOOR)), end)]
+
+
+def test_a_daily_run_preloads_its_daily_assets_like_any_preload_asset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+    monkeypatch.setattr("trading_agent_framework.backtesting.runner.run_backtest", lambda strategy, **kwargs: captured.update(kwargs))
+    start = datetime(2026, 1, 5, 8, 30, tzinfo=ET)
+    source = FakeBacktestDataSource()
+
+    _strategy(tmp_path, start).run_backtesting(
+        start=start,
+        end=datetime(2026, 1, 9, tzinfo=ET),
+        fees=FEES,
+        timestep="day",
+        data_source=source,
+        preload_assets=[Asset("AAPL")],
+        daily_assets=[Asset("UPRO")],
+    )
+
+    assert captured["preload_assets"] == [Asset("AAPL"), Asset("UPRO")]
+    assert source.load_calls == []  # run_backtest's own eager load does it
+
+
 def test_a_daily_backtest_has_a_regime_from_its_first_session_and_never_looks_ahead(tmp_path: Path) -> None:
     history = RegimeParameters().min_bars
     sessions = _sessions(date(2023, 1, 2), history + 3)  # 503 sessions of history, then a 3-session backtest

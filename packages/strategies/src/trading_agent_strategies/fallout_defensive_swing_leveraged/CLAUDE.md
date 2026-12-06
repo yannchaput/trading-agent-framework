@@ -22,7 +22,7 @@
 - **No settlement guard** (user, 2026-12-05): Alpaca opens every account as a margin account, 1x under $2,000, so the cash-account good-faith-violation rule very likely does not apply (inferred, not confirmed by Alpaca support). On a real cash account it would apply (tried options: design doc, section 8).
 - **The pattern day trader rule was retired** (FINRA, 2026-06-04; replaced by intraday margin standards, none for cash accounts). The code that holds a stop back after such a refusal is leftover.
 - Daily bars (signals and ATR) are Alpaca SIP in every mode; quotes and last trades are IEX live. Fees come from `BROKER`.
-- Backtests: Alpaca minute bars by year (`YearChunkedData`); `_preload_daily_bars` loads 300 sessions of daily history, so there is no `warmup_trading_days`. No `preload_assets`: each fund's minutes are fetched on first use, and again for each year chunk.
+- Backtests: Alpaca minute bars by year (`YearChunkedData`); the signals' and funds' daily history comes from `daily_assets` (the framework's 283-session floor, the benchmark's), so there is no `warmup_trading_days`. No `preload_assets`: each fund's minutes are fetched on first use, and again for each year chunk.
 
 ## Smoke test not run yet
 
@@ -35,7 +35,7 @@
 - A fund split is recognised only for an INVESTED sleeve whose price moved with it, against the price saved when the sleeve was last planned (`seen_price`, else the entry price): after more than a 41% move since then on a 2:1 split, or with no price, the old stop may sell once. `seen_price` is also taken after the split when the account shows the new shares later than the price: a forward split may then sell once, and a reverse split is booked as shares gone with the stop left unscaled.
 - The Alpaca stream does not replay lost order events: stop and buy-back orders of an earlier session, and switch orders of an earlier tick, are re-read over REST. A fill lost on a stop or buy-back placed today is seen only at the next session: a sleeve with such an order is not reconciled.
 - The text matched for a PDT refusal (`_PDT_MARKS`) is not verified against real Alpaca; if it differs, the stop is retried every tick.
-- A backtest's SPY EMA uses about 283 sessions of history (the benchmark's own daily preload wins), live uses 300.
+- A backtest's daily indicators use about 283 sessions of history (the framework's daily preload floor), live uses 300.
 
 ## Do not tune
 

@@ -79,9 +79,7 @@ class Scanner:
         day = session.open.astimezone(MARKET_TZ).date()
         bench = Asset(self._benchmark)
         universe = [Asset(symbol) for symbol in self._universe]
-        if self._preload is not None:
-            self._preload([*universe, bench], "day")
-        # One batched daily fetch for the whole universe plus the benchmark.
+        # One batched daily read for the whole universe plus the benchmark (preloaded by the framework in a backtest).
         daily = strategy.get_historical_prices_for_assets([*universe, bench], self._params.stage1_lookback_sessions + 1, "day")
         bench_daily = _before(daily.get(bench), day)
         profiles = []
