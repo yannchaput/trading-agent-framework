@@ -11,6 +11,7 @@
 - **Any per-timestep cache in the data layer is keyed `(asset, timestep)`**: the runner loads the benchmark at the strategy's timestep and again as `"day"` for annualization; an asset-only key reuses the minute frame as daily data and corrupts the benchmark metrics.
 - **`start`/`end` must be timezone-aware and are inclusive by calendar date**: a bare-midnight `end` means "through that day", so the benchmark is read to the last session's close. Never compare `end` as an instant against a bar timestamp (bars are stamped at their close).
 - **`equity.parquet` and `metrics.json` both come from the session-reduced series** (`runner._session_equity_samples`, one row per session at its close). The raw ledger is oversampled several-to-one and would understate annualised metrics. Returns cover every session: the strategy's first is measured from the budget, the benchmark's from its close before the run. The starting capital is the first drawdown peak (`metrics._drawdown`, not vectorbt).
+- **Alpaca minute bars include extended hours (04:00-20:00 ET)**: anything keyed on "the next session's open" picks up pre-market prices; a session's bucket ends at the next date's midnight.
 - **A RUNNING backtest has only `backtest.log` and (bull_bear) `reviews.jsonl`**; the other outputs are written when the run ends. The model is recorded only in the log.
 
 ## Fill rules

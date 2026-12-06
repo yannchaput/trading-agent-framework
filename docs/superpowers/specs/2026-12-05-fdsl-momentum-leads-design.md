@@ -64,20 +64,52 @@ strategy's parameters, not by editing the default). Results go in a short table 
 
 ## Results (2026-12-06)
 
-Minute backtests of 2025-01-06 .. 2026-12-04, one parameter changed per run. All complete.
+Minute backtests, one parameter set per run, all complete. Two windows: **2 years** (2025-01-06 .. 2026-12-04, SPY
++25.4%, worst drop -18.8%) and **10 years** (2016-01-01 .. 2026-10-05, SPY +354.0%, worst drop -33.8%). Run folders
+are in `logs/fallout_defensive_swing_leveraged/backtesting/`; "(deleted)" ones are kept here from the record.
 
-| Run | Dir (`logs/fallout_defensive_swing_leveraged/backtesting/`) | Return | Worst drop | Sharpe | Fills | Stop fills | Invested share | Verdict |
-|---|---|---|---|---|---|---|---|---|
-| baseline | `2026-12-05_225513_backtesting` | +50.4% | -15.3% | 1.23 | 192 | 36 | 0.71 | -- |
-| `di_filter` | `2026-12-05_233716_backtesting` | +28.5% | -15.9% | 0.86 | 210 | 35 | 0.71 | FAIL |
-| `recovery_reentry` (36 re-entries) | `2026-12-05_234802_backtesting` | +32.4% | -21.0% | 0.79 | 238 | 49 | 0.91 | FAIL |
-| `stop_atr` 1.5 | `2026-12-06_000041_backtesting` | +38.4% | -16.1% | 0.91 | 176 | 22 | 0.77 | FAIL |
+**The bar changed.** The plan's bar was +50.4% and a drop no worse than -17.3% on the 2-year window alone: all three
+leads failed it. The 10-year run then showed the two windows disagree, so the bar became: return and worst drop both
+better than SPY, on both windows.
 
-No lead passed, so there is no combined run. Where each loses against the baseline (monthly returns):
+| Run (stop ATR / 3x tier / recovery) | 2 years: return, drop, Sharpe | 10 years: return, drop, Sharpe |
+|---|---|---|
+| baseline (1.0 / on / off) | +50.4%, -15.3%, 1.23 (`225513`) | +159.5%, -36.3%, 0.54 (`005230`) |
+| `di_filter` | +28.5%, -15.9%, 0.86 (deleted) | not run (refuted, see below) |
+| `recovery_reentry` (1.0 / on / on) | +32.4%, -21.0%, 0.79 (deleted) | +258.9%, -32.8%, 0.62 (`034143`) |
+| 3x tier off (1.0 / off / off) | +48.4%, -12.7%, 1.19 (`002947`) | +243.4%, -29.5%, 0.70 (`015007`) |
+| stop 1.5 (1.5 / on / off) | +38.4%, -16.1%, 0.91 (deleted) | +340.9%, -29.7%, 0.73 (`044818`) |
+| no stop at all (none / on / off) | +41.3%, -19.4%, 0.90 (`111558`) | +319.2%, -36.9%, 0.65 (`112307`) |
+| **stop 1.5 + 3x off (shipped)** | **+33.1%, -16.1%, 0.86 (`193322`)** | **+388.0%, -30.0%, 0.82 (`214007`)** |
+| stop 1.5 + 3x off + recovery | +32.0%, -17.0%, 0.80 (`194418`) | +370.3%, -32.7%, 0.78 (`203500`) |
 
-- `di_filter`: mostly 2025-01 (-4.4 pts), 2025-10 (-6.2) and 2025-11 (-3.7).
-- `recovery_reentry`: more time invested (0.91) and 13 more stop fills; a deeper worst drop.
-- `stop_atr` 1.5: 14 fewer stop fills, but 2025-04 lost 9.2% against 1.8%.
+Only the last two beat SPY on both return and worst drop in both windows; the shipped one is better on 10 years
+(+34.1 points of return over SPY against +16.3, a drop of -30.0% against -32.7%) and equal on 2 years, so
+`recovery_reentry` was not worth its code. The no-stop runs skip `_protect` in a throwaway script; no code ships for it.
 
-One window, one run per setting: this rejects the leads for this strategy here, it does not show they would fail
-everywhere.
+What the data says:
+
+- **The windows differ because of the stop, not the regime.** Inside the 10-year run, stop 1.5 beats stop 1.0 in calm
+  rising years (2017 +16, 2019 +12, 2021 +33, 2024 +20 points) and loses in crash-then-rebound years (2020 -9,
+  2023 -7.5, 2025 -14). The 2-year window is mostly the April 2025 crash, where the tight stop pays.
+- **The 1-ATR stop mostly sells dips.** 212 stop exits over 10 years lost $37.4k against $52.6k gained on trend exits;
+  in 9 of 11 years more stopped funds were higher than lower 10 sessions later (the exceptions are the slow bear years 2018 and 2022). The VIX at the stop does not predict
+  it (t -0.1), so no real-time switch between a tight and a wide stop was found. A 50/50 blend of the 1.0 and 1.5
+  stops lands at the midpoint on both windows.
+- **A stop still earns its keep in long falls.** No stop: -13.6% in 2018 (stop 1.5: +4.9%), -33.8% in 2022 (-26.7%),
+  worst drop -31% in 2024 against -20%. Over 10 years stop 1.5 beats both 1.0 and no stop, so the question is the width.
+- **Tier 3 earned nothing.** On the 1-ATR baseline its 78 round trips netted -$315 (QQQ -0.01% per session after
+  ADX > 30, against +0.11% at tier 2). With 3x off (stop 1.0) the 10-year drop shrinks from -36.3% to -29.5% and the return rises from +159.5% to +243.4%; on 2 years it costs 2 points (+48.4% against +50.4%).
+- **`di_filter` was refuted by the 10-year data:** at tier 2-3, sessions with -DI > +DI earned *more* (SPY +0.14% against
+  +0.03% per session); they are pullbacks inside an uptrend.
+- **All variants share the 2021-22 bear market as their worst drop** (30-37%): the tier rule leaves a slow bear market
+  too late, and the stop width does not change that.
+
+## Outcome
+
+- Defaults: `stop_atr` 1.5 and `adx_x3` 101 (3x funds off) in `e237657f`. `di_filter` and `recovery_reentry` were
+  removed (`c4be05d1`, `bca090a6`); their code stays in history (`54a83b97`, `e43f775b`).
+- Caveats: the 1.5 width was picked after seeing the 10-year window, and 2016-2026 contains 2025-2026, so no untouched
+  window is left for these two values. The 2-year return falls from +50.4% to +33.1%: that is the price of the wider stop.
+  Over 10 years the strategy beats SPY by 34 points and 3.8 points of drop, but still trails QQQ (+645%).
+- The 10-year `213345` run (+158.3%) predates the equity-sampling fix; `005230` is its fixed twin.
