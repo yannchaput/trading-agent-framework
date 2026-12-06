@@ -127,45 +127,51 @@ def page_detail():
     tab1, tab2, tab3, tab4, tab5 = tabs[:4] + tabs[-1:]  # pyright: ignore[reportOperatorIssue]
 
     with tab1:
+        # A run without a benchmark series has no *_benchmark keys; MetricSet would fill them with 0.0, a false SPY line.
+        has_spy = "total_return_benchmark" in m.model_fields_set
+
+        def spy(value: float) -> float | None:
+            return value if has_spy else None
+
         st.subheader("Returns")
         cols = st.columns(2)
         with cols[0]:
-            render_metric_card("Total Return", m.total_return_strategy)
+            render_metric_card("Total Return", m.total_return_strategy, spy=spy(m.total_return_benchmark))
         with cols[1]:
-            render_metric_card("CAGR", m.cagr_strategy)
+            render_metric_card("CAGR", m.cagr_strategy, spy=spy(m.cagr_benchmark))
 
         st.subheader("Risk-Adjusted")
         cols = st.columns(4)
         with cols[0]:
-            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False)
+            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, spy=spy(m.sharpe_benchmark))
         with cols[1]:
-            render_metric_card("Sortino", m.sortino_strategy, is_pct=False)
+            render_metric_card("Sortino", m.sortino_strategy, is_pct=False, spy=spy(m.sortino_benchmark))
         with cols[2]:
-            render_metric_card("Calmar", m.calmar_strategy, is_pct=False)
+            render_metric_card("Calmar", m.calmar_strategy, is_pct=False, spy=spy(m.calmar_benchmark))
         with cols[3]:
-            render_metric_card("Omega", m.omega_strategy, is_pct=False)
+            render_metric_card("Omega", m.omega_strategy, is_pct=False, spy=spy(m.omega_benchmark))
 
         st.subheader("Risk")
         cols = st.columns(4)
         with cols[0]:
-            render_metric_card("Max DD", m.max_drawdown_strategy)
+            render_metric_card("Max DD", m.max_drawdown_strategy, spy=spy(m.max_drawdown_benchmark))
         with cols[1]:
-            render_metric_card("Volatility", m.volatility_strategy)
+            render_metric_card("Volatility", m.volatility_strategy, spy=spy(m.volatility_benchmark))
         with cols[2]:
-            render_metric_card("Avg DD", m.avg_drawdown_strategy)
+            render_metric_card("Avg DD", m.avg_drawdown_strategy, spy=spy(m.avg_drawdown_benchmark))
         with cols[3]:
-            render_metric_card("Longest DD Days", m.longest_dd_days_strategy, fmt=".0f", is_pct=False)
+            render_metric_card("Longest DD Days", m.longest_dd_days_strategy, fmt=".0f", is_pct=False, spy=spy(m.longest_dd_days_benchmark))
 
         st.subheader("Win / Loss")
         cols = st.columns(4)
         with cols[0]:
-            render_metric_card("Win Days %", m.win_days_pct_strategy)
+            render_metric_card("Win Days %", m.win_days_pct_strategy, spy=spy(m.win_days_pct_benchmark))
         with cols[1]:
-            render_metric_card("Win Month %", m.win_month_pct_strategy)
+            render_metric_card("Win Month %", m.win_month_pct_strategy, spy=spy(m.win_month_pct_benchmark))
         with cols[2]:
-            render_metric_card("Skew", m.skew_strategy, fmt=".2f", is_pct=False)
+            render_metric_card("Skew", m.skew_strategy, fmt=".2f", is_pct=False, spy=spy(m.skew_benchmark))
         with cols[3]:
-            render_metric_card("Kurtosis", m.kurtosis_strategy, fmt=".2f", is_pct=False)
+            render_metric_card("Kurtosis", m.kurtosis_strategy, fmt=".2f", is_pct=False, spy=spy(m.kurtosis_benchmark))
 
         st.subheader("Correlation")
         cols = st.columns(4)

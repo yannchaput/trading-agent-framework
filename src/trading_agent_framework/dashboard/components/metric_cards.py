@@ -5,6 +5,14 @@ from html import escape
 import streamlit as st
 
 
+def _format_value(value: float | str, fmt: str, is_pct: bool) -> str:
+    """Format a card value: a percentage or a plain number, strings untouched."""
+    if not isinstance(value, (int, float)):
+        return str(value)
+    spec = fmt or (".1f" if is_pct else ".2f")
+    return f"{value * 100:{spec}}%" if is_pct else f"{value:{spec}}"
+
+
 def render_metric_card(
     label: str,
     value: float | str,
@@ -12,34 +20,30 @@ def render_metric_card(
     is_pct: bool = True,
     tone: str | None = None,
     help: str | None = None,
+    spy: float | None = None,
 ) -> None:
     """Render a single KPI metric card. Use inside st.columns().
+
+    `spy` adds the same metric for SPY under the value, in small italics, formatted like the value.
 
     `tone` ("positive"/"negative") overrides the colour, which otherwise follows the sign of a numeric value.
     `help` adds an ⓘ next to the label whose hover tooltip shows that text.
     """
+    display = _format_value(value, fmt, is_pct)
+    css_class = ""
     if isinstance(value, (int, float)):
-        if is_pct:
-            display = f"{value * 100:{fmt}}%" if fmt else f"{value * 100:.1f}%"
-        else:
-            display = f"{value:{fmt}}" if fmt else f"{value:.2f}"
         css_class = "positive" if value >= 0 else "negative"
-    else:
-        display = str(value)
-        css_class = ""
 
     if tone is not None:
         css_class = tone
 
     hint = f' <span title="{escape(help, quote=True)}" style="cursor: help;">ⓘ</span>' if help else ""
 
+    spy_line = f'<div class="spy">SPY {_format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
+
+    # One line without blank lines: Markdown ends an HTML block at a blank line.
     st.markdown(
-        f"""
-    <div class="metric-card">
-        <div class="label">{label}{hint}</div>
-        <div class="value {css_class}">{display}</div>
-    </div>
-    """,
+        f'<div class="metric-card"><div class="label">{label}{hint}</div><div class="value {css_class}">{display}</div>{spy_line}</div>',
         unsafe_allow_html=True,
     )
 
