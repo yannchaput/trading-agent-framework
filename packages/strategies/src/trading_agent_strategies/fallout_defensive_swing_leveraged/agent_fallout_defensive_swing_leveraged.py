@@ -26,10 +26,10 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.entities import Asset, Order, OrderSide, OrderStatus, OrderType
+from trading_agent_framework.entities import Asset, Order, OrderSide, OrderType
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, TradingFrameworkError
 from trading_agent_strategies.common.sessions import completed_bars
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
@@ -50,7 +50,6 @@ ORDER_WAIT_SECONDS = 60  # a marketable limit fills in seconds; after this it is
 DAILY_BARS = 300  # daily history read for the indicators
 _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
-_FINAL = (OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR)
 _PDT_MARKS = ("pattern day", "pdt", "40310100")  # in Alpaca's body of a pattern-day-trader refusal
 _TIER_LABELS = ("weak", "normal", "high", "overperforming")  # by tier, for the log
 
@@ -417,26 +416,17 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._apply_buyback(name, sleeve)
 
     def _refresh(self, order: Order) -> None:
-        """Take the broker's own status of a tracked order whose stream event may be lost.
-
-        A final one is copied onto the order and untracked, so that later lookups ask the broker again.
-        """
+        """Take the broker's own status of a tracked order whose stream event may be lost (`Broker.refresh_order`)."""
         try:
-            real = self.broker.pull_order(order.identifier)
-        except Exception as exc:  # can raise a raw SDK error
+            self.broker.refresh_order(order)
+        except BrokerError as exc:
             self.log_warning(f"lookup of order {order.identifier} failed: {exc}")
-            return
-        if real is None or real is order or real.status not in _FINAL:
-            return
-        self.log_warning(f"{order.side} {order.asset.symbol} is {real.status} at the broker: no event was received")
-        order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
-        self.broker.tracker.untrack(order)
 
     def _fetch(self, order_id: str) -> tuple[bool, Order | None]:
         """A checked lookup: `(False, None)` when it raised (the order may exist), `(True, None)` when there is none."""
         try:
             return True, self.get_order(order_id)
-        except Exception as exc:  # `pull_order` can raise a raw SDK error
+        except BrokerError as exc:
             self.log_warning(f"lookup of order {order_id} failed: {exc}")
             return False, None
 

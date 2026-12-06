@@ -10,6 +10,7 @@ positions/orders/account are pulled -- to concrete subclasses (e.g.
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from decimal import Decimal
@@ -20,11 +21,17 @@ from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
+from trading_agent_framework.entities.enums import OrderStatus
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.clock import MarketClock
 from trading_agent_framework.utils.errors import OrderValidationError
+
+logger = logging.getLogger(__name__)
+
+# What a venue may report for an order that will not change again (UNKNOWN is a gap in our mapping, not an outcome).
+_SETTLED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
 
 
 class Broker(ABC):
@@ -69,6 +76,22 @@ class Broker(ABC):
     def get_tracked_order(self, identifier: str) -> Order | None:
         """Look an order up in the tracker by identifier; `None` when it is not tracked."""
         return self.tracker.get_tracked_order(identifier)
+
+    def refresh_order(self, order: Order) -> None:
+        """Take the venue's own status of a tracked order whose stream event may have been lost.
+
+        A final status (filled, canceled, expired, error) is copied onto `order`, which is then untracked so later
+        lookups ask the venue again. An order the venue does not know, or still reports as working, is left alone.
+
+        Raises:
+            BrokerError: the lookup failed; `order` is unchanged and may still be live.
+        """
+        real = self.pull_order(order.identifier)
+        if real is None or real is order or real.status not in _SETTLED:
+            return
+        logger.warning("%s %s is %s at the broker: no event was received", order.side, order.asset.symbol, real.status)
+        order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+        self.tracker.untrack(order)
 
     def news_provider(self) -> NewsProvider | None:
         """This broker's news source, or `None` when it has none (`news_tools` then reports an error)."""
