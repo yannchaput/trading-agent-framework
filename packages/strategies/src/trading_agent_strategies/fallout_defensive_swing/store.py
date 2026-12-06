@@ -4,33 +4,22 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from trading_agent_framework.utils.log import ColorLogger
-from trading_agent_strategies.common.json_state import InvalidState, JsonStateStore
+from trading_agent_strategies.common.json_state import InvalidState, JsonStateStore, parse_decimal
 from trading_agent_strategies.fallout_defensive_swing.rule import Phase, SwingState
 
 STATE_VERSION = 1
-
-
-def _amount(value: Any) -> Decimal:
-    try:
-        amount = Decimal(value)
-    except InvalidOperation as exc:  # an ArithmeticError, which the store does not catch
-        raise InvalidState from exc
-    if not amount.is_finite() or amount <= 0:
-        raise InvalidState
-    return amount
 
 
 def _decode(raw: dict[str, Any]) -> SwingState:
     phase, basis, last_sale = Phase(raw["phase"]), raw["basis"], raw["last_sale_session"]
     state = SwingState(
         phase=phase,
-        basis=None if basis is None else _amount(basis),
-        sale_prices={symbol: _amount(price) for symbol, price in raw["sale_prices"].items()},
+        basis=None if basis is None else parse_decimal(basis, positive=True),
+        sale_prices={symbol: parse_decimal(price, positive=True) for symbol, price in raw["sale_prices"].items()},
         last_sale_session=None if last_sale is None else date.fromisoformat(last_sale),
         selling=raw["selling"],
     )

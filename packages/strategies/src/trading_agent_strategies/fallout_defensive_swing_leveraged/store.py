@@ -4,34 +4,19 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 from trading_agent_framework.utils.log import ColorLogger
-from trading_agent_strategies.common.json_state import InvalidState, JsonStateStore, is_int
+from trading_agent_strategies.common.json_state import InvalidState, JsonStateStore, is_int, parse_decimal
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
 STATE_VERSION = 1
 
 
-def _number(value: Any) -> Decimal:
-    try:
-        number = Decimal(value)
-    except InvalidOperation as exc:  # an ArithmeticError, which the store does not catch
-        raise InvalidState from exc
-    if not number.is_finite() or number < 0:
-        raise InvalidState
-    return number
-
-
 def _price(value: Any) -> Decimal | None:
-    if value is None:
-        return None
-    price = _number(value)
-    if price == 0:
-        raise InvalidState
-    return price
+    return None if value is None else parse_decimal(value, positive=True)
 
 
 def _date(value: Any) -> date | None:
@@ -51,7 +36,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
     sleeve = Sleeve(
         mode=Mode(raw["mode"]),
         held=_text(raw["held"]),
-        quantity=_number(raw["quantity"]),
+        quantity=parse_decimal(raw["quantity"]),
         want=_text(raw["want"]),
         tier=tier,
         entry_price=_price(raw["entry_price"]),

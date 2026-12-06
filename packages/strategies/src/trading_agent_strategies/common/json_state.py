@@ -12,6 +12,7 @@ import math
 import os
 import tempfile
 from collections.abc import Callable, Collection
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,28 @@ def valid_weights(value: Any) -> bool:
 
 class InvalidState(ValueError):
     """Raised by a store's `decode` when the file's content is not a valid state."""
+
+
+def parse_decimal(value: Any, *, positive: bool = False) -> Decimal:
+    """Read an amount back from a state file, where `atomic_write_json` saved it as a string.
+
+    Args:
+        value: The decoded JSON value (a string, or a number).
+        positive: Refuse zero too (a price, not a quantity).
+
+    Returns:
+        A finite `Decimal` that is not negative.
+
+    Raises:
+        InvalidState: It is not a number, or not finite, or negative (or zero when `positive`).
+    """
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:  # an ArithmeticError, which the store does not catch
+        raise InvalidState from exc
+    if not number.is_finite() or number < 0 or (positive and number == 0):
+        raise InvalidState
+    return number
 
 
 class JsonStateStore[S]:

@@ -1,6 +1,7 @@
 import logging
 import os
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from trading_agent_strategies.common.json_state import (
     atomic_write_json,
     is_int,
     is_weight,
+    parse_decimal,
     valid_strings,
     valid_weights,
 )
@@ -144,6 +146,24 @@ def test_validators() -> None:
     assert not is_weight(float("nan")) and not is_weight(1.5) and not is_weight(True) and not is_weight("0.5")
     assert valid_strings(["a"]) and not valid_strings(["a", 1]) and not valid_strings("a")
     assert valid_weights({"A": 0.5}) and not valid_weights({"A": 2}) and not valid_weights({1: 0.5}) and not valid_weights([])
+
+
+@pytest.mark.parametrize(("value", "expected"), [("1.50", Decimal("1.50")), (3, Decimal(3)), ("0", Decimal(0)), (Decimal("0.01"), Decimal("0.01"))])
+def test_parse_decimal_reads_what_atomic_write_json_saves(value: Any, expected: Decimal) -> None:
+    assert parse_decimal(value) == expected
+
+
+@pytest.mark.parametrize("value", ["abc", "", "NaN", "Infinity", "-Infinity", "-0.01", -1])
+def test_parse_decimal_rejects_what_is_not_a_finite_amount(value: Any) -> None:
+    with pytest.raises(InvalidState):
+        parse_decimal(value)
+
+
+def test_parse_decimal_can_refuse_zero_too() -> None:
+    assert parse_decimal("0.01", positive=True) == Decimal("0.01")
+    for value in ("0", "0.00", "-1"):
+        with pytest.raises(InvalidState):
+            parse_decimal(value, positive=True)
 
 
 def test_run_log_callable_path(tmp_path: Path) -> None:
