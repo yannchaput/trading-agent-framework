@@ -107,8 +107,8 @@ What the data says:
 
 ## Outcome
 
-- Defaults: `stop_atr` 1.5 and `adx_x3` 101 (3x funds off) in `e237657f`. `di_filter` and `recovery_reentry` were
-  removed (`c4be05d1`, `bca090a6`); their code stays in history (`54a83b97`, `e43f775b`).
+- Defaults: `stop_atr` 1.5 and `adx_x3` 101 (3x funds off) in `e08f304e`. `di_filter` and `recovery_reentry` were
+  removed (`7af9e28d`, `d331cf84`); their code stays in history (`e0ba6a92`, `e31b890d`).
 - Caveats: the 1.5 width was picked after seeing the 10-year window, and 2016-2026 contains 2025-2026, so no untouched
   window is left for these two values. The 2-year return falls from +50.4% to +33.1%: that is the price of the wider stop.
   Over 10 years the strategy beats SPY by 34 points and 3.8 points of drop, but still trails QQQ (+645%).
