@@ -101,6 +101,7 @@
 ### Citadel Pod Sector
 
 [ ] Challenge the sell of an ETF to fund another one or to trim when the P&L is negative
+[ ] Test the same strategy with leveraged and inverse ETFs
 [x] ~~Simplify Langgraph code (cf Ray Dalio)~~
 [x] ~~Log the AgentRunResult~~
 [x] ~~Run the fist baseline (on 1 month)~~
