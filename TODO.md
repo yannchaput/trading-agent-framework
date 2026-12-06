@@ -22,9 +22,9 @@
 
 ## BUGS & Refactoring
 
-[x] Move order refresh and error wrapping into the broker layer: `fallout_defensive_swing_leveraged` re-reads lost order events itself, and `AlpacaBroker.pull_order` lets raw SDK errors escape (its strategy catches `Exception`)
-[x] Let the framework preload daily bars for minute backtests (e.g. a `daily_assets` argument of `run_backtesting`) instead of `_preload_daily_bars` in `fallout_defensive_swing_leveraged`
-[x] Share the order-log hooks (`common/order_logging.OrderLoggingStrategy`) and the Decimal state validator (`common/json_state.py`) between the two fallout strategies
+[x] ~~Move order refresh and error wrapping into the broker layer: `fallout_defensive_swing_leveraged` re-reads lost order events itself, and `AlpacaBroker.pull_order` lets raw SDK errors escape (its strategy catches `Exception`)~~
+[x] ~~Let the framework preload daily bars for minute backtests (e.g. a `daily_assets` argument of `run_backtesting`) instead of `_preload_daily_bars` in `fallout_defensive_swing_leveraged`~~
+[x] ~~Share the order-log hooks (`common/order_logging.OrderLoggingStrategy`) and the Decimal state validator (`common/json_state.py`) between the two fallout strategies~~
 [ ] Update tools comments with parameters + check if tool annotation is recommended
 [ ] Leverage Langchain native middleware like "Tool error " or "Tool call" limit
 [x] ~~Review `uv check` errors and fix or silent them~~
@@ -58,14 +58,14 @@
 
 ### Dashboard
 
-[x] Plot the SPY line plot on a side by side view.
-* ~~Add a column for the broker~~
-* ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
-* ~~Add a column with slippage and fees in dashboard~~
-* ~~Track P&L as an indicator and display it in the trade chart. Compute should happen at the dashboard level to track entry point (buy)~~
-* ~~Review  Agent table pivot format to be consistent with all strategies~~
-* ~~Dashboard: Live/Paper tabs list Alpaca strategies only; add Tastytrade accounts~~
-* ~~Draw SPY daily P&L in the live/paper P&L plot~~
+[x] ~~Plot the SPY line plot on a side by side view.~~
+[x] ~~Add a column for the broker~~
+[x] ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
+[x] ~~Add a column with slippage and fees in dashboard~~
+[x] ~~Track P&L as an indicator and display it in the trade chart. Compute should happen at the dashboard level to track entry point (buy)~~
+[x] ~~Review  Agent table pivot format to be consistent with all strategies~~
+[x] ~~Dashboard: Live/Paper tabs list Alpaca strategies only; add Tastytrade accounts~~
+[x] ~~Draw SPY daily P&L in the live/paper P&L plot~~
 
 ### Ollama
 
@@ -80,41 +80,29 @@
 
 ### Cross sectional momentum
 
-* ~~Add a market regime filter to cross sectional momentum strategy.if bearish -> defensive else cross momentum.~~
-* ~~When a nex position is taken, put a stop order at 1 x ATR (confirm threshold)~~ => Poor results
-* ~~Restrain the number of positions to a hard cap of 20: do not buy if more than 20~~ => Poor results
-* ~~Compute the residual volatility compared to the market (cf chatgpt thread)~~
+[x] ~~Add a market regime filter to cross sectional momentum strategy.if bearish -> defensive else cross momentum.~~
+[x] ~~When a nex position is taken, put a stop order at 1 x ATR (confirm threshold)~~ => Poor results
+[x] ~~Restrain the number of positions to a hard cap of 20: do not buy if more than 20~~ => Poor results
+[x] ~~Compute the residual volatility compared to the market (cf chatgpt thread)~~
 
 ### Bull Bear
 
-From the 2026-11-24 assessment (docs/), ranked by priority:
-
-1. ~~Leakage check, no GPU: split the 5Y and COVID judge-vs-top-10 gap and the bull conviction spread before/after Qwen 3.8's knowledge edge (~2025-04). Edge only before it = memory, not skill.~~ => No sign of memory: no edge in 2020-2023 (COVID, 2022), edge back in 2026 after the cutoff; the 2Y pre/post gap is one bad stretch (2025-05..12). Item 2 still needed for 2024-09..2025-04.
-2. ~~Anonymized replay: `anonymize` flag on the fact sheet (ticker -> "Stock 07", no `company`, keep sector/industry so the model does not guess), judge + bull + bear on ~30 pre-2025 reviews, with a rerun arm. Keep/drop rule fixed first (e.g. keeps >= 70% of the judge-minus-top-10 gap).~~ => NO LEAK DETECTED (2026-11-28, 35 reviews 2024-09..2025-04, news-off run): judge minus top 10 at 20 sessions +1.53% named vs +1.37% anon (gap +0.16%, t 0.55, below rerun noise 0.24%); verdict agreement anon 92% vs rerun 93%. Exact figures kept, so recall from the numbers is not excluded.
-4. ~~Survivorship-free universe: rebuild the point-in-time history with delisted names from EODHD and measure the residual bias on the no-LLM book.~~ => Discarded: the impact of delisted name does not worth the cost of EODHD subscription
-5. ~~Long stress test of the rank-only engine (no LLM, 2005-2026: 2008, 2015-16, 2018 Q4, 2022): worst drawdown of the base book, to know the real risk before live money.~~ => REJECTED against the 40% limit: top 10 by rank 2005-2026, max DD -78.9% at 98% stocks (-64.0% at 70%) vs SPY -55.2%; worst fall 2008-06 to 2011-10, peak regained 2020-07; CAGR 9.3% vs SPY 10.5%. Candidate pool is today's listings only; the effect of the missing dead companies is not measured (item 4). Independent review 2026-11-27: -78.9% holds (its own daily recompute: -78.1%, same dates).
-6. ~~Score variants on the no-LLM book (shared with cross_momentum): vol-scaled or residual momentum, 52-week-high proximity, skip the last month in R(3). Rule fixed first, one untouched holdout window.~~ => NONE KEPT (2026-11-28, `scripts/bull_bear/score_variants.py`, rule: higher CAGR and Sharpe no lower on 2005-2015 and 2016-2026): on the simple weekly top 10, high_52w, residual and r3_skip fail; vol_scaled passes but fails both windows under bull_bear's book rules (CAGR -1.1% vs 0.5%, 27.9% vs 30.7%). Today's score stays.
-7. ~~Average 2-3 bull/bear ratings per stock (majority vote), the one idea left open by the judge-signal study; GPU replay with a rule fixed first.~~
-8. Point-in-time sector: SEC SIC code instead of yfinance's sector of today.
-9. ~~Move the run history out of `bull_bear/CLAUDE.md` (31 KB loaded every session) into `docs/`, keep the rules.~~
-10. ~~Move the order-logging hooks copied in bull_bear and sector_pods to `strategies/common`.~~
-
-* ~~Test with news off~~
-* ~~Refactor bull bear into Langgraph like "pod_sectors"~~
-* ~~Add the "character count" guardrails before submitting a note.~~
-* ~~Merge the trim utilities of common in handoff with the one of bull-bear in "pipeline".~~
-* ~~Verifier si le tools search_memory a ete utilisé et pourquoi, relevance of the answer vs query~~
-* ~~Retest a 1Y backtest with news 'off'~~
-* ~~Bump up research_tool_budget to 5 with news on~~
-* ~~Enable compaction of the state in langchain with middleware~~
-* ~~Enrich logging, specifically the research agent~~
-* ~~Show P&L in the log when a stock is sold~~
+[x] ~~Test with news off~~
+[x] ~~Refactor bull bear into Langgraph like "pod_sectors"~~
+[x] ~~Add the "character count" guardrails before submitting a note.~~
+[x] ~~Merge the trim utilities of common in handoff with the one of bull-bear in "pipeline".~~
+[x] ~~Verifier si le tools search_memory a ete utilisé et pourquoi, relevance of the answer vs query~~
+[x] ~~Retest a 1Y backtest with news 'off'~~
+[x] ~~Bump up research_tool_budget to 5 with news on~~
+[x] ~~Enable compaction of the state in langchain with middleware~~
+[x] ~~Enrich logging, specifically the research agent~~
+[x] ~~Show P&L in the log when a stock is sold~~
 
 ### Citadel Pod Sector
 
-* ~~Simplify Langgraph code (cf Ray Dalio)~~
-* ~~Log the AgentRunResult~~
-* ~~Run the fist baseline (on 1 month)~~
+[x] ~~Simplify Langgraph code (cf Ray Dalio)~~
+[x] ~~Log the AgentRunResult~~
+[x] ~~Run the fist baseline (on 1 month)~~
 
 ### Ray Dalio
 
