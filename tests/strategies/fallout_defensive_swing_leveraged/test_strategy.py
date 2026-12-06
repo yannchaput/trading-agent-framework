@@ -1076,7 +1076,7 @@ def test_a_failed_order_lookup_keeps_the_stop_id_and_sends_nothing(tmp_path: Pat
     broker.unseen = []
 
     def fail(identifier: str) -> Order | None:
-        raise RuntimeError("lookup down")
+        raise BrokerError("lookup down")
 
     monkeypatch.setattr(broker, "pull_order", fail)
     count = len(broker.submitted)

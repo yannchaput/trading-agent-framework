@@ -163,15 +163,17 @@ class AlpacaBroker(Broker):
             raise BrokerError(f"Failed to cancel order {order.identifier}: {exc}") from exc
 
     def pull_order(self, identifier: str) -> Order | None:
-        """Fetch one order from Alpaca by id; `None` when it does not exist."""
+        """Fetch one order from Alpaca by id; `None` when it does not exist.
+
+        Raises:
+            BrokerError: any other failure, including a connection-level one (no HTTP response, so no 404).
+        """
         try:
             response = self._client.get_order_by_id(identifier)
-        except APIError as exc:
-            # status_code is None for a connection-level failure with no
-            # underlying HTTP response -- that's not a 404, so it re-raises too.
-            if exc.status_code == 404:
+        except Exception as exc:
+            if isinstance(exc, APIError) and exc.status_code == 404:
                 return None
-            raise
+            raise BrokerError(f"Failed to fetch order {identifier}: {exc}") from exc
         return orders.parse_broker_order(response, self.strategy_name)
 
     def pull_orders(self, limit: int = 100) -> list[Order]:

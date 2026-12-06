@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 from decimal import Decimal
 
 import pytest
@@ -9,7 +10,7 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import OrderValidationError
+from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
 
 
 def _limit_order() -> Order:
@@ -74,3 +75,55 @@ def test_submit_order_rejects_a_non_positive_size_before_the_broker_sees_it(fiel
 
 def test_news_provider_defaults_to_none() -> None:
     assert FakeBroker(FakeClock(et(2026, 9, 14, 10))).news_provider() is None
+
+
+def _tracked_with_remote(status: OrderStatus) -> tuple[FakeBroker, Order, Order]:
+    """A broker tracking a local order, and the venue's copy of it in `status` with one share filled at 101."""
+    broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)))
+    order = broker.submit_order(_limit_order())
+    remote = dataclasses.replace(order, status=status, filled_quantity=Decimal(1), avg_fill_price=Decimal("101"))
+    broker.remote_orders[order.identifier] = remote
+    return broker, order, remote
+
+
+@pytest.mark.parametrize("status", [OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR])
+def test_refresh_order_copies_a_final_venue_status_and_untracks_the_order(status: OrderStatus) -> None:
+    broker, order, _ = _tracked_with_remote(status)
+
+    broker.refresh_order(order)
+
+    assert (order.status, order.filled_quantity, order.avg_fill_price) == (status, Decimal(1), Decimal("101"))
+    assert broker.get_tracked_order(order.identifier) is None
+
+
+@pytest.mark.parametrize("status", [OrderStatus.NEW, OrderStatus.PARTIAL_FILL, OrderStatus.UNKNOWN])
+def test_refresh_order_leaves_an_order_the_venue_does_not_call_final(status: OrderStatus) -> None:
+    broker, order, _ = _tracked_with_remote(status)
+
+    broker.refresh_order(order)
+
+    assert order.status == OrderStatus.UNPROCESSED and order.filled_quantity == 0
+    assert broker.get_tracked_order(order.identifier) is order
+
+
+def test_refresh_order_leaves_an_order_the_venue_does_not_know() -> None:
+    broker, order, _ = _tracked_with_remote(OrderStatus.FILL)
+    broker.remote_orders.clear()
+
+    broker.refresh_order(order)
+
+    assert order.status == OrderStatus.UNPROCESSED and broker.get_tracked_order(order.identifier) is order
+
+
+def test_refresh_order_lets_a_failed_lookup_raise_and_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker, order, _ = _tracked_with_remote(OrderStatus.FILL)
+
+    def down(identifier: str) -> Order | None:
+        raise BrokerError("lookup down")
+
+    monkeypatch.setattr(broker, "pull_order", down)
+
+    with pytest.raises(BrokerError, match="lookup down"):
+        broker.refresh_order(order)
+
+    assert order.status == OrderStatus.UNPROCESSED and broker.get_tracked_order(order.identifier) is order

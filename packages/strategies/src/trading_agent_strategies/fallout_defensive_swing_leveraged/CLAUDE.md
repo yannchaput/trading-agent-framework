@@ -33,7 +33,7 @@
 - No stop while a switch sale keeps failing (the sleeve holds a fund it no longer wants).
 - A partly filled entry or buy-back is not topped up.
 - A fund split is recognised only for an INVESTED sleeve whose price moved with it, against the price saved when the sleeve was last planned (`seen_price`, else the entry price): after more than a 41% move since then on a 2:1 split, or with no price, the old stop may sell once. `seen_price` is also taken after the split when the account shows the new shares later than the price: a forward split may then sell once, and a reverse split is booked as shares gone with the stop left unscaled.
-- The Alpaca stream does not replay lost order events: stop and buy-back orders of an earlier session, and switch orders of an earlier tick, are re-read over REST. A fill lost on a stop or buy-back placed today is seen only at the next session: a sleeve with such an order is not reconciled.
+- The Alpaca stream does not replay lost order events: stop and buy-back orders of an earlier session, and switch orders of an earlier tick, are re-read over REST (`Broker.refresh_order`). A fill lost on a stop or buy-back placed today is seen only at the next session: a sleeve with such an order is not reconciled.
 - The text matched for a PDT refusal (`_PDT_MARKS`) is not verified against real Alpaca; if it differs, the stop is retried every tick.
 - A backtest's SPY EMA uses about 283 sessions of history (the benchmark's own daily preload wins), live uses 300.
 

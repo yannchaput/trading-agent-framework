@@ -179,7 +179,7 @@ def test_pull_orders_returns_parsed_orders_with_broker_strategy_name() -> None:
 
 
 # Test 77
-def test_pull_order_returns_none_on_404_and_reraises_on_500() -> None:
+def test_pull_order_returns_none_on_404_and_wraps_other_errors_in_broker_error() -> None:
     client = FakeTradingClient()
     broker = AlpacaBroker("momentum", client)
 
@@ -187,8 +187,9 @@ def test_pull_order_returns_none_on_404_and_reraises_on_500() -> None:
     assert broker.pull_order("missing") is None
 
     client.get_order_by_id_raises = make_api_error(500)
-    with pytest.raises(APIError):
+    with pytest.raises(BrokerError, match="broken") as caught:
         broker.pull_order("broken")
+    assert isinstance(caught.value.__cause__, APIError)
 
 
 # Test 78

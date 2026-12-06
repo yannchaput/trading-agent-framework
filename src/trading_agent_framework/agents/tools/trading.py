@@ -104,7 +104,7 @@ def trading_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]: 
         """Cancel a tracked order from an earlier run, by its identifier."""
         try:
             order = strategy.get_order(order_id)
-        except Exception as exc:  # strategy.get_order can fall through to a raw SDK lookup
+        except Exception as exc:  # a failed lookup goes back to the agent as an error, never crashes the tool
             return {"error": f"failed to look up order_id {order_id!r}: {exc}"}
         if order is None:
             return {"error": f"unknown order_id {order_id!r}"}
@@ -153,7 +153,7 @@ def trading_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]: 
         """Look up one order by its identifier."""
         try:
             order = strategy.get_order(order_id)
-        except Exception as exc:  # strategy.get_order can fall through to a raw SDK lookup
+        except Exception as exc:  # a failed lookup goes back to the agent as an error, never crashes the tool
             return {"error": f"failed to look up order_id {order_id!r}: {exc}"}
         return _lean_order(order) if order is not None else {"error": f"unknown order_id {order_id!r}"}
 
