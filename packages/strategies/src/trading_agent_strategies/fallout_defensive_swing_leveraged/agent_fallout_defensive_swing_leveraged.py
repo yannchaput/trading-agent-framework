@@ -85,7 +85,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "ema_length": 100,  # trend filter: the index close above or below its EMA of this many sessions
         "adx_length": 14,  # period of the ADX, which measures trend strength
         "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
-        "adx_x3": 101,  # ADX above this (with the close above the EMA) raises the tier to 3; ADX never passes 100, so the 3x funds are off (30 turns them on)
+        "adx_x3": 101,  # ADX above this (with the close above the EMA) raises the tier to 3; 101 keeps the 3x funds off (ADX tops out at 100), 30 turns them on
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
