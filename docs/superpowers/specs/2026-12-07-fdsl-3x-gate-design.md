@@ -81,6 +81,51 @@ direction gates do not rescue the 3x tier, and every gate lowers the return furt
 met on this period: the shipped setup itself falls -73.9% against SPY's -55.2% (2000-02 and 2008 hit QQQ, which fell
 -83%; with no leverage at all the rule still falls -62.8%). The 3x tier stays off; no strategy code was written.
 
-Not run: the 2016-2026 check and the minute backtests (the plan ends on a selection NO). The engine was checked on
-2016-2026 with the reference only: +299.2% / -28.7% against the real minute run +388.0% / -30.0% (same order, daily
-against minute fills); no gated variant touched that window and its guard file was not written.
+The plan ended there (no 2016-2026 check, no minute backtests). The user then asked for the same table on 2016-2026
+anyway (below), so that window is no longer a clean holdout. The engine check on 2016-2026 with the reference only:
++299.2% / -28.7% against the real minute run +388.0% / -30.0% (same order, daily against minute fills).
+
+## Second look: 2016-2026 (asked for after the selection NO)
+
+Same replay, `window` mode. Bar: reference +299.2%, SPY drop -33.7% (SPY +330.7%, Sharpe 0.84).
+
+| adx_x3 | gates (MACD / ADX rising) | return | worst drop | Sharpe | sessions at 3x |
+|---|---|---|---|---|---|
+| reference (3x off) | | +299.2% | -28.7% | 0.71 | 0 |
+| 25 | none / rising | +213.7% / +243.5% | -33.8% / -31.8% | 0.54 / 0.62 | 1463 / 859 |
+| 25 | MACD / both | +167.0% / +179.2% | -34.8% / -29.7% | 0.53 / 0.56 | 780 / 627 |
+| 30 | none / rising | +292.6% / +284.4% | -31.5% / -30.2% | 0.67 / 0.68 | 770 / 492 |
+| 30 | MACD / both | +259.7% / +238.6% | -30.0% / -29.9% | 0.66 / 0.64 | 435 / 375 |
+| **35** | **none / rising** | **+300.8% / +322.3%** | **-28.2% / -28.4%** | 0.69 / 0.73 | 408 / 276 |
+| 35 | MACD / both | +290.6% / +295.3% | -27.5% / -27.8% | 0.71 / 0.71 | 228 / 217 |
+| 40 | none / rising | +272.0% / +285.4% | -28.1% / -27.6% | 0.68 / 0.71 | 182 / 144 |
+| 40 | MACD / both | +253.2% / +253.2% | -27.8% / -27.8% | 0.68 / 0.68 | 108 / 108 |
+
+Two variants pass this window (`adx_x3` 35, no MACD gate), by +1.6 and +23.1 points over the reference, and both fail
+2000-2015 (+12.8% and -3.8% against +32.5%). **Still NO: no variant passes both periods.** The two windows disagree on
+the rising-ADX gate (it adds 5 to 30 points here and loses 4 to 23 points in 2000-2015).
+
+### Why 3x does not pay (`lessons` mode)
+
+Round trips, gross, adx_x3 30 / 40, no gates (2016-2026; 2000-2015 in brackets):
+
+| fund | trips | avg per trip | stopped | avg stop | 10 sessions after a stop: higher, avg |
+|---|---|---|---|---|---|
+| 2x | 199 / 188 (298 / 259) | +1.22% / +1.75% (+0.33% / +0.64%) | 30% / 31% (27% / 27%) | -4.1% / -3.9% | 66% / 66%, +1.6% / +2.2% |
+| 3x | 72 / 34 (84 / 17) | +0.31% / -2.10% (+0.55% / -0.27%) | 43% / 59% (30% / 53%) | -5.2% / -5.5% | 55% / 40%, -1.3% / -5.7% (80% / 89%, +6.5% / +11.1%) |
+
+- **A 3x entry earns less than a 2x entry** although it carries 1.5x the exposure, and it is stopped more often (43-59%
+  of trips against 30%). ADX above 30-40 marks a trend already stretched, and a daily-reset 3x fund pays for chop.
+  The spread of trip returns was not computed; with 34-72 trips the gap to the 2x trips may be within noise.
+- **Missing the rebound is real in 2000-2015 and false in 2016-2026.** After a 3x stop the fund was higher 10 sessions
+  later 80-89% of the time (+6.5% to +11.1%: bear-market rallies) in 2000-2015, but only 55% and 40% (-1.3%, -5.7%)
+  in 2016-2026, where the stops mostly saved money. 2x stops are higher after 10 sessions in about 60-66% of cases in
+  both periods, as the earlier study found.
+- **A wider stop for 3x does not help.** 3x stop of 1.5 / 2.25 / 3 / 4.5 ATR / none (2x stays 1.5), `adx_x3` 30, 2016-2026:
+  +293 / +231 / +234 / +237 / +170%, drop -32 to -36%; `adx_x3` 40: +272 / +224 / +228 / +228 / +190%. In 2000-2015 the
+  width changes nothing (+0% to +10% at 30, +24% to +29% at 40, all below the reference +32.5%). The 3x stop is already
+  1.5x wider in percent than the 2x one, since an ATR scales with the fund's leverage.
+- **The MACD gate removes earning 3x sessions** and lowers the return in both periods; direction is already given by
+  the close above the EMA100.
+- **The drop that hurts is not the 3x tier's:** with 3x off, the rule falls -73.9% in 2000-2015 (-62.8% unleveraged),
+  because below its EMA it holds the index whenever MACD turns up through bear-market rallies.

@@ -6,7 +6,8 @@ Run:
   uv run python scripts/regime/fdsl_3x_gate_spike.py check    # self-checks on synthetic series (no network)
   uv run python scripts/regime/fdsl_3x_gate_spike.py track    # synthetic 2x/3x funds against the real ones, 2011-2015
   uv run python scripts/regime/fdsl_3x_gate_spike.py select   # 1999 -> 2015: 16 variants + reference, writes the pass guard
-  uv run python scripts/regime/fdsl_3x_gate_spike.py confirm  # 2016 -> 2026, the winner only, once
+  uv run python scripts/regime/fdsl_3x_gate_spike.py window   # 2016 -> 2026, every variant (asked for after the selection NO)
+  uv run python scripts/regime/fdsl_3x_gate_spike.py lessons  # round trips by tier, rebounds after stops, 3x stop width, both periods
 
 The tier decided from bars through session t-1 is held during session t (switches fill at its open).
 """
@@ -123,30 +124,45 @@ def with_atr(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def sleeve(tier: pd.Series, funds: dict[int, pd.DataFrame], cash: pd.Series, stop_atr: float = 1.5) -> pd.Series:
+def sleeve(
+    tier: pd.Series,
+    funds: dict[int, pd.DataFrame],
+    cash: pd.Series,
+    stop_atr: float | dict[int, float] = 1.5,
+    log: list | None = None,
+) -> pd.Series:
     """Equity curve (start 1.0) of one sleeve on daily bars, the rules 3-7 of the strategy.
 
     A tier change switches at the open. The stop sits `stop_atr` x ATR under the entry fill: an open at or under it
     fills at the open, a low at or under it fills at the stop. After a stop, a buy limit at sale x 0.99 from the next
     session while the tier is unchanged. Parked (tier 0) earns the cash return; stopped earns nothing.
+    `stop_atr` may be one width or one per fund tier; `log` collects ("buy", t, tier, price) and ("sell", t, tier, price, reason).
     """
     n = len(tier)
     t_arr = tier.to_numpy()
     open_, low, close, atr = ({k: f[col].to_numpy() for k, f in funds.items()} for col in ("open", "low", "close", "atr"))
     cash_r = cash.to_numpy()
+    width = stop_atr if isinstance(stop_atr, dict) else dict.fromkeys(funds, stop_atr)
     equity = np.empty(n)
+
+    def note(*event) -> None:
+        if log is not None:
+            log.append(event)
+
     value, units, state, held, stop, sale = 1.0, 0.0, "cash", 0, 0.0, 0.0
     for t in range(n):
         want = t_arr[t]
         if state == "inv":
             if want != held:  # switch at the open
                 value, units, state = units * open_[held][t] * (1 - COST), 0.0, "cash"
+                note("sell", t, held, open_[held][t], "switch")
             else:
                 fill = open_[held][t] if open_[held][t] <= stop else stop if low[held][t] <= stop else None
                 if fill is None:
                     value = units * close[held][t]
                 else:
                     value, units, state, sale = units * fill * (1 - COST), 0.0, "stopped", fill
+                    note("sell", t, held, fill, "stop")
                 equity[t] = value
                 continue
         if state == "stopped":
@@ -158,9 +174,11 @@ def sleeve(tier: pd.Series, funds: dict[int, pd.DataFrame], cash: pd.Series, sto
                     equity[t] = value
                     continue
                 price = min(open_[held][t], limit)
-                units, state, stop = value * (1 - COST) / price, "inv", price - stop_atr * atr[held][t]
+                units, state, stop = value * (1 - COST) / price, "inv", price - width[held] * atr[held][t]
+                note("buy", t, held, price)
                 if low[held][t] <= stop:
                     value, units, state, sale = units * stop * (1 - COST), 0.0, "stopped", stop
+                    note("sell", t, held, stop, "stop")
                 else:
                     value = units * close[held][t]
                 equity[t] = value
@@ -169,9 +187,11 @@ def sleeve(tier: pd.Series, funds: dict[int, pd.DataFrame], cash: pd.Series, sto
             value *= 1 + cash_r[t]
         else:
             held, price = want, open_[want][t]
-            units, state, stop = value * (1 - COST) / price, "inv", price - stop_atr * atr[want][t]
+            units, state, stop = value * (1 - COST) / price, "inv", price - width[want] * atr[want][t]
+            note("buy", t, want, price)
             if low[want][t] <= stop:
                 value, units, state, sale = units * stop * (1 - COST), 0.0, "stopped", stop
+                note("sell", t, want, stop, "stop")
             else:
                 value = units * close[want][t]
         equity[t] = value
@@ -188,17 +208,24 @@ def metrics(equity: pd.Series) -> dict[str, float]:
     }
 
 
-def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list[tuple[float, bool, int]]) -> tuple[dict, dict]:
-    """Metrics of each variant (50/50 SPY and QQQ sleeves, each compounding alone) and of SPY buy-and-hold, over start..end.
-
-    Tiers and ATR come from the whole history, then the window is cut, so every window starts with ready indicators.
-    """
-    cash = cash_returns(data)
+def build_sleeves(data: dict[str, pd.DataFrame]) -> dict[str, tuple[pd.DataFrame, dict[int, pd.DataFrame]]]:
+    """Per sleeve: the index bars and its fund bars by tier (1 = the index, 2 and 3 leveraged), each with its ATR."""
     sleeves = {}
     for name, (sym, two, three) in {"spy": ("SPY", "SSO", "UPRO"), "qqq": ("QQQ", "QLD", "TQQQ")}.items():
         base = data[sym]
         funds = {1: base, 2: fund(two, data), 3: fund(three, data)}
         sleeves[name] = (base, {k: with_atr(f.reindex(base.index).ffill()) for k, f in funds.items()})
+    return sleeves
+
+
+def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list[tuple[float, bool, int]], stop3: float = 1.5) -> tuple[dict, dict]:
+    """Metrics of each variant (50/50 SPY and QQQ sleeves, each compounding alone) and of SPY buy-and-hold, over start..end.
+
+    Tiers and ATR come from the whole history, then the window is cut, so every window starts with ready indicators.
+    `stop3` is the stop width (ATRs) of the 3x funds; the others stay at 1.5.
+    """
+    cash = cash_returns(data)
+    sleeves = build_sleeves(data)
     window = slice(start, end)
     rows = {}
     for variant in variants:
@@ -206,19 +233,20 @@ def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list
         for base, funds in sleeves.values():
             tier = tiers(base, *variant).loc[window]
             at_three += int((tier == 3).sum())
-            curves.append(sleeve(tier, {k: f.loc[window] for k, f in funds.items()}, cash.reindex(tier.index).fillna(0.0)))
+            curves.append(sleeve(tier, {k: f.loc[window] for k, f in funds.items()}, cash.reindex(tier.index).fillna(0.0), {1: 1.5, 2: 1.5, 3: stop3}))
         rows[variant] = {**metrics(sum(curves) / len(curves)), "tier3": at_three}
     spy = data["SPY"].close.loc[window]
     return rows, metrics(spy)
 
 
-def select() -> None:
-    """Selection period: print the 16 variants, the reference and SPY; write the pass guard with the winner or say NO."""
-    data = load()
-    grid = [(x3, macd, rising) for x3 in (25, 30, 35, 40) for macd in (False, True) for rising in (0, 5)]
-    rows, spy = evaluate(data, SELECT[0], SELECT[1], [REFERENCE, *grid])
+GRID = [(x3, macd, rising) for x3 in (25, 30, 35, 40) for macd in (False, True) for rising in (0, 5)]
+
+
+def table(data: dict[str, pd.DataFrame], period: tuple[str, str]) -> list[tuple[float, tuple]]:
+    """Print the 16 variants, the reference and SPY over `period` against the bar; return the passing (return, variant)."""
+    rows, spy = evaluate(data, period[0], period[1], [REFERENCE, *GRID])
     ref = rows[REFERENCE]
-    print(f"{SELECT[0]} -> {SELECT[1]}   bar: return > {ref['ret']:+.1%} (reference) and drop no deeper than {spy['dd']:.1%} (SPY)")
+    print(f"{period[0]} -> {period[1]}   bar: return > {ref['ret']:+.1%} (reference) and drop no deeper than {spy['dd']:.1%} (SPY)")
     print(f"{'adx_x3':>7} {'macd':>5} {'rise':>4} {'return':>9} {'drop':>7} {'sharpe':>6} {'tier3':>6}  pass")
     passing = []
     for variant, row in rows.items():
@@ -227,12 +255,75 @@ def select() -> None:
         label = "reference (3x off)" if variant == REFERENCE else f"{variant[0]:>7} {variant[1]!s:>5} {variant[2]:>4}"
         print(f"{label:>18} {row['ret']:>+9.1%} {row['dd']:>7.1%} {row['sharpe']:>6.2f} {row['tier3']:>6}  {'PASS' if ok else ''}")
     print(f"{'SPY buy-and-hold':>18} {spy['ret']:>+9.1%} {spy['dd']:>7.1%} {spy['sharpe']:>6.2f}")
+    return passing
+
+
+def select() -> None:
+    """Selection period: print the table; write the pass guard with the winner or say NO."""
+    passing = table(load(), SELECT)
     if not passing:
         print("NO: no variant passes the bar; the 3x tier stays off")
         return
     winner = max(passing)[1]
     SELECT_PASS.write_text(",".join(str(x) for x in winner) + "\n")
     print(f"winner {winner} -> {SELECT_PASS}")
+
+
+def window() -> None:
+    """The same table on the 2016-2026 period (the user asked for it after the selection NO; not a clean holdout any more)."""
+    passing = table(load(), CONFIRM)
+    print("passing:", [v for _, v in sorted(passing, reverse=True)] or "none")
+
+
+def avg(values: list[float]) -> float:
+    """Mean, NaN when empty."""
+    return float(np.mean(values)) if values else float("nan")
+
+
+def lessons() -> None:
+    """Why 3x helps or hurts: round trips by tier, rebounds after stops, and the 3x stop width, on both periods."""
+    data = load()
+    cash = cash_returns(data)
+    sleeves = build_sleeves(data)
+    for period in (SELECT, CONFIRM):
+        print(f"\n=== {period[0]} -> {period[1]} ===")
+        for variant in [(30, False, 0), (40, False, 0)]:
+            print(f"-- 3x on, adx_x3 {variant[0]}: round trips by fund tier (gross, before costs)")
+            print(f"{'tier':>5} {'trips':>6} {'avg':>8} {'stopped':>8} {'avg stop':>9} {'avg switch':>11} {'10d after stop up':>18} {'10d after stop avg':>19}")
+            events = {2: [], 3: []}
+            for base, funds in sleeves.values():
+                tier = tiers(base, *variant).loc[period[0] : period[1]]
+                window_funds = {k: f.loc[period[0] : period[1]] for k, f in funds.items()}
+                log: list = []
+                sleeve(tier, window_funds, cash.reindex(tier.index).fillna(0.0), log=log)
+                buys: dict[int, float] = {}
+                for event in log:
+                    kind, t, fund_tier, price = event[:4]
+                    if kind == "buy":
+                        buys[fund_tier] = price
+                        continue
+                    closes = window_funds[fund_tier].close.to_numpy()
+                    after = closes[min(t + 10, len(closes) - 1)] / price - 1
+                    events.setdefault(fund_tier, []).append((price / buys[fund_tier] - 1, event[4], after))
+            for fund_tier in (2, 3):
+                trips = events[fund_tier]
+                stops = [r for r, why, _ in trips if why == "stop"]
+                switches = [r for r, why, _ in trips if why == "switch"]
+                after = [a for _, why, a in trips if why == "stop"]
+                print(
+                    f"{fund_tier:>5} {len(trips):>6} {avg([r for r, _, _ in trips]):>+8.2%} {len(stops):>8} {avg(stops):>+9.2%} "
+                    f"{avg(switches):>+11.2%} {np.mean([a > 0 for a in after]) if after else float('nan'):>18.0%} {avg(after):>+19.2%}"
+                )
+        print("-- stop width of the 3x funds (ATRs; 2x stays 1.5), adx_x3 30 and 40, no gates: return / drop")
+        for x3 in (30, 40):
+            cells = []
+            for width in (1.5, 2.25, 3.0, 4.5, 1000.0):
+                rows, spy = evaluate(data, period[0], period[1], [(x3, False, 0)], stop3=width)
+                row = rows[(x3, False, 0)]
+                cells.append(f"{'none' if width == 1000 else width:>5}: {row['ret']:+.0%} / {row['dd']:.0%}")
+            print(f"  adx_x3 {x3}:  " + "   ".join(cells))
+        rows, spy = evaluate(data, period[0], period[1], [REFERENCE])
+        print(f"  reference (3x off): {rows[REFERENCE]['ret']:+.0%} / {rows[REFERENCE]['dd']:.0%}; SPY {spy['ret']:+.0%} / {spy['dd']:.0%}")
 
 
 def track() -> None:
@@ -283,6 +374,11 @@ def check() -> None:
     assert np.isclose(eq.iloc[5], eq.iloc[3] * (1 - c) / 94.05 * 96)  # bought back at the limit 94.05, stop 91.05 not touched
     touch = bars([100, 100, 100, 99, 98, 98, 98, 98], [99, 99, 99, 96, 97, 97, 97, 97], [100, 100, 100, 98, 98, 98, 98, 98])
     assert np.isclose(sleeve(ones, {1: touch}, nocash).iloc[3], (1 - c) ** 2 * 0.97)  # touch: sold at the stop 97
+    # a wider stop for one tier is not touched where the default one is; the log lists the buys and the sells
+    assert np.isclose(sleeve(ones, {1: touch}, nocash, {1: 3.0}).iloc[3], (1 - c) * 0.98)
+    events: list = []
+    sleeve(ones, {1: touch}, nocash, log=events)
+    assert events == [("buy", 0, 1, 100.0), ("sell", 3, 1, 97.0, "stop")]
     # look-ahead: the last bar changes nothing in the last tier; and a gate can only remove tier-3 sessions
     rng = np.random.default_rng(1)
     walk = 100 * np.cumprod(1 + rng.normal(0.0008, 0.01, 400))
@@ -307,6 +403,10 @@ def main() -> None:
         return track()
     if mode == "select":
         return select()
+    if mode == "window":
+        return window()
+    if mode == "lessons":
+        return lessons()
     sys.exit(f"unknown mode {mode!r}")
 
 
