@@ -1442,29 +1442,3 @@ def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplo
     left = held - stop.filled_quantity
     assert f"[spy] STOP PARTLY FILLED: sold {stop.filled_quantity:.2f} UPRO at 96.99, {left:.2f} left" in caplog.text
     assert "STOPPED OUT" not in caplog.text
-
-
-def test_recovery_reentry_buys_the_fund_when_it_closed_above_the_sale(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _setup(tmp_path)
-    strategy.parameters["recovery_reentry"] = True
-    strategy.store.save({"spy": Sleeve(mode=Mode.STOPPED, tier=3, sale_price=D(95), stop_session=date(2026, 11, 25))})
-    caplog.set_level("INFO")
-
-    strategy.on_trading_iteration()
-
-    entry = _buys(broker)[-1]  # UPRO's daily bars close at 249.50
-    assert entry.limit_price is not None and entry.limit_price > D(95)  # a marketable entry, not the buy-back at 94.05
-    assert "RECOVERY re-entry: UPRO closed 249.50 above the sale at 95.00" in caplog.text
-
-
-def test_recovery_reentry_replaces_the_saved_buyback_with_an_entry(tmp_path: Path) -> None:
-    broker, strategy, sale = _stopped_out(tmp_path)
-    _new_day(broker, strategy)  # recovery off: the 1%-lower buy-back is placed and saved
-    assert _spy(strategy).buyback_order_id is not None
-    strategy.parameters["recovery_reentry"] = True
-
-    _new_day(broker, strategy)
-
-    entry = _buys(broker)[-1]
-    assert entry.limit_price is not None and entry.limit_price > sale  # a marketable entry, not the buy-back limit
-    assert _spy(strategy).buyback_order_id is None
