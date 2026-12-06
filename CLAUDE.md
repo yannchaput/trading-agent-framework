@@ -26,20 +26,7 @@ uv run ruff check                         # lint (gate: zero errors)
 uv run ruff format --check                # formatting check
 uv run pyright                            # type check
 uv run interrogate -v                     # docstring coverage of src/ (gate: >= 80%)
-uv run python scripts/tests/smoke_alpaca_orders.py     # manual paper-trading smoke test: broker orders
-uv run python scripts/tests/smoke_alpaca_fractional_limit_stop.py  # manual paper-trading smoke test: Alpaca takes fractional DAY limit and stop orders (places paper orders)
-uv run python scripts/tests/smoke_strategy_paper.py    # manual paper-trading smoke test: strategy lifecycle
-uv run python scripts/tests/smoke_alpaca_data.py       # manual paper-account smoke test: market data + indicators (read-only)
-uv run python scripts/tests/smoke_quality_screen.py    # manual smoke test: fundamentals quality screen against real SEC + Yahoo (read-only)
-uv run python scripts/tests/smoke_traded_prices.py    # manual smoke test: Yahoo traded close/volume and the rebuilt adjusted bars (read-only)
-uv run python scripts/tests/smoke_regime_backtest.py    # manual smoke test: a Yahoo backtest's Regime line equals the regime CLI recompute on every session (real Yahoo; temp output root; read-only for the repo)
-uv run python scripts/tests/smoke_earnings_events.py    # manual smoke test: earnings_drift events + Benzinga surprises against real SEC + Alpaca news (read-only)
-uv run python scripts/tests/smoke_insider_trades.py    # manual smoke test: insider_trades Form 4 filings (AAPL, JPM) against real SEC: raw XML, parsed trades, labels (read-only; fills cache/sec)
-uv run python scripts/tests/smoke_congress_trades.py    # manual smoke test: congress_trades against the real House Clerk (yearly report + PTRs -> holdings, tiers, baseline weights; read-only; needs CONGRESS_USER_AGENT)
-uv run python scripts/tests/smoke_ibkr_account.py      # manual paper IB Gateway smoke test: account (read-only)
-uv run python scripts/tests/smoke_ibkr_orders.py       # manual paper IB Gateway smoke test: orders
-uv run python scripts/tests/smoke_tastytrade_account.py  # manual Tastytrade sandbox smoke test: account (read-only)
-uv run python scripts/tests/smoke_tastytrade_orders.py   # manual Tastytrade sandbox smoke test: orders and the account streamer
+uv run python scripts/tests/smoke_<name>.py   # manual smoke tests against real paper/sandbox/read-only accounts (ls scripts/tests/); never part of pytest
 ```
 
 Requires Python 3.14 (`.python-version`). Package manager is `uv`, not pip/poetry.
@@ -79,11 +66,8 @@ The concrete strategies are a separate, optional distribution, a uv workspace me
 - The automated test suite **never touches the network**. Scripts in `scripts/tests/` are intentionally excluded from `tests/` and run by hand against real paper-trading credentials.
 - `tests/conftest.py` resets package logging after every test; `setup_strategy_logging` disables propagation, which would otherwise starve other tests' `caplog`.
 - Env file resolution and naming conventions (`env/.env.{strategy}.{mode}`) are documented in `README.md` -- read that before adding new env-dependent config rather than re-deriving it here.
-- **No data tool may use wall-clock time.** A backtest's no-look-ahead guarantee (`backtesting/data/base.py`) holds only as far as the chokepoint it controls -- `BacktestDataSource.bars()`. Any other source of "now" inside a data-fetching tool (news, SEC fundamentals, a future screener) must take its cutoff from `strategy.clock.now()`, exactly as `MemoryStore` already takes `now=self.clock.now`, or it silently leaks future information into a backtest.
+- **No data tool may use wall-clock time.** A backtest's no-look-ahead guarantee (`backtesting/data/base.py`) holds only as far as the chokepoint it controls -- `BacktestDataSource.bars()`. Any other source of "now" inside a data-fetching tool (news, SEC fundamentals, a future screener) must take its cutoff from `strategy.clock.now()`, exactly as `MemoryStore` already takes `now=self.clock.now`, or it silently leaks future information into a backtest. This covers the research agent tools too (`agents/CLAUDE.md`).
 - **Credential groups never fall back.** `ALPACA_API_*` (Alpaca trading), `ALPACA_DATA_*` (market data and calendar for every broker, and `AlpacaBacktestData`), `ALPACA_NEWS_*` (the news tool), `TASTYTRADE_*` (Tastytrade trading). `ALPACA_IS_PAPER` is rejected (renamed `BROKER_API_IS_PAPER`).
-- **Every strategy gets a market regime by default, and nothing trades on it.** The executor refreshes it once per session (`strategy.regime`: 1 bullish / 0 neutral / -1 bearish, `None` without enough history), from Yahoo's SPY, VIX and VIX3M closes in every mode (a 4-condition stress score, no look-ahead), plus a fast early warning, `strategy.market_fall`. Using it to size or gate a strategy is a new design decision. Details and the warmup floor: `core/CLAUDE.md`.
-- **Every buy passes one budget check in `Strategy.submit_order`**, sized by `Strategy.spendable_cash()` (min of buying power and cash after open orders, less a fixed 2% `BUY_BUFFER` of the book); over it raises `InsufficientFundsError` with `max_quantity`. Strategies size with `spendable_cash()`, never their own cash formula. Details: `core/CLAUDE.md`.
-- **Research agent tools (news/macro/fundamentals) gate on `strategy.clock.now()`**, the same rule as the data tools above, never the price-bar chokepoint. Details: `agents/CLAUDE.md`.
 
 ## Development workflow
 
