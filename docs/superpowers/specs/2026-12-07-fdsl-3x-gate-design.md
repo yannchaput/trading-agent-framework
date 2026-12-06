@@ -54,3 +54,33 @@ SPY's (-33.8%). A variant failing any of these is a NO: the 3x tier stays off an
   replay (shown as small in the Tastytrade/Alpaca comparison), fund expense ratios in the synthetic series.
 - Daily data source: Yahoo (`^`-free tickers SPY, QQQ, SSO, QLD, UPRO, TQQQ, SHV), the source the other spikes use.
 - Non-goals: tuning EMA/MACD lengths, the stop width, or gating the 2x tier.
+
+## Results (2026-12-07)
+
+Daily replay, `scripts/regime/fdsl_3x_gate_spike.py select`, 2000-01-03 .. 2015-12-31 (50/50 SPY and QQQ sleeves, 1.5 ATR
+stop, buy-back at sale - 1%, 5 bps a side; funds rebuilt from the index before UPRO/TQQQ/SSO/QLD existed, tracking the
+real funds within 0.8% a year over 2011-2015). Return bar: the reference (3x off) +32.5%; drop bar: SPY -55.2%.
+
+| adx_x3 | MACD gate | ADX rising | return | worst drop | Sharpe | sessions at 3x |
+|---|---|---|---|---|---|---|
+| reference (3x off) | | | +32.5% | -73.9% | 0.19 | 0 |
+| 25 | no / no | | +3.6% / -19.2% | -75.3% / -74.7% | 0.13 / 0.05 | 1495 / 919 |
+| 25 | yes | no / yes | -34.7% / -25.3% | -73.5% / -73.1% | -0.02 / 0.01 | 798 / 672 |
+| 30 | no / no | | +10.1% / -7.7% | -72.5% / -73.3% | 0.13 / 0.08 | 748 / 472 |
+| 30 | yes | no / yes | -23.5% / -22.6% | -71.8% / -71.5% | 0.01 / 0.02 | 390 / 341 |
+| 35 | no / no | | +12.8% / -3.8% | -73.8% / -73.2% | 0.14 / 0.09 | 349 / 230 |
+| 35 | yes | no / yes | -0.3% / +0.3% | -71.7% / -71.4% | 0.10 / 0.10 | 194 / 170 |
+| 40 | no / no | | +27.9% / +24.2% | -73.7% / -73.1% | 0.18 / 0.17 | 122 / 88 |
+| 40 | yes | no / yes | +19.4% / +18.9% | -71.3% / -71.3% | 0.16 / 0.15 | 79 / 70 |
+| SPY buy-and-hold | | | +88.6% | -55.2% | 0.30 | |
+
+(Each "no / yes" cell pair is ADX-rising off / on.)
+
+**Verdict: NO.** No variant beats the reference's return (the best, `adx_x3` 40 without gates, +27.9%), so the
+direction gates do not rescue the 3x tier, and every gate lowers the return further. The drop bar alone also cannot be
+met on this period: the shipped setup itself falls -73.9% against SPY's -55.2% (2000-02 and 2008 hit QQQ, which fell
+-83%; with no leverage at all the rule still falls -62.8%). The 3x tier stays off; no strategy code was written.
+
+Not run: the 2016-2026 check and the minute backtests (the plan ends on a selection NO). The engine was checked on
+2016-2026 with the reference only: +299.2% / -28.7% against the real minute run +388.0% / -30.0% (same order, daily
+against minute fills); no gated variant touched that window and its guard file was not written.
