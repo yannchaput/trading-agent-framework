@@ -8,6 +8,7 @@ Run:
   uv run python scripts/regime/fdsl_3x_gate_spike.py select   # 1999 -> 2015: 16 variants + reference, writes the pass guard
   uv run python scripts/regime/fdsl_3x_gate_spike.py window   # 2016 -> 2026, every variant (asked for after the selection NO)
   uv run python scripts/regime/fdsl_3x_gate_spike.py lessons  # round trips by tier, rebounds after stops, 3x stop width, both periods
+  uv run python scripts/regime/fdsl_3x_gate_spike.py bear     # below-EMA tier-1 rule in bear rallies: variants and the index per state
 
 The tier decided from bars through session t-1 is held during session t (switches fill at its open).
 """
@@ -89,27 +90,39 @@ def fund(name: str, data: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return splice(synthetic(data[base], k, cash.reindex(data[base].index).fillna(0.0), FEE[k]), data[name])
 
 
-def tiers(index: pd.DataFrame, adx_x3: float, macd_gate: bool, rising: int) -> pd.Series:
-    """Tier (0-3) held during each session, decided from bars through the session before (the rule of `signals.read_tier`).
-
-    Tier 3 needs ADX > `adx_x3`, plus (gates) MACD above its signal and ADX above its value `rising` sessions ago
-    (`rising` 0 = gate off). Indicators not ready read tier 0.
-    """
+def indicators(index: pd.DataFrame) -> pd.DataFrame:
+    """Close above EMA100 (`up`), ADX(14), MACD(12,26,9) line and whether it is above its signal, for each session."""
     import pandas_ta_classic as ta
 
     close = index.close
-    ema = ta.ema(close, length=100)
-    adx = ta.adx(index.high, index.low, close, length=14)["ADX_14"]
     macd = ta.macd(close, fast=12, slow=26, signal=9)
-    up = close > ema
-    macd_up = macd["MACD_12_26_9"] > macd["MACDs_12_26_9"]
+    return pd.DataFrame(
+        {
+            "up": close > ta.ema(close, length=100),
+            "adx": ta.adx(index.high, index.low, close, length=14)["ADX_14"],
+            "macd": macd["MACD_12_26_9"],
+            "macd_up": macd["MACD_12_26_9"] > macd["MACDs_12_26_9"],
+        }
+    )
+
+
+def tiers(index: pd.DataFrame, adx_x3: float, macd_gate: bool, rising: int, below: str = "macd") -> pd.Series:
+    """Tier (0-3) held during each session, decided from bars through the session before (the rule of `signals.read_tier`).
+
+    Tier 3 needs ADX > `adx_x3`, plus (gates) MACD above its signal and ADX above its value `rising` sessions ago
+    (`rising` 0 = gate off). Below the EMA, `below` picks tier 1: "macd" (today: MACD above its signal), "zero" (and the
+    MACD line above zero) or "off" (never). Indicators not ready read tier 0.
+    """
+    ind = indicators(index)
+    up, adx, macd_up = ind.up, ind.adx, ind.macd_up
+    lower = {"macd": macd_up, "zero": macd_up & (ind.macd > 0), "off": pd.Series(False, index=index.index)}[below]
     three = up & (adx > adx_x3)
     if macd_gate:
         three &= macd_up
     if rising:
         three &= adx > adx.shift(rising)
     tier = pd.Series(0, index=index.index)
-    tier[up | macd_up] = 1
+    tier[up | lower] = 1
     tier[up & (adx > 20)] = 2
     tier[three] = 3
     return tier.shift(1).fillna(0).astype(int)
@@ -326,6 +339,50 @@ def lessons() -> None:
         print(f"  reference (3x off): {rows[REFERENCE]['ret']:+.0%} / {rows[REFERENCE]['dd']:.0%}; SPY {spy['ret']:+.0%} / {spy['dd']:.0%}")
 
 
+def bear() -> None:
+    """Below-EMA rule: today's MACD rule against always-cash and MACD-above-zero, then the index in bear rallies.
+
+    Bar (fixed before running): beat today's rule on return with a worst drop no deeper, on both periods.
+    Diagnostic returns are open-to-open (the strategy trades at the open), state read at the previous close.
+    """
+    data = load()
+    rules = {"macd": "A today (MACD up)", "zero": "C MACD up and > 0", "off": "B always cash"}
+    results = {}
+    for period in (SELECT, CONFIRM):
+        rows, spy = evaluate(data, period[0], period[1], [(101, False, 0, rule) for rule in rules])
+        results[period] = {variant[3]: row for variant, row in rows.items()}
+        print(f"\n=== {period[0]} -> {period[1]}  (3x off; SPY {spy['ret']:+.1%} / {spy['dd']:.1%}) ===")
+        for rule, label in rules.items():
+            row = results[period][rule]
+            print(f"  {label:20} {row['ret']:>+9.1%} {row['dd']:>7.1%} {row['sharpe']:>6.2f}")
+    for rule in ("zero", "off"):
+        ok = all(results[p][rule]["ret"] > results[p]["macd"]["ret"] and results[p][rule]["dd"] >= results[p]["macd"]["dd"] for p in (SELECT, CONFIRM))
+        print(f"{rules[rule]}: {'PASS' if ok else 'NO'} (beats today on return with no deeper drop, both periods)")
+    print("\nIndex in each state (open-to-open, state at the previous close): sessions, mean/day, up days, annualised")
+    years: dict[str, pd.DataFrame] = {}
+    for sym in ("SPY", "QQQ"):
+        base = data[sym]
+        state = indicators(base).shift(1)
+        move = base.open.shift(-1) / base.open - 1
+        above, below, rally = state.up.eq(True), state.up.eq(False), state.macd_up.eq(True)
+        masks = {"above EMA": above, "below, MACD up (rally)": below & rally, "below, MACD down": below & state.macd_up.eq(False)}
+        for period in (SELECT, CONFIRM):
+            print(f"  {sym} {period[0][:4]}-{period[1][:4]}")
+            for label, mask in masks.items():
+                r = move[mask].loc[period[0] : period[1]].dropna()
+                yearly = (1 + r).prod() ** (252 / len(r)) - 1
+                print(f"    {label:24} {len(r):>5} {r.mean():>+8.3%} {(r > 0).mean():>6.0%} {yearly:>+8.1%}")
+        frame = pd.DataFrame({k: move.where(m) for k, m in masks.items() if k != "above EMA"}).loc[SELECT[0] : CONFIRM[1]]
+        years[sym] = frame.groupby(frame.index.year).agg(lambda col: (1 + col.dropna()).prod() - 1)
+        counts = frame.notna().groupby(frame.index.year).sum()
+        years[sym] = years[sym].where(counts.sum(axis=1) >= 40)
+    print("\nPer year, years with 40+ sessions below the EMA: index return compounded over rally / MACD-down sessions")
+    both = pd.concat(years, axis=1).dropna(how="all")
+    for year, row in both.iterrows():
+        cells = "   ".join(f"{sym} {row[(sym, 'below, MACD up (rally)')]:>+7.1%} / {row[(sym, 'below, MACD down')]:>+7.1%}" for sym in years)
+        print(f"  {year}  {cells}")
+
+
 def track() -> None:
     """Print, per real fund and year 2011-2015, the log-return gap of the synthetic fund minus the real one."""
     data = load()
@@ -391,6 +448,13 @@ def check() -> None:
     gated = tiers(long_index, 25, True, 5)
     assert ((gated == 3) <= (base == 3)).all() and (base == 3).sum() > (gated == 3).sum() > 0
     assert (tiers(long_index.iloc[:40], 25, True, 5) < 3).all()  # indicators not ready: no exception, no tier 3
+    # below the EMA: "off" never holds the index, "zero" holds it in fewer rallies than today's rule
+    bears = np.r_[rng.normal(0.002, 0.012, 200), rng.normal(-0.004, 0.02, 150), rng.normal(0.0, 0.03, 150)]
+    path = 100 * np.cumprod(1 + bears)
+    bear_index = pd.DataFrame({"open": path, "high": path * 1.005, "low": path * 0.995, "close": path}, index=pd.bdate_range("2018-01-01", periods=500))
+    held = {rule: tiers(bear_index, 101, False, 0, rule) >= 1 for rule in ("macd", "zero", "off")}
+    assert (held["off"] <= held["zero"]).all() and (held["zero"] <= held["macd"]).all()
+    assert held["off"].sum() < held["zero"].sum() < held["macd"].sum()
     print("self-check OK")
 
 
@@ -407,6 +471,8 @@ def main() -> None:
         return window()
     if mode == "lessons":
         return lessons()
+    if mode == "bear":
+        return bear()
     sys.exit(f"unknown mode {mode!r}")
 
 

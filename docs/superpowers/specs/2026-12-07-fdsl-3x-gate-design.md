@@ -129,3 +129,34 @@ Round trips, gross, adx_x3 30 / 40, no gates (2016-2026; 2000-2015 in brackets):
   the close above the EMA100.
 - **The drop that hurts is not the 3x tier's:** with 3x off, the rule falls -73.9% in 2000-2015 (-62.8% unleveraged),
   because below its EMA it holds the index whenever MACD turns up through bear-market rallies.
+
+## Third look: the below-EMA tier-1 rule in bear rallies (`bear` mode)
+
+Asked after the lessons above. Today, below the EMA100 a sleeve holds the index (tier 1) when MACD is above its signal,
+else parks. Variants (3x off, 2x tier unchanged): **A** today, **B** always cash below the EMA, **C** index only when MACD
+is above its signal *and* above zero. Bar, fixed before running: beat A on return with a drop no deeper, on both periods.
+
+| below-EMA rule | 2000-2015: return, drop, Sharpe | 2016-2026: return, drop, Sharpe |
+|---|---|---|
+| A today (MACD up) | +32.5%, -73.9%, 0.19 | +299.2%, -28.7%, 0.71 |
+| C MACD up and > 0 | +117.1%, -60.4%, 0.35 | +267.5%, -31.1%, 0.70 |
+| B always cash | +92.6%, -61.1%, 0.31 | +261.8%, -32.1%, 0.70 |
+| SPY buy-and-hold | +88.6%, -55.2%, 0.30 | +330.7%, -33.7%, 0.84 |
+
+**Verdict: NO for B and C** (both win 2000-2015 by a wide margin, both lose 2016-2026 on return and drop).
+
+The index in each state (open-to-open, state at the previous close), annualised over those sessions:
+
+| | SPY 2000-15 | SPY 2016-26 | QQQ 2000-15 | QQQ 2016-26 |
+|---|---|---|---|---|
+| above EMA | +4.7% (2700) | +13.6% (2222) | +8.1% (2638) | +15.2% (2170) |
+| below, MACD up (rally) | +7.7% (511) | +35.6% (199) | **-25.1%** (566) | +0.3% (207) |
+| below, MACD down | -1.3% (814) | +8.8% (325) | +1.8% (821) | **+56.3%** (369) |
+
+- **Bear rallies lose only in QQQ's slow bears:** QQQ rally sessions compounded -39.7% in 2000, -20.4% in 2002,
+  -15.5% in 2008. SPY rally sessions earned in both periods (2020 alone +16.2%).
+- **In 2016-2026 the rallies are the rebound:** dropping them (B, C) costs 32-38 points and deepens the drop. Same pattern
+  as the 3x stop: what protects in a slow bear (2000-02, 2008) costs in a V-shaped one (2020, 2025).
+- **Cash below the EMA does not fix 2000-2015 alone:** B still falls -61.1%, deeper than SPY; the rest of the loss is
+  taken above the EMA (2x funds in rallies that cross the EMA100).
+- A few episodes drive every gap (QQQ 2000/2002/2008, SPY 2020); the per-session means are noisy (a few hundred sessions each).
