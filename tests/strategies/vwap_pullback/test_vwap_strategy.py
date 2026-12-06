@@ -14,6 +14,7 @@ from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
+from trading_agent_framework.entities.asset import Asset
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 from trading_agent_strategies.vwap_pullback.session import SessionState
 from trading_agent_strategies.vwap_pullback.setups import Setup, SetupState
@@ -151,6 +152,7 @@ def test_run_backtesting_reads_minute_bars_year_by_year(tmp_path: Path, monkeypa
     assert isinstance(source, partial)
     assert source.func is YearChunkedData and source.keywords == {"inner": AlpacaBacktestData}
     assert captured["timestep"] == "minute"
+    assert captured["daily_assets"] == [Asset("AAA")]  # the universe's daily bars come from the framework, once, before the run
 
 
 def test_run_backtesting_charges_5_bps_of_slippage_by_default() -> None:

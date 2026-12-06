@@ -19,6 +19,7 @@ from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
+from trading_agent_framework.core.strategy import DAILY_WARMUP_FLOOR
 from trading_agent_framework.entities import AccountBalances, Asset, Order, OrderEvent, OrderSide, OrderStatus, OrderType, Position, PositionSide, Quote, TimeInForce
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
@@ -507,6 +508,7 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert (seen["data_source"].func, seen["data_source"].keywords) == (YearChunkedData, {"inner": AlpacaBacktestData})
     assert seen["fees"] is strategy.fees and "warmup_trading_days" not in seen
     assert "warmup_trading_days" not in strategy.parameters  # the daily preload is the only warm-up
+    assert set(seen["daily_assets"]) == {Asset(s) for s in ("SPY", "SSO", "UPRO", "QQQ", "QLD", "TQQQ")}  # both signals and every fund
     assert strategy.resolved_window() == (et(2025, 1, 6), et(2026, 12, 4))
     assert strategy.parameters["budget"] == 10000 and strategy.parameters["weight"] == D("0.49")
 
@@ -549,7 +551,7 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
     sleeves = strategy.store.load()
     assert {name: (s.mode, s.held) for name, s in sleeves.items()} == {"spy": (Mode.INVESTED, "UPRO"), "qqq": (Mode.INVESTED, "TQQQ")}
     assert all(s.quantity > 0 and s.stop_price is not None for s in sleeves.values())
-    assert len(strategy._daily_frame("QQQ")) == 300
+    assert len(strategy._daily_frame("QQQ")) == len(strategy._daily_frame("SPY")) >= DAILY_WARMUP_FLOOR  # a fund gets what the benchmark gets
 
 
 # --- stops, buy-backs and reconciliation ---------------------------------------------------

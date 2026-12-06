@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, time
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from functools import partial
 from typing import Any
@@ -108,7 +108,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         """
         super().__init__(broker, mode=mode, **kwargs)
         self.fees = fees if fees is not None else TradingFeeFactory.from_env()
-        self._daily_window: tuple[datetime, datetime] | None = None  # backtests: what to preload daily bars over
         self._frames: dict[str, pd.DataFrame] = {}  # this session's daily bars by symbol
         self._frames_session: date | None = None
         self._warned: set[str] = set()  # symbols already warned about this session
@@ -131,7 +130,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self.sleeptime = "1M"
         self.iteration_start_time = time(9, 31)
         self.store = StateStore(self.state_file(), log=self._log, fresh=self.is_backtesting)
-        self._preload_daily_bars()
 
     def on_trading_iteration(self) -> None:
         """One tick: record the finished orders, reconcile with the account, then act on each sleeve.
@@ -789,26 +787,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     # --- backtesting ---------------------------------------------------------------------
 
-    def _preload_daily_bars(self) -> None:
-        """Backtests only: load the signals' and funds' daily bars from before the start.
-
-        A minute backtest's data source begins at the backtest start, so a daily read there would have no history.
-        """
-        from trading_agent_framework.backtesting.broker import BacktestBroker
-
-        if self._daily_window is None or not isinstance(self.broker, BacktestBroker):
-            return
-        sleeves = self.parameters["sleeves"].values()
-        symbols = dict.fromkeys(symbol for sleeve in sleeves for symbol in (sleeve["signal"], *sleeve["funds"].values()))
-        self.broker.preload_bars([Asset(symbol) for symbol in symbols], *self._daily_window, "day")
-
     def run_backtesting(self, **overrides: Any):
         """Backtest over the class `parameters` window (or `start`/`end`) on Alpaca minute bars."""
-        from trading_agent_framework.backtesting.warmup import warmup_calendar_days
-
-        start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
-        self._daily_window = (start - timedelta(days=warmup_calendar_days(DAILY_BARS)), end)
+        sleeves = self.parameters["sleeves"].values()
+        symbols = dict.fromkeys(symbol for sleeve in sleeves for symbol in (sleeve["signal"], *sleeve["funds"].values()))
         defaults: dict[str, Any] = dict(
+            daily_assets=[Asset(symbol) for symbol in symbols],  # the signals' and funds' daily history, from before the start
             # minute bars one year at a time (the window is two years); daily bars come from the whole window
             data_source=partial(YearChunkedData, inner=AlpacaBacktestData),
             timestep="minute",

@@ -61,9 +61,13 @@ logger = logging.getLogger(__name__)
 
 Number = Decimal | int | float | str
 
-# Minimum warmup of a daily backtest, in sessions (and the window of the benchmark's daily preload in other
-# timesteps). The regime no longer needs it (it reads Yahoo SPY/VIX/VIX3M on its own), but strategies (for example
-# earnings_drift's recorded 283) and the runner's daily benchmark read rely on it; removing it is a separate decision.
+# Minimum warmup of a daily backtest, in sessions (and the window of the daily preload of the benchmark and of
+# `daily_assets` in other timesteps). The regime no longer needs it (it reads Yahoo SPY/VIX/VIX3M on its own), but
+# strategies (for example earnings_drift's recorded 283) and the runner's daily benchmark read rely on it; removing it
+# is a separate decision.
+# One fixed length, not a per-call parameter: a data source keeps one daily frame per asset and `load()` skips an asset
+# it already holds, so the first load fixes the history every later read sees (the benchmark is loaded first). One
+# window per run gives every asset the same history, and a stable `CachedDataSource` file name for the same start/end.
 DAILY_WARMUP_FLOOR = 283
 
 _FINAL_STATUSES = frozenset(OrderStatus) - ACTIVE_ORDER_STATUSES
@@ -722,6 +726,7 @@ class Strategy:
         budget: Number | None = None,
         data_source: BacktestDataSource | Callable[[datetime, datetime], BacktestDataSource] | None = None,
         preload_assets: Sequence[Asset] = (),
+        daily_assets: Sequence[Asset] = (),
         benchmark: str | None = None,
         timestep: str = "day",
         fees: TradingFeeFactory | None = None,
@@ -759,6 +764,10 @@ class Strategy:
                 `load(...)` call `run_backtest` already makes -- avoids a strategy
                 having to construct and preload its own data source just to avoid
                 the per-ticker lazy-fetch path.
+            daily_assets: assets whose daily bars the strategy reads, with as much history before `start` as the
+                benchmark gets (`DAILY_WARMUP_FLOOR` sessions). A minute run loads them with the benchmark in one daily
+                `load(...)` (its data source otherwise begins at `start`, so a daily read would have no history); a daily
+                run adds them to `preload_assets`. Only for symbols known up front: one picked per session is read lazily.
             benchmark: symbol to use for the backtest's benchmark performance (e.g SPY)
             timestep: "minute" or "day" bars for the backtest
             fees: the broker fee model (`brokers/fees.py`) charged on every fill -- different
@@ -804,9 +813,12 @@ class Strategy:
             resolved_source = data_source
         else:
             resolved_source = data_source(warmup_start, resolved_end)
-        if timestep != "day":
+        if timestep == "day":
+            preload_assets = [*preload_assets, *daily_assets]
+        else:
             floor_start = resolved_start - timedelta(days=warmup_calendar_days(DAILY_WARMUP_FLOOR))
-            resolved_source.load([Asset(resolved_benchmark)], floor_start, resolved_end, "day")
+            daily = dict.fromkeys([Asset(resolved_benchmark), *daily_assets])  # the benchmark once, in order
+            resolved_source.load(list(daily), floor_start, resolved_end, "day")
         return run_backtest(
             self,
             start=resolved_start,
