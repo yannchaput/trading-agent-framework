@@ -18,6 +18,7 @@ THEME_CSS = """
 .metric-card .value {
     font-size: 1.4rem; font-weight: 600; color: #d1d4dc;
 }
+.metric-card .spy { font-size: 0.7rem; font-style: italic; color: #8a8f98; }
 .metric-card .value.positive { color: #22c55e; }
 .metric-card .value.negative { color: #ef4444; }
 .strategy-badge {
