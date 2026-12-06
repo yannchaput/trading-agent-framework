@@ -22,18 +22,22 @@
 
 ## BUGS & Refactoring
 
-[ ] Move order refresh and error wrapping into the broker layer: `fallout_defensive_swing_leveraged` re-reads lost order events itself, and `AlpacaBroker.pull_order` lets raw SDK errors escape (its strategy catches `Exception`)
-[ ] Let the framework preload daily bars for minute backtests (e.g. a `daily_assets` argument of `run_backtesting`) instead of `_preload_daily_bars` in `fallout_defensive_swing_leveraged`
-[ ] Share the order-log hooks (`common/order_logging.OrderLoggingStrategy`) and the Decimal state validator (`common/json_state.py`) between the two fallout strategies
+[x] Move order refresh and error wrapping into the broker layer: `fallout_defensive_swing_leveraged` re-reads lost order events itself, and `AlpacaBroker.pull_order` lets raw SDK errors escape (its strategy catches `Exception`)
+[x] Let the framework preload daily bars for minute backtests (e.g. a `daily_assets` argument of `run_backtesting`) instead of `_preload_daily_bars` in `fallout_defensive_swing_leveraged`
+[x] Share the order-log hooks (`common/order_logging.OrderLoggingStrategy`) and the Decimal state validator (`common/json_state.py`) between the two fallout strategies
 [ ] Update tools comments with parameters + check if tool annotation is recommended
 [ ] Leverage Langchain native middleware like "Tool error " or "Tool call" limit
 [x] ~~Review `uv check` errors and fix or silent them~~
 [x] ~~Replace every instance variable `self.` with `self.vars` to avoid namespace collisions~~
 
+## Evolutions
+[ ] [fast_decision_topstepx](https://lumibot.lumiwealth.com/agents_example_fast_decision_topstepx_futures_bot.html)
+[ ] Pick undone strategies from lumibot
+
 
 ## Skills
 
-[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles)
+[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works.
 [ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
 [ ] Wait-what (mattpockock)
@@ -54,7 +58,7 @@
 
 ### Dashboard
 
-* Plot the SPY line plot on a side by side view.
+[x] Plot the SPY line plot on a side by side view.
 * ~~Add a column for the broker~~
 * ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
 * ~~Add a column with slippage and fees in dashboard~~
@@ -165,6 +169,8 @@ La suite :
 	1.	Au retour du worker, je relis le code et je lance ruff, pyright et les tests.
 	2.	Je vous propose ensuite de fusionner. Il faudra alors redémarrer les deux stratégies pour charger le nouveau code, avant mardi.
 ```
+
+---
 
 ## Archives
 
