@@ -195,3 +195,33 @@ Bar, fixed before running: beat today on return with a drop no deeper, in both 2
   classic volatility-managed exposure. Its cost is slow bears: -31% to -48% in 2000-2015 against +32.5%.
 - **Lever 3 alone** gains in 2016-2020 (the COVID V) and nearly nothing in 2021-2026; it is also the hardest to build
   (the strategy would have to decide near 15:50 on an intraday price).
+
+## Fifth look: minute backtest of levers 1+2 (never park + 2x under 12% volatility)
+
+`park_below_ema` False and `vol_x2` 0.12 as strategy settings (off by default, tests in `test_signals.py` and
+`test_strategy.py`), decade window 2016-01-04 .. 2026-10-05, run `012853`, against the shipped rule `000937`
+(same window, same code with the defaults). Lever 3 (decide at the close) was not built.
+
+| | baseline `000937` | levers 1+2 `012853` |
+|---|---|---|
+| return | +388.0% | **+409.8%** |
+| CAGR | 15.9% | 16.4% |
+| worst drop | -30.0% | **-24.6%** |
+| Sharpe | 0.82 | **0.93** |
+| Calmar | 0.53 | 0.67 |
+| volatility | 20.7% | 18.1% |
+| correlation with SPY | 0.67 | 0.87 |
+
+By year (return, worst drop inside the year), baseline / new: 2016 +8.4 / +5.4; 2017 +25.9 / +25.5; 2018 +0.7 / -3.2
+(-14.6 / -20.5 drop); 2019 +20.3 / +27.2; **2020 +21.4 / +52.7**; 2021 +23.2 / +11.3; 2022 -26.2 / -20.9; 2023 +48.9 /
++36.6; 2024 +19.8 / +25.6; 2025 +15.3 / +22.9; **2026 +30.1 / +10.4**.
+2016-2020: +100.7% / +148.6%. 2021-2026: **+143.2% / +105.0%**.
+
+- **Passes the plan's minute bar** (return above +388.0%, drop no deeper than -33.8%), but **fails the halves bar of the
+  replay** (beat today in both 2016-2020 and 2021-2026): it loses 38 points in 2021-2026.
+- **The gain is one year:** without 2020 the baseline is ahead (+302% against +234% compounded over the other ten years).
+  In 2020 the volatility cap cut the exposure into the crash and the never-park rule held the index through the V.
+- It lagged in the calm 2016-2018 bull (SPY and QQQ volatility mostly above 12%, so the sleeves stayed at 1x), and in
+  2023 and 2026 (rebounds led by high-volatility tech), and gained in 2019, 2024 and 2025.
+- The daily replay said +131% / +129% for the two halves; the minute run gave +148.6% / +105.0%, so the replay was
+  too kind to 2021-2026 and the lever's edge is a single-year effect.
