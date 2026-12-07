@@ -154,6 +154,7 @@ def test_an_uncounted_money_movement_is_reported_but_the_owners_own_money_is_not
         _movement("Deposit", "558.0"),
         _movement("Withdrawal", "20.0", "Debit"),
         _movement("Transfer", "5.0"),
+        _movement("Balance Adjustment", "0.007"),
         _movement("Dividend", "1.2"),
         _movement("Withholding", "0.18", "Debit", day="2026-12-01"),
     )
@@ -161,6 +162,17 @@ def test_an_uncounted_money_movement_is_reported_but_the_owners_own_money_is_not
     _, ignored = tastytrade_reader.fetch_transactions(session, ACCOUNT)
 
     assert ignored == ["2026-12-01 Withholding -0.18"]
+
+
+def test_an_end_of_day_row_without_a_value_is_not_a_close_yet() -> None:
+    # Tastytrade lists today's EOD row before the close, with no net-liquidating-value: it must not fail the whole read.
+    session = _session(
+        "balance-snapshots",
+        {"snapshot-date": "2026-11-25", "time-of-day": "EOD", "net-liquidating-value": "100.0"},
+        {"snapshot-date": "2026-11-27", "time-of-day": "EOD"},
+    )
+
+    assert tastytrade_reader.fetch_equity_snapshots(session, ACCOUNT, date(2026, 11, 20), date(2026, 11, 27)) == {date(2026, 11, 25): 100.0}
 
 
 def test_a_current_balance_row_never_replaces_a_close() -> None:
