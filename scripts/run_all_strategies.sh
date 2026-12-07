@@ -7,7 +7,7 @@ set -m
 
 SUBSCRIPT="run_trading_agent.sh"
 # One "<strategy> <mode>" pair per agent; read back with `read -r` below.
-STRATEGIES=("bull_bear live" "fallout_defensive_swing_leveraged paper" "sector_pods paper")
+STRATEGIES=("bull_bear live" "sector_pods live" "fallout_defensive_swing_leveraged paper" "sector_pods paper")
 
 # Timestamped line on stdout, so the interleaved output of parallel agents stays readable.
 log() {
