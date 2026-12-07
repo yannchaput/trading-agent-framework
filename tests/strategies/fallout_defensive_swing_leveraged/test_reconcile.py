@@ -8,7 +8,7 @@ import pytest
 from trading_agent_strategies.fallout_defensive_swing_leveraged.reconcile import differences, is_split
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
 
-FUNDS = {"spy": {"SPY", "SSO", "UPRO"}, "qqq": {"QQQ", "QLD", "TQQQ"}}
+FUNDS = {"spy": {"SPY", "SSO"}, "qqq": {"QQQ", "QLD"}}
 
 
 def _differences(sleeves: dict[str, Sleeve], account: dict[str, D], busy: Set[str] = frozenset(), park_busy: bool = False):
@@ -18,13 +18,13 @@ def _differences(sleeves: dict[str, Sleeve], account: dict[str, D], busy: Set[st
 def test_orders_not_yet_recorded_are_not_compared() -> None:
     sleeves = {"spy": Sleeve(), "qqq": Sleeve()}
 
-    assert _differences(sleeves, {"UPRO": D(1), "SHV": D(2)}, busy={"spy"}, park_busy=True) == []
+    assert _differences(sleeves, {"SSO": D(1), "SHV": D(2)}, busy={"spy"}, park_busy=True) == []
 
 
 @pytest.mark.parametrize(
     ("qqq", "taker"),
     [
-        (Sleeve(want="TQQQ"), "qqq"),  # the only sleeve free to hold them
+        (Sleeve(want="QLD"), "qqq"),  # the only sleeve free to hold them
         (Sleeve(mode=Mode.STOPPED, sale_price=D(1)), None),  # it waits for its buy-back
     ],
 )

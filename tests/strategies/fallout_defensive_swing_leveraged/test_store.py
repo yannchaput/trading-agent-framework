@@ -35,7 +35,7 @@ def _full(mode: Mode, fund: str) -> Sleeve:
     )
 
 
-SAVED = {"spy": _full(Mode.INVESTED, "UPRO"), "qqq": _full(Mode.PARKED, "SHV")}
+SAVED = {"spy": _full(Mode.INVESTED, "SSO"), "qqq": _full(Mode.PARKED, "SHV")}
 
 
 def _store(path: Path, *, fresh: bool = False) -> StateStore:

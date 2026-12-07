@@ -18,7 +18,7 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     stop_crossed,
 )
 
-P = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D("1.0"), buyback_dip=D("0.01"))
+P = SleeveParams(funds={1: "SPY", 2: "SSO"}, park="SHV", stop_atr=D("1.0"), buyback_dip=D("0.01"))
 DAY = date(2026, 3, 2)
 NEXT_DAY = date(2026, 3, 3)
 
@@ -34,8 +34,8 @@ def stopped(invested: Sleeve) -> Sleeve:
 
 
 def test_fresh_sleeve_wants_the_tier_fund():
-    s = plan_session(Sleeve(), 3, DAY, P)
-    assert (s.mode, s.want, s.tier, s.planned_session) == (Mode.FRESH, "UPRO", 3, DAY)
+    s = plan_session(Sleeve(), 2, DAY, P)
+    assert (s.mode, s.want, s.tier, s.planned_session) == (Mode.FRESH, "SSO", 2, DAY)
 
 
 def test_tier_0_wants_the_park_fund():
@@ -43,8 +43,8 @@ def test_tier_0_wants_the_park_fund():
 
 
 def test_tier_change_keeps_an_invested_sleeve_until_the_switch(invested):
-    s = plan_session(invested, 3, NEXT_DAY, P)
-    assert (s.mode, s.held, s.want, s.stop_price) == (Mode.INVESTED, "SSO", "UPRO", D("97.5"))
+    s = plan_session(invested, 1, NEXT_DAY, P)
+    assert (s.mode, s.held, s.want, s.stop_price) == (Mode.INVESTED, "SSO", "SPY", D("97.5"))
 
 
 def test_entry_fill_sets_a_stop_one_atr_under_the_fill(invested):
@@ -94,7 +94,7 @@ def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped, tier, wan
     assert (s.sale_price, s.stop_session, buyback_limit(s, P)) == (None, None, None)
 
 
-@pytest.mark.parametrize(("tier", "want"), [(3, "UPRO"), (0, "SHV")])
+@pytest.mark.parametrize(("tier", "want"), [(1, "SPY"), (0, "SHV")])
 def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested, tier, want):
     s = on_stop_fill(plan_session(invested, tier, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
     assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), want, tier)
@@ -145,5 +145,5 @@ def test_partial_switch_sale_keeps_the_rest(invested):
 
 def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
     partly_sold = on_exit_fill(invested, D("6"))
-    with pytest.raises(ValueError, match="UPRO.*SSO"):
-        on_entry_fill(partly_sold, "UPRO", D("1"), D("80"), D("2"), P)
+    with pytest.raises(ValueError, match="SPY.*SSO"):
+        on_entry_fill(partly_sold, "SPY", D("1"), D("80"), D("2"), P)

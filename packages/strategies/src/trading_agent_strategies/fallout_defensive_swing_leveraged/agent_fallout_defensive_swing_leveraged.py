@@ -1,4 +1,4 @@
-"""fallout_defensive_swing_leveraged: each index sleeve holds a 1x, 2x or 3x ETF by trend strength, or SHV. No LLM.
+"""fallout_defensive_swing_leveraged: each index sleeve holds a 1x or 2x ETF by trend strength, or SHV. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
 with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
@@ -53,7 +53,7 @@ DAILY_BARS = 300  # daily history read for the indicators
 _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
 _PDT_MARKS = ("pattern day", "pdt", "40310100")  # in Alpaca's body of a pattern-day-trader refusal
-_TIER_LABELS = ("weak", "normal", "high", "overperforming")  # by tier, for the log
+_TIER_LABELS = ("weak", "normal", "high")  # by tier, for the log
 
 
 def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
@@ -77,21 +77,18 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     """Index sleeves, each in a leveraged ETF while its index trends up and in the park fund while it does not."""
 
     parameters = {
-        # each sleeve: the index whose daily bars set its tier, and the fund it holds at each tier (1x, 2x, 3x)
+        # each sleeve: the index whose daily bars set its tier, and the fund it holds at each tier (1x, 2x)
         "sleeves": {
-            "spy": {"signal": "SPY", "funds": {1: "SPY", 2: "SSO", 3: "UPRO"}},
-            "qqq": {"signal": "QQQ", "funds": {1: "QQQ", 2: "QLD", 3: "TQQQ"}},
+            "spy": {"signal": "SPY", "funds": {1: "SPY", 2: "SSO"}},
+            "qqq": {"signal": "QQQ", "funds": {1: "QQQ", 2: "QLD"}},
         },
         "park_symbol": "SHV",  # cash-like fund a sleeve holds (tier 0) while its index is in a downtrend
         "weight": Decimal("0.49"),  # of the portfolio value, per sleeve: the most a sleeve buys (also capped by spendable cash)
         "ema_length": 100,  # trend filter: the index close above or below its EMA of this many sessions
         "adx_length": 14,  # period of the ADX, which measures trend strength
         "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
-        "adx_x3": 101,  # ADX above this (with the close above the EMA) raises the tier to 3; 101 keeps the 3x funds off (ADX tops out at 100), 30 turns them on
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
         "park_below_ema": True,  # False: never park, a sleeve under its EMA holds the 1x fund and only its stop defends it
-        "macd_x2": False,  # True: the 2x tier also needs MACD above its signal (a trend with momentum), not only ADX or volatility
-        "sma_x2": None,  # a length in sessions: the 2x tier also needs the close above its simple average (e.g. 200)
         "vol_x2": None,  # a yearly fraction (0.12 = 12%): the 2x tier needs the index's 20-session realised volatility under it, in place of ADX > adx_x2
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
@@ -258,14 +255,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             ema_length=self.parameters["ema_length"],
             adx_length=self.parameters["adx_length"],
             adx_x2=self.parameters["adx_x2"],
-            adx_x3=self.parameters["adx_x3"],
             macd_fast=fast,
             macd_slow=slow,
             macd_signal=smoothing,
             park_below_ema=self.parameters["park_below_ema"],
             vol_x2=self.parameters["vol_x2"],
-            macd_x2=self.parameters["macd_x2"],
-            sma_x2=self.parameters["sma_x2"],
         )
         reading = read_tier(frame, params)
         if reading is None:

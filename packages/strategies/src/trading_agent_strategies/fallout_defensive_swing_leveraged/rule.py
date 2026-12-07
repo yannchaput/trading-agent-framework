@@ -40,7 +40,7 @@ class Sleeve:
 
 @dataclass(frozen=True)
 class SleeveParams:
-    """A sleeve's funds per tier (1-3), its park fund (tier 0), stop and buy-back distances."""
+    """A sleeve's funds per tier (1-2), its park fund (tier 0), stop and buy-back distances."""
 
     funds: Mapping[int, str]
     park: str

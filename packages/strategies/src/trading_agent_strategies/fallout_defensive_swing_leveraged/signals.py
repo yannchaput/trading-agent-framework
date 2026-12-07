@@ -10,31 +10,27 @@ import pandas_ta_classic as ta
 
 @dataclass(frozen=True)
 class SignalParams:
-    """Indicator lengths (in sessions), the ADX levels of the 2x and 3x tiers, and the two optional rule changes.
+    """Indicator lengths (in sessions), the ADX level of the 2x tier, and the two optional rule changes.
 
     `park_below_ema` False: below the EMA the tier is 1, never 0 (the stop is the only defence).
     `vol_x2` set: the 2x tier needs the index's realised volatility (yearly, over `vol_length` sessions) under it,
-    in place of ADX above `adx_x2`. `macd_x2` True: the 2x tier also needs MACD above its signal. `sma_x2` set: the
-    2x tier also needs the close above its simple average over that many sessions (never while the history is shorter).
+    in place of ADX above `adx_x2`.
     """
 
     ema_length: int = 100
     adx_length: int = 14
     adx_x2: float = 20
-    adx_x3: float = 101  # above ADX's ceiling of 100: the 3x tier is off, as in the strategy's defaults
     macd_fast: int = 12
     macd_slow: int = 26
     macd_signal: int = 9
     park_below_ema: bool = True
     vol_x2: float | None = None
     vol_length: int = 20
-    macd_x2: bool = False
-    sma_x2: int | None = None
 
 
 @dataclass(frozen=True)
 class Reading:
-    """The tier (0-3) of the last session and the values behind it, for the log line."""
+    """The tier (0-2) of the last session and the values behind it, for the log line."""
 
     tier: int
     close: Decimal
@@ -79,12 +75,7 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
     up = last > average
     macd_up = line > signal
     strong = volatility < params.vol_x2 if params.vol_x2 is not None else strength > params.adx_x2
-    strong = strong and (macd_up or not params.macd_x2)
-    if params.sma_x2 is not None:
-        strong = strong and len(close) >= params.sma_x2 and last > float(np.mean(close.tail(params.sma_x2).to_numpy()))
-    if up and strength > params.adx_x3:
-        tier = 3
-    elif up and strong:
+    if up and strong:
         tier = 2
     elif up or macd_up or not params.park_below_ema:
         tier = 1

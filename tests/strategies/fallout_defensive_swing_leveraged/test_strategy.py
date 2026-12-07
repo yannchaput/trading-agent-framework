@@ -31,8 +31,8 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode
 
 NAME = "fallout_defensive_swing_leveraged"
 TODAY = date(2026, 11, 30)
-PRICES = {"SPY": D(700), "SSO": D(80), "UPRO": D(100), "QQQ": D(600), "QLD": D(90), "TQQQ": D(60), "SHV": D(110)}
-RISING = [100 + i * 0.5 for i in range(300)]  # tier 3
+PRICES = {"SPY": D(80), "SSO": D(100), "QQQ": D(90), "QLD": D(60), "SHV": D(110)}
+RISING = [100 + i * 0.5 for i in range(300)]  # tier 2
 FALLING = [500 - 0.003 * i * i for i in range(300)]  # accelerating fall: under its EMA, MACD down -> tier 0
 
 
@@ -134,18 +134,16 @@ class FillingBroker(FakeBroker):
             self.positions.append(Position(strategy_name=NAME, asset=Asset(symbol), quantity=quantity, side=PositionSide.LONG))
 
 
-def _use_3x_and_one_atr_stop(strategy: FalloutDefensiveSwingLeveragedStrategy) -> None:
-    """Most tests exercise the 3x tier and a one-ATR stop; the shipped defaults (no 3x, 1.5 ATR) have their own test."""
-    strategy.parameters["adx_x3"] = 30
+def _use_one_atr_stop(strategy: FalloutDefensiveSwingLeveragedStrategy) -> None:
+    """Most tests use a one-ATR stop; the shipped 1.5 ATR has its own test."""
     strategy.parameters["stop_atr"] = D(1)
 
 
-def _setup(tmp_path: Path, shipped_defaults: bool = False) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
+def _setup(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
     broker = FillingBroker(FakeClock(et(2026, 11, 30, 9, 31)))
     strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.initialize()
-    if not shipped_defaults:
-        _use_3x_and_one_atr_stop(strategy)
+    _use_one_atr_stop(strategy)
     return broker, strategy
 
 
@@ -183,7 +181,7 @@ def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     assert strategy.state_file().name == f"{NAME}_state_paper.json"
 
 
-STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D(1), buyback_dip=D("0.01"))
+STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO"}, park="SHV", stop_atr=D(1), buyback_dip=D("0.01"))
 STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_session=date(2025, 1, 10))
 
 
@@ -199,26 +197,27 @@ STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_sess
         (Sleeve(mode=Mode.INVESTED, held="QQQ", want="QLD", quantity=D("9.461210")), "INVESTED: 9.46 QQQ, signal now wants QLD -> sell QQQ, then buy QLD"),
         (Sleeve(mode=Mode.PARKED, held="SHV", want="SHV", quantity=D("55.1")), "PARKED: 55.10 SHV -> keep"),
         (Sleeve(mode=Mode.PARKED, held="SHV", want="SSO", quantity=D("55.1")), "PARKED: 55.10 SHV, signal now wants SSO -> sell SHV, then buy SSO"),
-        (Sleeve(want="UPRO"), "NO POSITION -> buy UPRO"),
+        (Sleeve(want="SSO"), "NO POSITION -> buy SSO"),
     ],
 )
 def test_status_says_where_the_sleeve_stands_and_what_comes_next(sleeve: Sleeve, expected: str) -> None:
     assert _status(sleeve, TODAY, STATUS_PARAMS) == expected
 
 
-def test_shipped_defaults_cap_a_strong_trend_at_the_2x_fund_with_a_1_5_atr_stop(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+def test_the_shipped_stop_is_1_5_atr(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.parameters["stop_atr"] = FalloutDefensiveSwingLeveragedStrategy.parameters["stop_atr"]  # the class default, which `_setup` replaced
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]  # ADX is far above 30, yet never the 3x fund
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
     spy = strategy.store.load()["spy"]
     assert (spy.held, spy.tier) == ("SSO", 2)
     assert spy.stop_price == spy.entry_price - D(3)  # 1.5 ATR: every bar of the frame has a range of 2
 
 
 def test_parking_off_buys_the_index_of_a_falling_sleeve_instead_of_the_park_fund(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    broker, strategy = _setup(tmp_path)
     strategy.parameters["park_below_ema"] = False
 
     strategy.on_trading_iteration()
@@ -228,7 +227,7 @@ def test_parking_off_buys_the_index_of_a_falling_sleeve_instead_of_the_park_fund
 
 
 def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    broker, strategy = _setup(tmp_path)
     strategy.parameters["vol_x2"] = 0.0  # no index is ever under a zero cap: the strong trend stays at 1x
     caplog.set_level("INFO")
 
@@ -239,39 +238,21 @@ def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pyt
     assert "ADX 100.0, vol 0.0%, MACD " in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
 
 
-def test_macd_condition_keeps_a_trend_without_momentum_at_1x(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path, shipped_defaults=True)
-    strategy.parameters["macd_x2"] = True  # the SPY frame is a straight line: ADX far above 20, MACD not above its signal
-
-    strategy.on_trading_iteration()
-
-    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
-
-
-def test_sma_condition_reaches_the_signals(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path, shipped_defaults=True)
-    strategy.parameters["sma_x2"] = 100_000  # longer than any history: the SMA is never known, so never 2x
-
-    strategy.on_trading_iteration()
-
-    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
-
-
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "UPRO"), (OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
     assert [o.order_type for o in broker.submitted] == [OrderType.LIMIT, OrderType.LIMIT]
     sleeves = strategy.store.load()
     spy, qqq = sleeves["spy"], sleeves["qqq"]
-    assert (spy.mode, spy.held, spy.quantity, spy.tier, spy.planned_session) == (Mode.INVESTED, "UPRO", broker.quantity("UPRO"), 3, TODAY)
+    assert (spy.mode, spy.held, spy.quantity, spy.tier, spy.planned_session) == (Mode.INVESTED, "SSO", broker.quantity("SSO"), 2, TODAY)
     assert spy.entry_price == D("100.01")  # the average fill price
     assert spy.stop_price == D("100.01") - D(2)  # one ATR: every bar of the frame has a range of 2
     assert (qqq.mode, qqq.held, qqq.quantity, qqq.stop_price) == (Mode.PARKED, "SHV", broker.quantity("SHV"), None)
-    assert "[spy] tier 3 (overperforming) = 3x UPRO (close 249.50, EMA100 " in caplog.text
+    assert "[spy] tier 2 (high) = 2x SSO (close 249.50, EMA100 " in caplog.text
     assert "[qqq] tier 0 (weak) = SHV (close " in caplog.text
     assert "MACD down) | NO POSITION -> buy SHV" in caplog.text
 
@@ -305,50 +286,50 @@ def test_no_cash_sends_no_order(tmp_path: Path, caplog: pytest.LogCaptureFixture
     strategy.on_trading_iteration()
 
     assert broker.submitted == []
-    assert "no cash to buy UPRO" in caplog.text
+    assert "no cash to buy SSO" in caplog.text
 
 
 def test_limits_are_the_quote_plus_or_minus_the_offset_rounded_to_the_cent(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
 
-    assert strategy._marketable_limit("UPRO", OrderSide.BUY) == (D("100.01") * D("1.002")).quantize(D("0.01"), ROUND_UP)
-    assert strategy._marketable_limit("UPRO", OrderSide.SELL) == (D("99.99") * D("0.998")).quantize(D("0.01"), ROUND_DOWN)
+    assert strategy._marketable_limit("SSO", OrderSide.BUY) == (D("100.01") * D("1.002")).quantize(D("0.01"), ROUND_UP)
+    assert strategy._marketable_limit("SSO", OrderSide.SELL) == (D("99.99") * D("0.998")).quantize(D("0.01"), ROUND_DOWN)
 
-    broker.quotes["UPRO"] = replace(broker.quotes["UPRO"], bid=None)  # one-sided: the last trade
-    assert strategy._marketable_limit("UPRO", OrderSide.BUY) == D("100.20")
+    broker.quotes["SSO"] = replace(broker.quotes["SSO"], bid=None)  # one-sided: the last trade
+    assert strategy._marketable_limit("SSO", OrderSide.BUY) == D("100.20")
 
 
 def test_no_price_at_all_skips_that_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    del broker.quotes["UPRO"], broker.last_prices["UPRO"]
+    del broker.quotes["SSO"], broker.last_prices["SSO"]
 
     strategy.on_trading_iteration()
 
     assert _orders(broker) == [(OrderSide.BUY, "SHV")]
-    assert "no price for UPRO" in caplog.text
+    assert "no price for SSO" in caplog.text
 
 
 def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
-    held, count = broker.quantity("UPRO"), len(broker.submitted)
+    held, count = broker.quantity("SSO"), len(broker.submitted)
 
     _next_session(broker)
-    strategy.parameters["adx_x3"] = 101  # same bars, now tier 2
+    strategy.parameters["adx_x2"] = 101  # same bars, now tier 1
     strategy.on_trading_iteration()
 
     # the account may not show the proceeds yet: nothing is bought on the tick of the sale
-    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
+    assert _orders(broker)[count:] == [(OrderSide.SELL, "SSO")]
     sold = strategy.store.load()["spy"]
-    assert (sold.mode, sold.held, sold.quantity, sold.want) == (Mode.FRESH, None, 0, "SSO")
+    assert (sold.mode, sold.held, sold.quantity, sold.want) == (Mode.FRESH, None, 0, "SPY")
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO"), (OrderSide.BUY, "SSO")]
+    assert _orders(broker)[count:] == [(OrderSide.SELL, "SSO"), (OrderSide.BUY, "SPY")]
     assert broker.submitted[count].quantity == held
     assert broker.submitted[count].limit_price == D("99.79")
     spy = strategy.store.load()["spy"]
-    assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SSO", broker.quantity("SSO"))
+    assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SPY", broker.quantity("SPY"))
 
 
 def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path: Path) -> None:
@@ -356,7 +337,7 @@ def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path:
     strategy.on_trading_iteration()
     count, reads = len(broker.submitted), len(broker.bars_calls)
 
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     strategy.on_trading_iteration()
 
     assert [o.order_type for o in broker.submitted[count:]] == [OrderType.STOP]  # the entry's stop, no switch
@@ -375,26 +356,26 @@ def test_today_s_partial_bar_is_not_read(tmp_path: Path) -> None:
 
 def test_unfilled_buy_is_canceled_and_retried_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.stuck = {"UPRO"}
+    broker.stuck = {"SSO"}
     strategy.on_trading_iteration()
-    assert [o.asset.symbol for o in broker.canceled] == ["UPRO"]
+    assert [o.asset.symbol for o in broker.canceled] == ["SSO"]
     assert strategy.store.load()["spy"].mode is Mode.FRESH
 
     broker.stuck = set()
     strategy.on_trading_iteration()
 
-    assert broker.quantity("UPRO") > 0
+    assert broker.quantity("SSO") > 0
     assert strategy.store.load()["spy"].mode is Mode.INVESTED
 
 
 def test_partly_filled_buy_records_the_filled_quantity(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.partial = {"UPRO": D("0.4")}
+    broker.partial = {"SSO": D("0.4")}
 
     strategy.on_trading_iteration()
 
     spy = strategy.store.load()["spy"]
-    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("SSO"))
 
 
 def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_path: Path) -> None:
@@ -402,34 +383,34 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
     strategy.on_trading_iteration()
     count = len(broker.submitted)
     _next_session(broker)
-    strategy.parameters["adx_x3"] = 101
-    broker.partial = {"UPRO": D("0.5")}
+    strategy.parameters["adx_x2"] = 101
+    broker.partial = {"SSO": D("0.5")}
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker)[count:] == [(OrderSide.SELL, "UPRO")]
+    assert _orders(broker)[count:] == [(OrderSide.SELL, "SSO")]
     spy = strategy.store.load()["spy"]
-    assert (spy.held, spy.quantity, spy.mode) == ("UPRO", broker.quantity("UPRO"), Mode.INVESTED)
+    assert (spy.held, spy.quantity, spy.mode) == ("SSO", broker.quantity("SSO"), Mode.INVESTED)
 
     broker.stuck = set()
     strategy.on_trading_iteration()
 
-    assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "UPRO")]
-    assert broker.quantity("UPRO") == 0
+    assert _orders(broker)[count + 1 :] == [(OrderSide.SELL, "SSO")]
+    assert broker.quantity("SSO") == 0
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker)[count + 2 :] == [(OrderSide.BUY, "SSO")]
+    assert _orders(broker)[count + 2 :] == [(OrderSide.BUY, "SPY")]
 
 
 def test_an_order_still_active_skips_only_its_sleeve_and_its_fill_is_recorded_later(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.stuck, broker.ignores_cancel = {"UPRO"}, True
+    broker.stuck, broker.ignores_cancel = {"SSO"}, True
 
     strategy.on_trading_iteration()
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "UPRO"), (OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
     assert strategy.store.load()["qqq"].mode is Mode.PARKED
 
     broker.stuck = set()
@@ -438,17 +419,17 @@ def test_an_order_still_active_skips_only_its_sleeve_and_its_fill_is_recorded_la
 
     assert [o.order_type for o in broker.submitted[2:]] == [OrderType.STOP]
     spy = strategy.store.load()["spy"]
-    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("SSO"))
 
 
 def test_a_refused_order_is_logged_and_the_other_sleeve_still_trades(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected = {"UPRO"}
+    broker.rejected = {"SSO"}
 
     strategy.on_trading_iteration()
 
     assert _orders(broker) == [(OrderSide.BUY, "SHV")]
-    assert "submitting buy UPRO failed" in caplog.text
+    assert "submitting buy SSO failed" in caplog.text
 
 
 def test_missing_bars_skips_only_that_sleeve_and_is_retried(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -458,7 +439,7 @@ def test_missing_bars_skips_only_that_sleeve_and_is_retried(tmp_path: Path, capl
     strategy.on_trading_iteration()
     strategy.on_trading_iteration()
 
-    assert broker.quantity("UPRO") > 0 and broker.quantity("SHV") == 0
+    assert broker.quantity("SSO") > 0 and broker.quantity("SHV") == 0
     assert caplog.text.count("no daily bars for QQQ") == 1
 
     broker.bar_frames["QQQ"] = qqq
@@ -487,17 +468,17 @@ def test_a_bars_error_or_a_short_history_skips_the_sleeve(tmp_path: Path, caplog
 
 def test_a_fund_without_an_atr_is_not_bought(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    del broker.bar_frames["UPRO"], broker.bar_frames["SHV"]  # the park fund needs no ATR
+    del broker.bar_frames["SSO"], broker.bar_frames["SHV"]  # the park fund needs no ATR
 
     strategy.on_trading_iteration()
 
     assert _orders(broker) == [(OrderSide.BUY, "SHV")]
-    assert "no ATR for UPRO" in caplog.text
+    assert "no ATR for SSO" in caplog.text
 
 
 def test_a_stopped_sleeve_is_left_alone(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    stopped = Sleeve(mode=Mode.STOPPED, tier=3, sale_price=D(95), planned_session=TODAY)
+    stopped = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D(95), planned_session=TODAY)
     strategy.store.save({"spy": stopped})
 
     strategy.on_trading_iteration()
@@ -525,12 +506,12 @@ def test_each_sleeve_sells_only_its_own_share_of_the_park_fund(tmp_path: Path) -
 
 def _invested_with_a_stop(broker: FillingBroker, strategy: FalloutDefensiveSwingLeveragedStrategy) -> Order:
     strategy.on_trading_iteration()
-    stop = broker.submit_order(strategy.create_order("UPRO", broker.quantity("UPRO"), OrderSide.SELL, stop_price=D(98)))
+    stop = broker.submit_order(strategy.create_order("SSO", broker.quantity("SSO"), OrderSide.SELL, stop_price=D(98)))
     sleeves = strategy.store.load()
     sleeves["spy"] = replace(sleeves["spy"], stop_order_id=stop.identifier)
     strategy.store.save(sleeves)
     _next_session(broker)
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     return stop
 
 
@@ -543,7 +524,7 @@ def test_the_stop_is_canceled_before_the_switch_sale(tmp_path: Path) -> None:
     assert stop.is_canceled()
     spy = strategy.store.load()["spy"]
     assert (spy.held, spy.stop_order_id) == (None, None)
-    assert broker.quantity("UPRO") == 0
+    assert broker.quantity("SSO") == 0
 
 
 def test_no_switch_sale_while_the_stop_cancel_is_unconfirmed(tmp_path: Path) -> None:
@@ -555,7 +536,7 @@ def test_no_switch_sale_while_the_stop_cancel_is_unconfirmed(tmp_path: Path) -> 
     strategy.on_trading_iteration()
 
     assert broker.submitted[count:] == []
-    assert strategy.store.load()["spy"].held == "UPRO"
+    assert strategy.store.load()["spy"].held == "SSO"
 
 
 def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -572,7 +553,7 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert (type(window._inner), type(window._history)) == (AlpacaBacktestData, YahooBacktestData)
     assert seen["fees"] is strategy.fees and "warmup_trading_days" not in seen
     assert "warmup_trading_days" not in strategy.parameters  # the daily preload is the only warm-up
-    assert set(seen["daily_assets"]) == {Asset(s) for s in ("SPY", "SSO", "UPRO", "QQQ", "QLD", "TQQQ")}  # both signals and every fund
+    assert set(seen["daily_assets"]) == {Asset(s) for s in ("SPY", "SPY", "SSO", "QQQ", "QQQ", "QLD")}  # both signals and every fund
     assert strategy.resolved_window() == (et(2025, 1, 6), et(2026, 12, 4))
     assert strategy.parameters["budget"] == 10000 and strategy.parameters["weight"] == D("0.49")
 
@@ -603,7 +584,7 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
     placeholder = FakeBroker(FakeClock(et(2026, 11, 30, 9, 0)), strategy_name=NAME)
     strategy = FalloutDefensiveSwingLeveragedStrategy(placeholder, mode=TradingMode.BACKTESTING, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.regime_source = FakeRegimeSource()
-    _use_3x_and_one_atr_stop(strategy)
+    _use_one_atr_stop(strategy)
     history: Any = _AlpacaHistory()
 
     strategy.run_backtesting(
@@ -612,9 +593,9 @@ def test_a_minute_backtest_reads_warmed_up_daily_bars_from_its_first_tick(tmp_pa
         data_source=partial(YearChunkedData, inner=partial(AlpacaBacktestData, client=history, trading_client=history)),
     )
 
-    # a steady rise is tier 3 for both; the buys filled on minute bars and their stops come from daily ATRs
+    # a steady rise is tier 2 for both; the buys filled on minute bars and their stops come from daily ATRs
     sleeves = strategy.store.load()
-    assert {name: (s.mode, s.held) for name, s in sleeves.items()} == {"spy": (Mode.INVESTED, "UPRO"), "qqq": (Mode.INVESTED, "TQQQ")}
+    assert {name: (s.mode, s.held) for name, s in sleeves.items()} == {"spy": (Mode.INVESTED, "SSO"), "qqq": (Mode.INVESTED, "QLD")}
     assert all(s.quantity > 0 and s.stop_price is not None for s in sleeves.values())
     assert len(strategy._daily_frame("QQQ")) == len(strategy._daily_frame("SPY")) >= DAILY_WARMUP_FLOOR  # a fund gets what the benchmark gets
 
@@ -638,7 +619,7 @@ def _new_day(broker: FillingBroker, strategy: FalloutDefensiveSwingLeveragedStra
 
 
 def _protected(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
-    """UPRO bought on the first tick, its stop placed on the second; the QQQ sleeve parked."""
+    """SSO bought on the first tick, its stop placed on the second; the QQQ sleeve parked."""
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     _tick(broker, strategy)
@@ -656,18 +637,18 @@ def _order(broker: FillingBroker, identifier: str | None) -> Order:
     return order
 
 
-def _stops(broker: FillingBroker, symbol: str = "UPRO") -> list[Order]:
+def _stops(broker: FillingBroker, symbol: str = "SSO") -> list[Order]:
     return [o for o in broker.submitted if o.order_type is OrderType.STOP and o.asset.symbol == symbol]
 
 
-def _buys(broker: FillingBroker, symbol: str = "UPRO") -> list[Order]:
+def _buys(broker: FillingBroker, symbol: str = "SSO") -> list[Order]:
     return [o for o in broker.submitted if o.side is OrderSide.BUY and o.asset.symbol == symbol]
 
 
 def _stopped_out(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy, D]:
-    """The UPRO stop has filled and been recorded; also returns the sale price."""
+    """The SSO stop has filled and been recorded; also returns the sale price."""
     broker, strategy = _protected(tmp_path)
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
     _tick(broker, strategy)
     return broker, strategy, D("96.99")
 
@@ -681,7 +662,7 @@ def test_entry_fill_gets_a_day_stop_one_atr_under_it(tmp_path: Path) -> None:
 
     stop = _order(broker, _spy(strategy).stop_order_id)
     assert (stop.order_type, stop.side, stop.time_in_force) == (OrderType.STOP, OrderSide.SELL, TimeInForce.DAY)
-    assert (stop.quantity, stop.stop_price) == (broker.quantity("UPRO"), D("98.01"))
+    assert (stop.quantity, stop.stop_price) == (broker.quantity("SSO"), D("98.01"))
     _tick(broker, strategy)
     assert len(_stops(broker)) == 1
     assert not [o for o in broker.submitted if o.asset.symbol == "SHV" and o.side is OrderSide.SELL]
@@ -690,13 +671,13 @@ def test_entry_fill_gets_a_day_stop_one_atr_under_it(tmp_path: Path) -> None:
 def test_stop_fill_moves_the_sleeve_to_stopped_and_cash(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     parked = broker.quantity("SHV")
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
 
     _tick(broker, strategy)
 
     spy = _spy(strategy)
     assert (spy.mode, spy.sale_price, spy.stop_session, spy.stop_order_id) == (Mode.STOPPED, D("96.99"), TODAY, None)
-    assert (broker.quantity("UPRO"), broker.quantity("SHV")) == (0, parked)
+    assert (broker.quantity("SSO"), broker.quantity("SHV")) == (0, parked)
 
 
 def test_no_buyback_on_the_stop_session(tmp_path: Path) -> None:
@@ -714,7 +695,7 @@ def test_buyback_is_placed_next_session_one_percent_under_the_sale(tmp_path: Pat
     _tick(broker, strategy)
 
     order = _order(broker, _spy(strategy).buyback_order_id)
-    assert (order.asset.symbol, order.time_in_force) == ("UPRO", TimeInForce.DAY)
+    assert (order.asset.symbol, order.time_in_force) == ("SSO", TimeInForce.DAY)
     assert order.limit_price == (sale * D("0.99")).quantize(D("0.01"), ROUND_DOWN)
     assert order.quantity is not None and order.limit_price is not None
     assert D("4700") < order.quantity * order.limit_price <= D("4900")  # capped by the spendable cash
@@ -724,28 +705,28 @@ def test_buyback_is_placed_next_session_one_percent_under_the_sale(tmp_path: Pat
 def test_buyback_fill_reinvests_with_a_new_stop(tmp_path: Path) -> None:
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
-    broker.price("UPRO", D(95))
+    broker.price("SSO", D(95))
 
     _tick(broker, strategy)
 
     spy = _spy(strategy)
-    assert (spy.mode, spy.quantity, spy.entry_price, spy.buyback_order_id) == (Mode.INVESTED, broker.quantity("UPRO"), D("95.01"), None)
-    assert _order(broker, spy.stop_order_id).quantity == broker.quantity("UPRO")
+    assert (spy.mode, spy.quantity, spy.entry_price, spy.buyback_order_id) == (Mode.INVESTED, broker.quantity("SSO"), D("95.01"), None)
+    assert _order(broker, spy.stop_order_id).quantity == broker.quantity("SSO")
 
 
 def test_a_partly_filled_buyback_is_canceled_and_protected(tmp_path: Path) -> None:
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
-    broker.price("UPRO", D(95))
-    broker.partial = {"UPRO": D("0.4")}
+    broker.price("SSO", D(95))
+    broker.partial = {"SSO": D("0.4")}
 
     _tick(broker, strategy)  # partly filled: canceled
     broker.stuck = set()
     _tick(broker, strategy)  # recorded and protected
 
     spy = _spy(strategy)
-    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
-    assert _order(broker, spy.stop_order_id).quantity == broker.quantity("UPRO")
+    assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("SSO"))
+    assert _order(broker, spy.stop_order_id).quantity == broker.quantity("SSO")
     assert len(_buys(broker)) == 2
 
 
@@ -754,12 +735,12 @@ def test_tier_change_cancels_the_buyback(tmp_path: Path) -> None:
     _new_day(broker, strategy)
     buyback = _order(broker, _spy(strategy).buyback_order_id)
     _next_session(broker)  # no expiry: the order is still live when the tier changes
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
 
     strategy.on_trading_iteration()
 
     assert buyback.is_canceled()
-    assert broker.quantity("SSO") > 0
+    assert broker.quantity("SPY") > 0
     assert _spy(strategy).buyback_order_id is None
 
 
@@ -768,12 +749,12 @@ def test_buyback_wait_runs_out_and_the_sleeve_buys_at_the_market(tmp_path: Path)
     _new_day(broker, strategy)
     buyback = _order(broker, _spy(strategy).buyback_order_id)
     _next_session(broker)
-    strategy.parameters["buyback_days"] = 2  # the stop sale was two days ago: the tier is unchanged (3) but the wait is over
+    strategy.parameters["buyback_days"] = 2  # the stop sale was two days ago: the tier is unchanged (2) but the wait is over
 
     strategy.on_trading_iteration()
 
     assert buyback.is_canceled()
-    assert broker.quantity("UPRO") > 0  # bought again, not through the old dip limit
+    assert broker.quantity("SSO") > 0  # bought again, not through the old dip limit
     assert _spy(strategy).buyback_order_id is None
 
 
@@ -781,34 +762,34 @@ def test_an_unconfirmed_buyback_cancel_delays_the_new_tier(tmp_path: Path) -> No
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
     _next_session(broker)
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     broker.ignores_cancel = True
 
     strategy.on_trading_iteration()
 
-    assert broker.quantity("SSO") == 0 and _spy(strategy).mode is Mode.STOPPED
+    assert broker.quantity("SPY") == 0 and _spy(strategy).mode is Mode.STOPPED
 
 
 def test_gap_under_the_stop_sells_at_once(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     for order in broker.tracker.get_active_orders():
         broker.tracker.process_trade_event(order, OrderEvent.CANCELED)  # the DAY stop expires
-    broker.price("UPRO", D(90))
+    broker.price("SSO", D(90))
     _next_session(broker)
 
     strategy.on_trading_iteration()
 
     sale = broker.submitted[-1]
-    assert (sale.order_type, sale.side, sale.asset.symbol) == (OrderType.LIMIT, OrderSide.SELL, "UPRO")
+    assert (sale.order_type, sale.side, sale.asset.symbol) == (OrderType.LIMIT, OrderSide.SELL, "SSO")
     spy = _spy(strategy)
-    assert (spy.mode, spy.sale_price, broker.quantity("UPRO")) == (Mode.STOPPED, D("89.99"), 0)
+    assert (spy.mode, spy.sale_price, broker.quantity("SSO")) == (Mode.STOPPED, D("89.99"), 0)
 
 
 def test_restart_keeps_the_resting_stop(tmp_path: Path) -> None:
     broker, _ = _protected(tmp_path)
     restarted = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     restarted.initialize()
-    _use_3x_and_one_atr_stop(restarted)
+    _use_one_atr_stop(restarted)
 
     _tick(broker, restarted)
 
@@ -817,7 +798,7 @@ def test_restart_keeps_the_resting_stop(tmp_path: Path) -> None:
 
 def test_a_stop_filled_while_down_is_read_from_the_broker(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
     broker.process_orders()
     stop = _stops(broker)[0]
     broker.tracker.untrack(stop)  # a restarted process does not track a final order
@@ -833,64 +814,64 @@ def test_a_stop_filled_while_down_is_read_from_the_broker(tmp_path: Path) -> Non
 
 def test_partial_entry_gets_a_stop_on_the_filled_quantity(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.partial = {"UPRO": D("0.4")}
+    broker.partial = {"SSO": D("0.4")}
     strategy.on_trading_iteration()
     broker.stuck = set()
 
     _tick(broker, strategy)
 
-    assert _order(broker, _spy(strategy).stop_order_id).quantity == broker.quantity("UPRO")
+    assert _order(broker, _spy(strategy).stop_order_id).quantity == broker.quantity("SSO")
     assert len(_buys(broker)) == 1  # not topped up
 
 
 def test_a_partly_filled_stop_is_left_working_then_applied_once(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    held = broker.quantity("UPRO")
-    broker.price("UPRO", D(97))
-    broker.partial = {"UPRO": D("0.4")}
+    held = broker.quantity("SSO")
+    broker.price("SSO", D(97))
+    broker.partial = {"SSO": D("0.4")}
     _tick(broker, strategy)
     assert _spy(strategy).quantity == held and len(_stops(broker)) == 1
 
     stop = _stops(broker)[0]
     broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
-    broker.price("UPRO", D(100))
+    broker.price("SSO", D(100))
     broker.stuck = set()
     _tick(broker, strategy)
 
-    assert _spy(strategy).quantity == broker.quantity("UPRO") == held - stop.filled_quantity
-    assert _stops(broker)[-1].quantity == broker.quantity("UPRO")
+    assert _spy(strategy).quantity == broker.quantity("SSO") == held - stop.filled_quantity
+    assert _stops(broker)[-1].quantity == broker.quantity("SSO")
     _tick(broker, strategy)
-    assert _spy(strategy).quantity == broker.quantity("UPRO")
+    assert _spy(strategy).quantity == broker.quantity("SSO")
 
 
 def test_a_stop_filled_before_the_switch_sale_is_not_sold_twice(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
     broker.process_orders()
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     _next_session(broker)
 
     strategy.on_trading_iteration()
 
-    assert not [o for o in broker.submitted if o.asset.symbol == "UPRO" and o.order_type is OrderType.LIMIT and o.side is OrderSide.SELL]
+    assert not [o for o in broker.submitted if o.asset.symbol == "SSO" and o.order_type is OrderType.LIMIT and o.side is OrderSide.SELL]
 
 
 @pytest.mark.parametrize("part", [None, D("0.4")])
 def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, part: D | None) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     _next_session(broker)
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
     if part is not None:
-        broker.partial = {"UPRO": part}
-    held = broker.quantity("UPRO")
+        broker.partial = {"SSO": part}
+    held = broker.quantity("SSO")
     count = len(broker.submitted)
 
     strategy.on_trading_iteration()
 
-    assert [o for o in broker.submitted[count:] if o.asset.symbol == "UPRO"] == []
+    assert [o for o in broker.submitted[count:] if o.asset.symbol == "SSO"] == []
     if part is None:
-        assert (_spy(strategy).mode, _spy(strategy).want) == (Mode.FRESH, "SSO")
+        assert (_spy(strategy).mode, _spy(strategy).want) == (Mode.FRESH, "SPY")
     else:
         broker.stuck = set()
         stop = _stops(broker)[0]
@@ -898,13 +879,13 @@ def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, 
             broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
         _tick(broker, strategy)
         sale = broker.submitted[-1]
-        assert (sale.side, sale.asset.symbol, sale.quantity) == (OrderSide.SELL, "UPRO", held - stop.filled_quantity)
+        assert (sale.side, sale.asset.symbol, sale.quantity) == (OrderSide.SELL, "SSO", held - stop.filled_quantity)
 
 
 def test_no_stop_while_a_switch_is_pending(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["adx_x3"] = 101
-    broker.stuck = {"UPRO"}
+    strategy.parameters["adx_x2"] = 101
+    broker.stuck = {"SSO"}
 
     _new_day(broker, strategy)
     _tick(broker, strategy)
@@ -926,7 +907,7 @@ PDT_REFUSAL = '{"code":40310100,"message":"trade denied due to pattern day tradi
 
 def test_refused_stop_waits_for_the_next_session(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected, broker.refusal = {"UPRO-stop"}, PDT_REFUSAL
+    broker.rejected, broker.refusal = {"SSO-stop"}, PDT_REFUSAL
 
     strategy.on_trading_iteration()
     _tick(broker, strategy)
@@ -949,7 +930,7 @@ def test_a_stop_rejected_after_acceptance_is_placed_again(tmp_path: Path) -> Non
 
 def test_adopts_an_unowned_fund_position_with_a_stop(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.hold("SSO", D(3))
+    broker.hold("SPY", D(3))
 
     strategy.on_trading_iteration()
 
@@ -958,7 +939,7 @@ def test_adopts_an_unowned_fund_position_with_a_stop(tmp_path: Path) -> None:
     _tick(broker, strategy)
 
     spy = _spy(strategy)
-    assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SSO", 3)
+    assert (spy.mode, spy.held, spy.quantity) == (Mode.INVESTED, "SPY", 3)
     assert spy.stop_price == D(80) - D(2)  # no average cost on this position: the last price
     assert _buys(broker) == []
 
@@ -980,7 +961,7 @@ def test_orphan_park_shares_go_to_one_sleeve(tmp_path: Path) -> None:
 def test_park_shares_are_matched_to_the_account(tmp_path: Path, account: int, spy: int, qqq: int) -> None:
     broker, strategy = _setup(tmp_path)
     broker.hold("SHV", D(account))
-    strategy.parameters["adx_x2"] = strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     strategy.store.save(
         {
             "spy": Sleeve(mode=Mode.PARKED, held="SHV", quantity=D(30), want="SHV", tier=0, planned_session=TODAY),
@@ -1033,7 +1014,7 @@ def test_a_failed_positions_read_does_nothing(tmp_path: Path, caplog: pytest.Log
 
 def test_an_unknown_open_order_is_canceled_before_trading(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    stray = strategy.create_order("UPRO", 10, OrderSide.BUY, limit_price=D(90))
+    stray = strategy.create_order("SSO", 10, OrderSide.BUY, limit_price=D(90))
     broker.unseen = [stray]
 
     strategy.on_trading_iteration()
@@ -1044,7 +1025,7 @@ def test_an_unknown_open_order_is_canceled_before_trading(tmp_path: Path) -> Non
 
 def test_a_sleeve_waits_while_an_unknown_order_cannot_be_canceled(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.unseen = [strategy.create_order("UPRO", 10, OrderSide.BUY, limit_price=D(90))]
+    broker.unseen = [strategy.create_order("SSO", 10, OrderSide.BUY, limit_price=D(90))]
     broker.ignores_cancel = True
 
     strategy.on_trading_iteration()
@@ -1055,7 +1036,7 @@ def test_a_sleeve_waits_while_an_unknown_order_cannot_be_canceled(tmp_path: Path
 def test_an_unrecorded_stop_at_the_broker_is_adopted(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
-    stop = strategy.create_order("UPRO", broker.quantity("UPRO"), OrderSide.SELL, stop_price=D(98))
+    stop = strategy.create_order("SSO", broker.quantity("SSO"), OrderSide.SELL, stop_price=D(98))
     broker.unseen = [stop]  # accepted although the submit raised
     strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), stop_refused_session=TODAY)})
 
@@ -1084,7 +1065,7 @@ def test_a_rule_error_in_one_sleeve_does_not_stop_the_other(tmp_path: Path, monk
 
 def test_an_over_fill_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.partial = {"UPRO": D("1.5")}
+    broker.partial = {"SSO": D("1.5")}
 
     strategy.on_trading_iteration()
     for order in broker.tracker.get_active_orders():
@@ -1097,7 +1078,7 @@ def test_an_over_fill_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture
 def test_a_stop_sale_is_not_re_adopted_from_a_positions_read_that_lags(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     positions = broker.positions
-    broker.price("UPRO", D(97))
+    broker.price("SSO", D(97))
     broker.fake_clock.advance(60)
     broker.process_orders()
     broker.positions = positions  # still shows the sold shares
@@ -1120,7 +1101,7 @@ def test_a_minute_backtest_stops_out_and_buys_back(tmp_path: Path) -> None:
     placeholder = FakeBroker(FakeClock(et(2026, 11, 30, 9, 0)), strategy_name=NAME)
     strategy = FalloutDefensiveSwingLeveragedStrategy(placeholder, mode=TradingMode.BACKTESTING, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
     strategy.regime_source = FakeRegimeSource()
-    _use_3x_and_one_atr_stop(strategy)
+    _use_one_atr_stop(strategy)
     history: Any = _AlpacaDrop()
 
     strategy.run_backtesting(
@@ -1131,11 +1112,11 @@ def test_a_minute_backtest_stops_out_and_buys_back(tmp_path: Path) -> None:
 
     broker = strategy.broker
     assert isinstance(broker, BacktestBroker)
-    fills = [(f.time.astimezone(MARKET_TZ).day, f.side, f.order_type, f.symbol) for f in broker.ledger.fills if f.symbol == "UPRO"]
+    fills = [(f.time.astimezone(MARKET_TZ).day, f.side, f.order_type, f.symbol) for f in broker.ledger.fills if f.symbol == "SSO"]
     assert fills == [
-        (30, OrderSide.BUY, OrderType.LIMIT, "UPRO"),
-        (1, OrderSide.SELL, OrderType.STOP, "UPRO"),
-        (2, OrderSide.BUY, OrderType.LIMIT, "UPRO"),
+        (30, OrderSide.BUY, OrderType.LIMIT, "SSO"),
+        (1, OrderSide.SELL, OrderType.STOP, "SSO"),
+        (2, OrderSide.BUY, OrderType.LIMIT, "SSO"),
     ]
     assert any(o.order_type is OrderType.STOP for o in broker.tracker.canceled.snapshot())  # the first session's stop expired
     assert strategy.store.load()["spy"].mode is Mode.INVESTED
@@ -1143,13 +1124,13 @@ def test_a_minute_backtest_stops_out_and_buys_back(tmp_path: Path) -> None:
 
 def test_an_adopted_order_that_is_already_canceled_is_left_alone(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    ending = strategy.create_order("UPRO", 10, OrderSide.BUY, limit_price=D(90))
+    ending = strategy.create_order("SSO", 10, OrderSide.BUY, limit_price=D(90))
     ending.status = OrderStatus.CANCELED  # Alpaca lists a pending cancel as open
     broker.unseen = [ending]
 
     strategy.on_trading_iteration()
 
-    assert broker.canceled == [] and broker.quantity("UPRO") > 0
+    assert broker.canceled == [] and broker.quantity("SSO") > 0
 
 
 def test_a_failed_order_lookup_keeps_the_stop_id_and_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -1163,35 +1144,35 @@ def test_a_failed_order_lookup_keeps_the_stop_id_and_sends_nothing(tmp_path: Pat
 
     monkeypatch.setattr(broker, "pull_order", fail)
     count = len(broker.submitted)
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     _next_session(broker)
 
     strategy.on_trading_iteration()
 
     assert _spy(strategy).stop_order_id == stop.identifier
-    assert [o for o in broker.submitted[count:] if o.asset.symbol == "UPRO"] == []
+    assert [o for o in broker.submitted[count:] if o.asset.symbol == "SSO"] == []
     assert "lookup down" in caplog.text
 
 
 def test_a_buyback_fill_waits_for_the_atr_and_is_never_bought_again(tmp_path: Path) -> None:
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
-    broker.price("UPRO", D(95))
-    frame = broker.bar_frames.pop("UPRO")
-    strategy._frames.pop("UPRO", None)
+    broker.price("SSO", D(95))
+    frame = broker.bar_frames.pop("SSO")
+    strategy._frames.pop("SSO", None)
 
     _tick(broker, strategy)
     _tick(broker, strategy)
 
     assert _spy(strategy).mode is Mode.STOPPED and len(_buys(broker)) == 2
-    broker.bar_frames["UPRO"] = frame
+    broker.bar_frames["SSO"] = frame
     _tick(broker, strategy)
-    assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+    assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("SSO"))
 
 
 def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected, broker.refusal = {"UPRO-stop"}, "connection reset"
+    broker.rejected, broker.refusal = {"SSO-stop"}, "connection reset"
     strategy.on_trading_iteration()
     _tick(broker, strategy)
     assert _spy(strategy).stop_refused_session is None
@@ -1204,14 +1185,14 @@ def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) 
 
 def test_a_crossed_stop_sells_even_on_a_refused_day(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected, broker.refusal = {"UPRO-stop"}, PDT_REFUSAL
+    broker.rejected, broker.refusal = {"SSO-stop"}, PDT_REFUSAL
     strategy.on_trading_iteration()
     _tick(broker, strategy)
-    broker.price("UPRO", D(90))
+    broker.price("SSO", D(90))
 
     _tick(broker, strategy)
 
-    assert (_spy(strategy).mode, broker.quantity("UPRO")) == (Mode.STOPPED, 0)
+    assert (_spy(strategy).mode, broker.quantity("SSO")) == (Mode.STOPPED, 0)
 
 
 # --- lost stream events ----------------------------------------------------------------------
@@ -1242,7 +1223,7 @@ def test_a_lost_stop_fill_is_read_next_session_and_applied_once(tmp_path: Path) 
 def test_a_failed_stop_cancel_reads_the_fill_and_sells_nothing_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     broker, strategy = _protected(tmp_path)
     stop = _stops(broker)[0]
-    strategy.parameters["adx_x3"] = 101
+    strategy.parameters["adx_x2"] = 101
     strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), planned_session=None)})
     count = len(broker.submitted)
 
@@ -1255,7 +1236,7 @@ def test_a_failed_stop_cancel_reads_the_fill_and_sells_nothing_twice(tmp_path: P
     _tick(broker, strategy)
 
     assert broker.submitted[count:] == []
-    assert (_spy(strategy).mode, _spy(strategy).want) == (Mode.FRESH, "SSO")
+    assert (_spy(strategy).mode, _spy(strategy).want) == (Mode.FRESH, "SPY")
 
 
 def test_a_buyback_whose_expiry_was_lost_is_placed_again(tmp_path: Path) -> None:
@@ -1273,19 +1254,19 @@ def test_a_buyback_whose_expiry_was_lost_is_placed_again(tmp_path: Path) -> None
 
 def test_a_lost_switch_fill_is_read_on_a_later_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.stuck, broker.ignores_cancel = {"UPRO"}, True
+    broker.stuck, broker.ignores_cancel = {"SSO"}, True
     strategy.on_trading_iteration()
     _filled_unheard(broker, broker.submitted[0], D("100.01"))
 
     _tick(broker, strategy)
 
-    assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("UPRO"))
+    assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("SSO"))
     assert len(_buys(broker)) == 1
 
 
 def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     broker, strategy = _setup(tmp_path)
-    stray = strategy.create_order("UPRO", 10, OrderSide.BUY, limit_price=D(90))
+    stray = strategy.create_order("SSO", 10, OrderSide.BUY, limit_price=D(90))
     broker.unseen = [stray]
     broker.remote_orders[stray.identifier] = replace(stray, status=OrderStatus.CANCELED, transactions=[])
 
@@ -1296,7 +1277,7 @@ def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, mon
 
     strategy.on_trading_iteration()
 
-    assert broker.quantity("UPRO") > 0
+    assert broker.quantity("SSO") > 0
 
 
 # --- fund splits -----------------------------------------------------------------------------
@@ -1309,8 +1290,8 @@ def test_a_split_scales_the_sleeve_on_the_second_read(tmp_path: Path, ratio: D, 
     assert before.entry_price is not None and before.stop_price is not None
     for order in broker.tracker.get_active_orders():
         broker.tracker.process_trade_event(order, OrderEvent.CANCELED)  # the DAY stop expires
-    broker.hold("UPRO", before.quantity * ratio)
-    broker.price("UPRO", price)
+    broker.hold("SSO", before.quantity * ratio)
+    broker.price("SSO", price)
     _next_session(broker)
     count = len(broker.submitted)
 
@@ -1333,9 +1314,9 @@ def test_a_split_scales_the_sleeve_on_the_second_read(tmp_path: Path, ratio: D, 
 def test_a_split_replaces_a_resting_stop(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
     old = _stops(broker)[0]
-    broker.hold("UPRO", broker.quantity("UPRO") * 2)
-    broker.price("UPRO", D(50))
-    broker.stuck = {"UPRO"}  # the broker does not trigger the old stop on a split
+    broker.hold("SSO", broker.quantity("SSO") * 2)
+    broker.price("SSO", D(50))
+    broker.stuck = {"SSO"}  # the broker does not trigger the old stop on a split
 
     _tick(broker, strategy)
     assert not old.is_canceled()
@@ -1344,7 +1325,7 @@ def test_a_split_replaces_a_resting_stop(tmp_path: Path) -> None:
 
     new = _order(broker, _spy(strategy).stop_order_id)
     assert old.is_canceled()
-    assert (new.quantity, new.stop_price) == (broker.quantity("UPRO"), D("49.00"))
+    assert (new.quantity, new.stop_price) == (broker.quantity("SSO"), D("49.00"))
 
 
 def test_an_unclean_ratio_is_not_a_split(tmp_path: Path) -> None:
@@ -1352,13 +1333,13 @@ def test_an_unclean_ratio_is_not_a_split(tmp_path: Path) -> None:
     for order in broker.tracker.get_active_orders():
         broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
     stop_price = _spy(strategy).stop_price
-    broker.hold("UPRO", broker.quantity("UPRO") * D("1.5"))
+    broker.hold("SSO", broker.quantity("SSO") * D("1.5"))
     _next_session(broker)
 
     strategy.on_trading_iteration()
     _tick(broker, strategy)  # found shares are believed the second time
 
-    assert (_spy(strategy).quantity, _spy(strategy).stop_price) == (broker.quantity("UPRO"), stop_price)
+    assert (_spy(strategy).quantity, _spy(strategy).stop_price) == (broker.quantity("SSO"), stop_price)
 
 
 def test_a_half_sale_at_an_unchanged_price_is_not_a_split(tmp_path: Path) -> None:
@@ -1366,7 +1347,7 @@ def test_a_half_sale_at_an_unchanged_price_is_not_a_split(tmp_path: Path) -> Non
     for order in broker.tracker.get_active_orders():
         broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
     before = _spy(strategy)
-    broker.hold("UPRO", before.quantity / 2)
+    broker.hold("SSO", before.quantity / 2)
     _next_session(broker)
     count = len(broker.submitted)
 
@@ -1375,7 +1356,7 @@ def test_a_half_sale_at_an_unchanged_price_is_not_a_split(tmp_path: Path) -> Non
     _tick(broker, strategy)
 
     spy = _spy(strategy)
-    assert (spy.quantity, spy.entry_price, spy.stop_price) == (broker.quantity("UPRO"), before.entry_price, before.stop_price)
+    assert (spy.quantity, spy.entry_price, spy.stop_price) == (broker.quantity("SSO"), before.entry_price, before.stop_price)
     assert [(o.order_type, o.quantity) for o in broker.submitted[count:]] == [(OrderType.STOP, spy.quantity)]
 
 
@@ -1383,7 +1364,7 @@ def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -
     broker, strategy = _protected(tmp_path)
     entry = _spy(strategy).entry_price
     assert entry is not None
-    broker.price("UPRO", D(150))
+    broker.price("SSO", D(150))
     _new_day(broker, strategy)  # this session's price is remembered
     assert _spy(strategy).seen_price == D(150)
     for order in broker.tracker.get_active_orders():
@@ -1391,10 +1372,10 @@ def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -
     before = _spy(strategy)
     assert before.stop_price is not None
     strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))  # restart
-    broker.hold("UPRO", before.quantity * 2)
-    broker.price("UPRO", D(75))
+    broker.hold("SSO", before.quantity * 2)
+    broker.price("SSO", D(75))
     strategy.initialize()
-    _use_3x_and_one_atr_stop(strategy)
+    _use_one_atr_stop(strategy)
     _next_session(broker)
     count = len(broker.submitted)
 
@@ -1450,33 +1431,33 @@ def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptur
 
     strategy.on_trading_iteration()  # entry
     strategy.on_trading_iteration()  # its stop
-    quantity = f"{broker.quantity('UPRO'):.2f}"
+    quantity = f"{broker.quantity('SSO'):.2f}"
 
-    assert f"[spy] ENTRY BUY sent: buy {quantity} UPRO, limit 100.22" in caplog.text
-    assert f"[spy] STOP ORDER sent: sell {quantity} UPRO if price falls to 98.01" in caplog.text
+    assert f"[spy] ENTRY BUY sent: buy {quantity} SSO, limit 100.22" in caplog.text
+    assert f"[spy] STOP ORDER sent: sell {quantity} SSO if price falls to 98.01" in caplog.text
 
     _next_session(broker)
-    strategy.parameters["adx_x3"] = 101  # now tier 2
+    strategy.parameters["adx_x2"] = 101  # now tier 1
     strategy.on_trading_iteration()
 
-    assert f"[spy] SWITCH SELL sent: sell {quantity} UPRO, limit 99.79" in caplog.text
+    assert f"[spy] SWITCH SELL sent: sell {quantity} SSO, limit 99.79" in caplog.text
 
 
 def test_a_stop_exit_the_stop_out_and_the_buyback_are_told_apart(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
-    quantity = f"{broker.quantity('UPRO'):.2f}"
+    quantity = f"{broker.quantity('SSO'):.2f}"
     caplog.set_level("INFO")
-    broker.price("UPRO", D(95))  # already under the stop before one rests
+    broker.price("SSO", D(95))  # already under the stop before one rests
 
     strategy.on_trading_iteration()
     _next_session(broker)
     strategy.on_trading_iteration()
 
-    assert f"[spy] STOP EXIT sent: sell {quantity} UPRO, limit 94.80 (price already under stop 98.01)" in caplog.text
-    assert f"[spy] STOPPED OUT: sold {quantity} UPRO at 94.99" in caplog.text
+    assert f"[spy] STOP EXIT sent: sell {quantity} SSO, limit 94.80 (price already under stop 98.01)" in caplog.text
+    assert f"[spy] STOPPED OUT: sold {quantity} SSO at 94.99" in caplog.text
     assert "[spy] BUY-BACK sent: buy " in caplog.text
-    assert "UPRO, limit 94.04" in caplog.text
+    assert "SSO, limit 94.04" in caplog.text
 
 
 @pytest.mark.parametrize(("hook", "word"), [("on_filled_order", "filled"), ("on_partially_filled_order", "partially filled")])
@@ -1488,19 +1469,19 @@ def test_a_fill_repeats_the_purpose_of_its_order(tmp_path: Path, caplog: pytest.
 
     getattr(strategy, hook)(None, order, D("100.010000"), D("1.5"), 1)
 
-    assert f"[spy] ENTRY BUY {word}: buy 1.50 UPRO at 100.01" in caplog.text
+    assert f"[spy] ENTRY BUY {word}: buy 1.50 SSO at 100.01" in caplog.text
 
     caplog.clear()
     strategy._purposes.clear()  # as after a restart
     getattr(strategy, hook)(None, order, D(100), D(1), 1)
 
-    assert f"{word}: buy 1.00 UPRO at 100.00" in caplog.text
+    assert f"{word}: buy 1.00 SSO at 100.00" in caplog.text
     assert "ENTRY BUY" not in caplog.text
 
 
 def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    broker.rejected = {"UPRO"}
+    broker.rejected = {"SSO"}
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
@@ -1512,9 +1493,9 @@ def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest
 def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _protected(tmp_path)
     stop = _order(broker, _spy(strategy).stop_order_id)
-    held = broker.quantity("UPRO")
-    broker.partial = {"UPRO": D("0.5")}
-    broker.price("UPRO", D(97))
+    held = broker.quantity("SSO")
+    broker.partial = {"SSO": D("0.5")}
+    broker.price("SSO", D(97))
     broker.process_orders()  # half of the stop fills
     broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
     caplog.set_level("INFO")
@@ -1522,5 +1503,5 @@ def test_a_partly_filled_stop_is_not_logged_as_stopped_out(tmp_path: Path, caplo
     strategy.on_trading_iteration()
 
     left = held - stop.filled_quantity
-    assert f"[spy] STOP PARTLY FILLED: sold {stop.filled_quantity:.2f} UPRO at 96.99, {left:.2f} left" in caplog.text
+    assert f"[spy] STOP PARTLY FILLED: sold {stop.filled_quantity:.2f} SSO at 96.99, {left:.2f} left" in caplog.text
     assert "STOPPED OUT" not in caplog.text
