@@ -12,6 +12,8 @@ FALLING = [1000.0 - 0.005 * i * i for i in range(300)]
 FALL_THEN_BOUNCE = [400.0 - i for i in range(250)] + [151.0 + 3.0 * i for i in range(1, 11)]
 # A long steady rise, then 10 falling sessions: still above its EMA100 with a high ADX, but MACD is under its signal.
 RISE_THEN_DIP = [100.0 + i for i in range(250)] + [349.0 - 2.0 * j for j in range(1, 11)]
+# A long fall, then a rally: above its EMA100 (about 245) but still under its SMA200 (about 285).
+RALLY_IN_A_FALL = [400.0 - i for i in range(200)] + [201.0 + 3.0 * j for j in range(1, 21)]
 # Accelerating rise: above the EMA100 with MACD above its signal.
 ACCELERATING = [100.0 + 0.01 * i * i for i in range(300)]
 # Same rise, swinging 5 points up and down every session: about 40% realised volatility a year.
@@ -105,6 +107,33 @@ def test_the_macd_condition_also_applies_to_the_volatility_cap():
 
 def test_the_2x_tier_does_not_need_macd_by_default():
     assert SignalParams().macd_x2 is False
+
+
+def test_a_rally_under_the_sma_holds_tier_1_when_the_2x_tier_needs_it():
+    ungated = read_tier(_frame(RALLY_IN_A_FALL), SignalParams(vol_x2=1.0))
+    gated = read_tier(_frame(RALLY_IN_A_FALL), SignalParams(vol_x2=1.0, sma_x2=200))
+
+    assert ungated is not None and gated is not None
+    assert gated.close > gated.ema  # the frame is what the test needs
+    assert (ungated.tier, gated.tier) == (2, 1)
+
+
+def test_a_rise_above_the_sma_keeps_tier_2_when_the_2x_tier_needs_it():
+    reading = read_tier(_frame(RISING), SignalParams(sma_x2=200))
+
+    assert reading is not None
+    assert reading.tier == 2
+
+
+def test_too_short_a_history_for_the_sma_blocks_the_2x_tier():
+    reading = read_tier(_frame(RISING[:150]), SignalParams(sma_x2=200))
+
+    assert reading is not None
+    assert reading.tier == 1
+
+
+def test_the_2x_tier_does_not_need_the_sma_by_default():
+    assert SignalParams().sma_x2 is None
 
 
 def test_too_short_history_reads_nothing():

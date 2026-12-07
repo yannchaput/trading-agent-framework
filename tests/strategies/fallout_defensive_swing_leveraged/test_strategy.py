@@ -17,6 +17,8 @@ from tests.fakes import FakeBroker, FakeClock, FakeRegimeSource, bar_payload, et
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
+from trading_agent_framework.backtesting.data.spliced import SplicedDailyData
+from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
 from trading_agent_framework.core.strategy import DAILY_WARMUP_FLOOR
@@ -240,6 +242,15 @@ def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pyt
 def test_macd_condition_keeps_a_trend_without_momentum_at_1x(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path, shipped_defaults=True)
     strategy.parameters["macd_x2"] = True  # the SPY frame is a straight line: ADX far above 20, MACD not above its signal
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
+
+
+def test_sma_condition_reaches_the_signals(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    strategy.parameters["sma_x2"] = 100_000  # longer than any history: the SMA is never known, so never 2x
 
     strategy.on_trading_iteration()
 
@@ -555,7 +566,10 @@ def test_backtest_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     strategy.run_backtesting()
 
     assert seen["timestep"] == "minute" and seen["agent_telemetry"] is False
-    assert (seen["data_source"].func, seen["data_source"].keywords) == (YearChunkedData, {"inner": AlpacaBacktestData})
+    assert seen["data_source"].func is YearChunkedData
+    window = seen["data_source"].keywords["inner"](datetime(2016, 1, 4, tzinfo=MARKET_TZ), datetime(2016, 2, 1, tzinfo=MARKET_TZ))
+    assert isinstance(window, SplicedDailyData)  # Alpaca's bars, Yahoo's daily history before them (Alpaca has none before 2016)
+    assert (type(window._inner), type(window._history)) == (AlpacaBacktestData, YahooBacktestData)
     assert seen["fees"] is strategy.fees and "warmup_trading_days" not in seen
     assert "warmup_trading_days" not in strategy.parameters  # the daily preload is the only warm-up
     assert set(seen["daily_assets"]) == {Asset(s) for s in ("SPY", "SSO", "UPRO", "QQQ", "QLD", "TQQQ")}  # both signals and every fund

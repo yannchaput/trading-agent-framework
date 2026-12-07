@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 from functools import partial
 from typing import Any
@@ -21,6 +21,8 @@ import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.chunked import YearChunkedData
+from trading_agent_framework.backtesting.data.spliced import SplicedDailyData
+from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
@@ -89,6 +91,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
         "park_below_ema": True,  # False: never park, a sleeve under its EMA holds the 1x fund and only its stop defends it
         "macd_x2": False,  # True: the 2x tier also needs MACD above its signal (a trend with momentum), not only ADX or volatility
+        "sma_x2": None,  # a length in sessions: the 2x tier also needs the close above its simple average (e.g. 200)
         "vol_x2": None,  # a yearly fraction (0.12 = 12%): the 2x tier needs the index's 20-session realised volatility under it, in place of ADX > adx_x2
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
@@ -262,6 +265,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             park_below_ema=self.parameters["park_below_ema"],
             vol_x2=self.parameters["vol_x2"],
             macd_x2=self.parameters["macd_x2"],
+            sma_x2=self.parameters["sma_x2"],
         )
         reading = read_tier(frame, params)
         if reading is None:
@@ -802,9 +806,14 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         defaults: dict[str, Any] = dict(
             daily_assets=[Asset(symbol) for symbol in symbols],  # the signals' and funds' daily history, from before the start
             # minute bars one year at a time (the window is two years); daily bars come from the whole window
-            data_source=partial(YearChunkedData, inner=AlpacaBacktestData),
+            data_source=partial(YearChunkedData, inner=_alpaca_with_yahoo_history),
             timestep="minute",
             agent_telemetry=False,  # no agent runs
             fees=self.fees,
         )
         return super().run_backtesting(**{**defaults, **overrides})
+
+
+def _alpaca_with_yahoo_history(start: datetime, end: datetime) -> SplicedDailyData:
+    """Alpaca bars over `[start, end]`, with Yahoo daily bars before Alpaca's first (2016-01-04) for the indicators' warm-up."""
+    return SplicedDailyData(AlpacaBacktestData(start, end), YahooBacktestData(start, end))
