@@ -14,7 +14,7 @@ class SignalParams:
 
     `park_below_ema` False: below the EMA the tier is 1, never 0 (the stop is the only defence).
     `vol_x2` set: the 2x tier needs the index's realised volatility (yearly, over `vol_length` sessions) under it,
-    in place of ADX above `adx_x2`.
+    in place of ADX above `adx_x2`. `macd_x2` True: the 2x tier also needs MACD above its signal.
     """
 
     ema_length: int = 100
@@ -27,6 +27,7 @@ class SignalParams:
     park_below_ema: bool = True
     vol_x2: float | None = None
     vol_length: int = 20
+    macd_x2: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
     up = last > average
     macd_up = line > signal
     strong = volatility < params.vol_x2 if params.vol_x2 is not None else strength > params.adx_x2
+    strong = strong and (macd_up or not params.macd_x2)
     if up and strength > params.adx_x3:
         tier = 3
     elif up and strong:

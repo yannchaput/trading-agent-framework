@@ -88,6 +88,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "adx_x3": 101,  # ADX above this (with the close above the EMA) raises the tier to 3; 101 keeps the 3x funds off (ADX tops out at 100), 30 turns them on
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
         "park_below_ema": True,  # False: never park, a sleeve under its EMA holds the 1x fund and only its stop defends it
+        "macd_x2": False,  # True: the 2x tier also needs MACD above its signal (a trend with momentum), not only ADX or volatility
         "vol_x2": None,  # a yearly fraction (0.12 = 12%): the 2x tier needs the index's 20-session realised volatility under it, in place of ADX > adx_x2
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
@@ -260,6 +261,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             macd_signal=smoothing,
             park_below_ema=self.parameters["park_below_ema"],
             vol_x2=self.parameters["vol_x2"],
+            macd_x2=self.parameters["macd_x2"],
         )
         reading = read_tier(frame, params)
         if reading is None:

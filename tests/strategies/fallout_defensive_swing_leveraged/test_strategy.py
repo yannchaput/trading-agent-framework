@@ -237,6 +237,15 @@ def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pyt
     assert "ADX 100.0, vol 0.0%, MACD " in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
 
 
+def test_macd_condition_keeps_a_trend_without_momentum_at_1x(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    strategy.parameters["macd_x2"] = True  # the SPY frame is a straight line: ADX far above 20, MACD not above its signal
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
+
+
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     caplog.set_level("INFO")
