@@ -11,27 +11,20 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode
 FUNDS = {"spy": {"SPY", "SSO"}, "qqq": {"QQQ", "QLD"}}
 
 
-def _differences(sleeves: dict[str, Sleeve], account: dict[str, D], busy: Set[str] = frozenset(), park_busy: bool = False):
-    return differences(sleeves, account, FUNDS, "SHV", busy, park_busy)
+def _differences(sleeves: dict[str, Sleeve], account: dict[str, D], busy: Set[str] = frozenset()):
+    return differences(sleeves, account, FUNDS, busy)
 
 
 def test_orders_not_yet_recorded_are_not_compared() -> None:
     sleeves = {"spy": Sleeve(), "qqq": Sleeve()}
 
-    assert _differences(sleeves, {"SSO": D(1), "SHV": D(2)}, busy={"spy"}, park_busy=True) == []
+    assert _differences(sleeves, {"SSO": D(1)}, busy={"spy"}) == []
 
 
-@pytest.mark.parametrize(
-    ("qqq", "taker"),
-    [
-        (Sleeve(want="QLD"), "qqq"),  # the only sleeve free to hold them
-        (Sleeve(mode=Mode.STOPPED, sale_price=D(1)), None),  # it waits for its buy-back
-    ],
-)
-def test_orphan_park_shares_never_go_to_a_busy_sleeve(qqq: Sleeve, taker: str | None) -> None:
-    sleeves = {"spy": Sleeve(want="SHV"), "qqq": qqq}
+def test_shares_the_sleeve_does_not_know_and_shares_it_lost_are_differences() -> None:
+    sleeves = {"spy": Sleeve(), "qqq": Sleeve(mode=Mode.INVESTED, held="QLD", quantity=D(4))}
 
-    assert _differences(sleeves, {"SHV": D(2)}, busy={"spy"}) == [(taker, "SHV", D(2))]
+    assert _differences(sleeves, {"SSO": D(1), "QLD": D(3)}) == [("spy", "SSO", D(1)), ("qqq", "QLD", D(-1))]
 
 
 @pytest.mark.parametrize(

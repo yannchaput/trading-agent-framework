@@ -7,9 +7,7 @@ import pandas as pd
 from trading_agent_strategies.fallout_defensive_swing_leveraged.signals import SignalParams, atr, read_tier
 
 RISING = [100.0 + i for i in range(300)]
-# Accelerating fall: a straight line leaves MACD equal to its signal, up to float noise.
 FALLING = [1000.0 - 0.005 * i * i for i in range(300)]
-FALL_THEN_BOUNCE = [400.0 - i for i in range(250)] + [151.0 + 3.0 * i for i in range(1, 11)]
 # Same rise, swinging 5 points up and down every session: about 40% realised volatility a year.
 CHOPPY_RISE = [100.0 + i + (5.0 if i % 2 else -5.0) for i in range(300)]
 
@@ -18,64 +16,44 @@ def _frame(closes: list[float], spread: float = 0.5) -> pd.DataFrame:
     return pd.DataFrame({"high": [c + spread for c in closes], "low": [c - spread for c in closes], "close": closes})
 
 
-def _tier(closes: list[float], params: SignalParams) -> int:
-    reading = read_tier(_frame(closes), params)
-    assert reading is not None
-    return reading.tier
-
-
-def test_strong_uptrend_is_tier_2():
-    assert _tier(RISING, SignalParams()) == 2
-
-
-def test_weak_uptrend_is_tier_1():
-    assert _tier(RISING, SignalParams(adx_x2=1000)) == 1
-
-
-def test_downtrend_is_tier_0():
-    assert _tier(FALLING, SignalParams()) == 0
-
-
-def test_below_ema_with_macd_turning_up_is_tier_1():
-    reading = read_tier(_frame(FALL_THEN_BOUNCE), SignalParams())
-
-    assert reading is not None
-    assert reading.close < reading.ema
-    assert reading.macd_up
-    assert reading.tier == 1
-
-
-def test_downtrend_holds_the_index_when_parking_is_off():
-    assert _tier(FALLING, SignalParams(park_below_ema=False)) == 1
-
-
-def test_calm_uptrend_is_tier_2_under_the_volatility_cap():
-    reading = read_tier(_frame(RISING), SignalParams(adx_x2=1000, vol_x2=0.12))
-
-    assert reading is not None
-    assert reading.vol < Decimal("0.12")
-    assert reading.tier == 2  # the cap replaces ADX: an ADX level of 1000 would give tier 1
-
-
-def test_choppy_uptrend_stays_tier_1_over_the_volatility_cap():
-    reading = read_tier(_frame(CHOPPY_RISE), SignalParams(vol_x2=0.12))
+def test_calm_uptrend_is_tier_2():
+    reading = read_tier(_frame(RISING), SignalParams())
 
     assert reading is not None
     assert reading.close > reading.ema
-    assert reading.vol > Decimal("0.12")
+    assert reading.vol < Decimal("0.25")
+    assert reading.tier == 2
+
+
+def test_choppy_uptrend_stays_tier_1_over_the_volatility_cap():
+    reading = read_tier(_frame(CHOPPY_RISE), SignalParams())
+
+    assert reading is not None
+    assert reading.close > reading.ema
+    assert reading.vol > Decimal("0.25")
     assert reading.tier == 1
 
 
-def test_parking_and_adx_tier_2_are_the_defaults():
-    assert SignalParams().park_below_ema is True
-    assert SignalParams().vol_x2 is None
+def test_the_cap_is_a_setting():
+    reading = read_tier(_frame(RISING), SignalParams(vol_x2=0.0))
+
+    assert reading is not None
+    assert reading.tier == 1
+
+
+def test_downtrend_holds_tier_1_never_cash():
+    reading = read_tier(_frame(FALLING), SignalParams())
+
+    assert reading is not None
+    assert reading.close < reading.ema
+    assert reading.tier == 1
 
 
 def test_too_short_history_reads_nothing():
     assert read_tier(_frame(RISING[:50]), SignalParams()) is None
 
 
-def test_history_too_short_for_adx_reads_nothing():
+def test_history_too_short_for_the_volatility_reads_nothing():
     assert read_tier(_frame(RISING[:20]), SignalParams(ema_length=10)) is None
 
 

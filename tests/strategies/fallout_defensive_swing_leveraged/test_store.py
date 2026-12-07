@@ -29,13 +29,12 @@ def _full(mode: Mode, fund: str) -> Sleeve:
         stop_order_id="stop-1",
         buyback_order_id="buy-1",
         planned_session=date(2026, 11, 5),
-        stop_refused_session=date(2026, 11, 3),
         stop_placed_session=date(2026, 11, 4),
         buyback_placed_session=date(2026, 11, 5),
     )
 
 
-SAVED = {"spy": _full(Mode.INVESTED, "SSO"), "qqq": _full(Mode.PARKED, "SHV")}
+SAVED = {"spy": _full(Mode.INVESTED, "SSO"), "qqq": _full(Mode.INVESTED, "QLD")}
 
 
 def _store(path: Path, *, fresh: bool = False) -> StateStore:

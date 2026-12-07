@@ -31,9 +31,14 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode
 
 NAME = "fallout_defensive_swing_leveraged"
 TODAY = date(2026, 11, 30)
-PRICES = {"SPY": D(80), "SSO": D(100), "QQQ": D(90), "QLD": D(60), "SHV": D(110)}
+PRICES = {"SPY": D(80), "SSO": D(100), "QQQ": D(90), "QLD": D(60)}
 RISING = [100 + i * 0.5 for i in range(300)]  # tier 2
-FALLING = [500 - 0.003 * i * i for i in range(300)]  # accelerating fall: under its EMA, MACD down -> tier 0
+INERT = RISING[:50]  # too short for the EMA100: a sleeve on these bars is never planned, so it never trades
+
+
+def _qqq_trades(broker: FillingBroker) -> None:
+    """Give the QQQ sleeve enough bars to be planned: it then buys QLD."""
+    broker.bar_frames["QQQ"] = _daily(RISING)
 
 
 def _daily(closes: Sequence[float]) -> pd.DataFrame:
@@ -54,7 +59,7 @@ class FillingBroker(FakeBroker):
         self.fake_clock = clock
         self.account = AccountBalances(cash=D(10000), portfolio_value=D(10000), buying_power=D(10000))
         self.bar_frames = {symbol: _daily(RISING) for symbol in PRICES}
-        self.bar_frames["QQQ"] = _daily(FALLING)
+        self.bar_frames["QQQ"] = _daily(INERT)  # QQQ trades only in the tests that switch it on (`_qqq_trades`)
         for symbol, price in PRICES.items():
             self.price(symbol, price)
         self.stuck: set[str] = set()
@@ -181,7 +186,7 @@ def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     assert strategy.state_file().name == f"{NAME}_state_paper.json"
 
 
-STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO"}, park="SHV", stop_atr=D(1), buyback_dip=D("0.01"))
+STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D(1), buyback_dip=D("0.01"))
 STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_session=date(2025, 1, 10))
 
 
@@ -195,8 +200,6 @@ STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_sess
             "INVESTED: 9.46 QQQ, stop 498.10 -> keep, place today's stop",
         ),
         (Sleeve(mode=Mode.INVESTED, held="QQQ", want="QLD", quantity=D("9.461210")), "INVESTED: 9.46 QQQ, signal now wants QLD -> sell QQQ, then buy QLD"),
-        (Sleeve(mode=Mode.PARKED, held="SHV", want="SHV", quantity=D("55.1")), "PARKED: 55.10 SHV -> keep"),
-        (Sleeve(mode=Mode.PARKED, held="SHV", want="SSO", quantity=D("55.1")), "PARKED: 55.10 SHV, signal now wants SSO -> sell SHV, then buy SSO"),
         (Sleeve(want="SSO"), "NO POSITION -> buy SSO"),
     ],
 )
@@ -206,55 +209,48 @@ def test_status_says_where_the_sleeve_stands_and_what_comes_next(sleeve: Sleeve,
 
 def test_the_shipped_stop_is_1_5_atr(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     strategy.parameters["stop_atr"] = FalloutDefensiveSwingLeveragedStrategy.parameters["stop_atr"]  # the class default, which `_setup` replaced
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "QLD")]
     spy = strategy.store.load()["spy"]
     assert (spy.held, spy.tier) == ("SSO", 2)
     assert spy.stop_price == spy.entry_price - D(3)  # 1.5 ATR: every bar of the frame has a range of 2
 
 
-def test_parking_off_buys_the_index_of_a_falling_sleeve_instead_of_the_park_fund(tmp_path: Path) -> None:
+def test_volatility_cap_keeps_the_index_at_1x(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    strategy.parameters["park_below_ema"] = False
-
-    strategy.on_trading_iteration()
-
-    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "QQQ")]
-    assert strategy.store.load()["qqq"].tier == 1
-
-
-def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     strategy.parameters["vol_x2"] = 0.0  # no index is ever under a zero cap: the strong trend stays at 1x
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "QQQ")]
     assert "[spy] tier 1 (" in caplog.text
-    assert "ADX 100.0, vol 0.0%, MACD " in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
+    assert "vol 0.0%" in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
 
 
-def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_first_tick_buys_the_tier_fund_of_each_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "QLD")]
     assert [o.order_type for o in broker.submitted] == [OrderType.LIMIT, OrderType.LIMIT]
     sleeves = strategy.store.load()
     spy, qqq = sleeves["spy"], sleeves["qqq"]
     assert (spy.mode, spy.held, spy.quantity, spy.tier, spy.planned_session) == (Mode.INVESTED, "SSO", broker.quantity("SSO"), 2, TODAY)
     assert spy.entry_price == D("100.01")  # the average fill price
     assert spy.stop_price == D("100.01") - D(2)  # one ATR: every bar of the frame has a range of 2
-    assert (qqq.mode, qqq.held, qqq.quantity, qqq.stop_price) == (Mode.PARKED, "SHV", broker.quantity("SHV"), None)
+    assert (qqq.mode, qqq.held, qqq.tier) == (Mode.INVESTED, "QLD", 2)
     assert "[spy] tier 2 (high) = 2x SSO (close 249.50, EMA100 " in caplog.text
-    assert "[qqq] tier 0 (weak) = SHV (close " in caplog.text
-    assert "MACD down) | NO POSITION -> buy SHV" in caplog.text
+    assert "[qqq] tier 2 (high) = 2x QLD (close " in caplog.text
+    assert "vol 0.0%) | NO POSITION -> buy QLD" in caplog.text
 
 
 def test_each_buy_is_49_percent_of_the_book_at_most(tmp_path: Path) -> None:
@@ -301,11 +297,12 @@ def test_limits_are_the_quote_plus_or_minus_the_offset_rounded_to_the_cent(tmp_p
 
 def test_no_price_at_all_skips_that_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     del broker.quotes["SSO"], broker.last_prices["SSO"]
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")]
     assert "no price for SSO" in caplog.text
 
 
@@ -315,7 +312,7 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tm
     held, count = broker.quantity("SSO"), len(broker.submitted)
 
     _next_session(broker)
-    strategy.parameters["adx_x2"] = 101  # same bars, now tier 1
+    strategy.parameters["vol_x2"] = 0.0  # same bars, now tier 1
     strategy.on_trading_iteration()
 
     # the account may not show the proceeds yet: nothing is bought on the tick of the sale
@@ -337,7 +334,7 @@ def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path:
     strategy.on_trading_iteration()
     count, reads = len(broker.submitted), len(broker.bars_calls)
 
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     strategy.on_trading_iteration()
 
     assert [o.order_type for o in broker.submitted[count:]] == [OrderType.STOP]  # the entry's stop, no switch
@@ -383,7 +380,7 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
     strategy.on_trading_iteration()
     count = len(broker.submitted)
     _next_session(broker)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     broker.partial = {"SSO": D("0.5")}
 
     strategy.on_trading_iteration()
@@ -405,53 +402,56 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
 
 def test_an_order_still_active_skips_only_its_sleeve_and_its_fill_is_recorded_later(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     broker.stuck, broker.ignores_cancel = {"SSO"}, True
 
     strategy.on_trading_iteration()
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "SHV")]
-    assert strategy.store.load()["qqq"].mode is Mode.PARKED
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "QLD"), (OrderSide.SELL, "QLD")]  # the last is QLD's stop
+    assert strategy.store.load()["qqq"].mode is Mode.INVESTED
 
     broker.stuck = set()
     broker.process_orders()  # it fills after all
     strategy.on_trading_iteration()
 
-    assert [o.order_type for o in broker.submitted[2:]] == [OrderType.STOP]
+    assert [o.order_type for o in broker.submitted[2:]] == [OrderType.STOP, OrderType.STOP]  # QLD's and SSO's
     spy = strategy.store.load()["spy"]
     assert (spy.mode, spy.quantity) == (Mode.INVESTED, broker.quantity("SSO"))
 
 
 def test_a_refused_order_is_logged_and_the_other_sleeve_still_trades(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     broker.rejected = {"SSO"}
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")]
     assert "submitting buy SSO failed" in caplog.text
 
 
 def test_missing_bars_skips_only_that_sleeve_and_is_retried(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     qqq = broker.bar_frames.pop("QQQ")
 
     strategy.on_trading_iteration()
     strategy.on_trading_iteration()
 
-    assert broker.quantity("SSO") > 0 and broker.quantity("SHV") == 0
+    assert broker.quantity("SSO") > 0 and broker.quantity("QLD") == 0
     assert caplog.text.count("no daily bars for QQQ") == 1
 
     broker.bar_frames["QQQ"] = qqq
     strategy.on_trading_iteration()
 
-    assert broker.quantity("SHV") > 0
+    assert broker.quantity("QLD") > 0
 
 
 def test_a_bars_error_or_a_short_history_skips_the_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     broker.bar_frames["SPY"] = _daily(RISING[:50])
-    broker.bar_frames["QQQ"] = _daily(FALLING[:50])
+    broker.bar_frames["QQQ"] = _daily(INERT)
 
     strategy.on_trading_iteration()
     strategy.on_trading_iteration()
@@ -468,40 +468,25 @@ def test_a_bars_error_or_a_short_history_skips_the_sleeve(tmp_path: Path, caplog
 
 def test_a_fund_without_an_atr_is_not_bought(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
-    del broker.bar_frames["SSO"], broker.bar_frames["SHV"]  # the park fund needs no ATR
+    _qqq_trades(broker)
+    del broker.bar_frames["SSO"]
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")]
     assert "no ATR for SSO" in caplog.text
 
 
 def test_a_stopped_sleeve_is_left_alone(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     stopped = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D(95), planned_session=TODAY)
     strategy.store.save({"spy": stopped})
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")]
     assert strategy.store.load()["spy"] == stopped
-
-
-def test_each_sleeve_sells_only_its_own_share_of_the_park_fund(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.hold("SHV", D(70))
-    strategy.store.save(
-        {
-            "spy": Sleeve(mode=Mode.PARKED, held="SHV", quantity=D(30), want="SHV", tier=0),
-            "qqq": Sleeve(mode=Mode.PARKED, held="SHV", quantity=D(40), want="SHV", tier=0),
-        }
-    )
-
-    strategy.on_trading_iteration()
-
-    assert [(o.side, o.asset.symbol, o.quantity) for o in broker.submitted][0] == (OrderSide.SELL, "SHV", D(30))
-    assert broker.quantity("SHV") == D(40)
-    assert strategy.store.load()["qqq"].quantity == D(40)
 
 
 def _invested_with_a_stop(broker: FillingBroker, strategy: FalloutDefensiveSwingLeveragedStrategy) -> Order:
@@ -511,7 +496,7 @@ def _invested_with_a_stop(broker: FillingBroker, strategy: FalloutDefensiveSwing
     sleeves["spy"] = replace(sleeves["spy"], stop_order_id=stop.identifier)
     strategy.store.save(sleeves)
     _next_session(broker)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     return stop
 
 
@@ -619,7 +604,7 @@ def _new_day(broker: FillingBroker, strategy: FalloutDefensiveSwingLeveragedStra
 
 
 def _protected(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
-    """SSO bought on the first tick, its stop placed on the second; the QQQ sleeve parked."""
+    """SSO bought on the first tick, its stop placed on the second; the QQQ sleeve has too few bars to trade."""
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
     _tick(broker, strategy)
@@ -665,19 +650,17 @@ def test_entry_fill_gets_a_day_stop_one_atr_under_it(tmp_path: Path) -> None:
     assert (stop.quantity, stop.stop_price) == (broker.quantity("SSO"), D("98.01"))
     _tick(broker, strategy)
     assert len(_stops(broker)) == 1
-    assert not [o for o in broker.submitted if o.asset.symbol == "SHV" and o.side is OrderSide.SELL]
 
 
 def test_stop_fill_moves_the_sleeve_to_stopped_and_cash(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    parked = broker.quantity("SHV")
     broker.price("SSO", D(97))
 
     _tick(broker, strategy)
 
     spy = _spy(strategy)
     assert (spy.mode, spy.sale_price, spy.stop_session, spy.stop_order_id) == (Mode.STOPPED, D("96.99"), TODAY, None)
-    assert (broker.quantity("SSO"), broker.quantity("SHV")) == (0, parked)
+    assert broker.quantity("SSO") == 0
 
 
 def test_no_buyback_on_the_stop_session(tmp_path: Path) -> None:
@@ -735,7 +718,7 @@ def test_tier_change_cancels_the_buyback(tmp_path: Path) -> None:
     _new_day(broker, strategy)
     buyback = _order(broker, _spy(strategy).buyback_order_id)
     _next_session(broker)  # no expiry: the order is still live when the tier changes
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
 
     strategy.on_trading_iteration()
 
@@ -762,7 +745,7 @@ def test_an_unconfirmed_buyback_cancel_delays_the_new_tier(tmp_path: Path) -> No
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
     _next_session(broker)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     broker.ignores_cancel = True
 
     strategy.on_trading_iteration()
@@ -848,7 +831,7 @@ def test_a_stop_filled_before_the_switch_sale_is_not_sold_twice(tmp_path: Path) 
     broker, strategy = _protected(tmp_path)
     broker.price("SSO", D(97))
     broker.process_orders()
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     _next_session(broker)
 
     strategy.on_trading_iteration()
@@ -859,7 +842,7 @@ def test_a_stop_filled_before_the_switch_sale_is_not_sold_twice(tmp_path: Path) 
 @pytest.mark.parametrize("part", [None, D("0.4")])
 def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, part: D | None) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     _next_session(broker)
     broker.price("SSO", D(97))
     if part is not None:
@@ -884,7 +867,7 @@ def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, 
 
 def test_no_stop_while_a_switch_is_pending(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     broker.stuck = {"SSO"}
 
     _new_day(broker, strategy)
@@ -900,23 +883,6 @@ def test_a_stop_is_placed_even_when_the_session_cannot_be_planned(tmp_path: Path
     _new_day(broker, strategy)
 
     assert len(_stops(broker)) == 2
-
-
-PDT_REFUSAL = '{"code":40310100,"message":"trade denied due to pattern day trading protection"}'
-
-
-def test_refused_stop_waits_for_the_next_session(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.rejected, broker.refusal = {"SSO-stop"}, PDT_REFUSAL
-
-    strategy.on_trading_iteration()
-    _tick(broker, strategy)
-    _tick(broker, strategy)
-
-    assert len(broker.refused) == 1 and "pattern day trader" in caplog.text
-    broker.rejected = set()
-    _new_day(broker, strategy)
-    assert len(_stops(broker)) == 1
 
 
 def test_a_stop_rejected_after_acceptance_is_placed_again(tmp_path: Path) -> None:
@@ -944,39 +910,6 @@ def test_adopts_an_unowned_fund_position_with_a_stop(tmp_path: Path) -> None:
     assert _buys(broker) == []
 
 
-def test_orphan_park_shares_go_to_one_sleeve(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.hold("SHV", D(10))
-    strategy.store.save({"qqq": Sleeve(want="SHV", tier=0, planned_session=TODAY)})
-
-    strategy.on_trading_iteration()
-    strategy.on_trading_iteration()  # a growth is believed the second time
-
-    qqq = strategy.store.load()["qqq"]
-    assert (qqq.mode, qqq.held, qqq.quantity) == (Mode.PARKED, "SHV", 10)
-    assert _buys(broker, "SHV") == []
-
-
-@pytest.mark.parametrize(("account", "spy", "qqq"), [(75, 30, 45), (50, 30, 20), (20, 20, 0)])
-def test_park_shares_are_matched_to_the_account(tmp_path: Path, account: int, spy: int, qqq: int) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.hold("SHV", D(account))
-    strategy.parameters["adx_x2"] = 101
-    strategy.store.save(
-        {
-            "spy": Sleeve(mode=Mode.PARKED, held="SHV", quantity=D(30), want="SHV", tier=0, planned_session=TODAY),
-            "qqq": Sleeve(mode=Mode.PARKED, held="SHV", quantity=D(40), want="SHV", tier=0, planned_session=TODAY),
-        }
-    )
-
-    strategy.on_trading_iteration()
-    strategy.on_trading_iteration()  # a shrink is believed the second time
-
-    sleeves = strategy.store.load()
-    assert (sleeves["spy"].quantity, sleeves["qqq"].quantity) == (spy, qqq)
-    assert sleeves["qqq"].mode is (Mode.PARKED if qqq else Mode.FRESH)
-
-
 def test_an_empty_positions_read_is_not_a_sale_until_seen_twice(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     strategy.on_trading_iteration()
@@ -1000,7 +933,7 @@ def test_shares_gone_on_two_reads_stop_the_sleeve_at_the_last_price(tmp_path: Pa
 
     sleeves = strategy.store.load()
     assert (sleeves["spy"].mode, sleeves["spy"].sale_price) == (Mode.STOPPED, D(100))
-    assert (sleeves["qqq"].mode, sleeves["qqq"].quantity) == (Mode.FRESH, 0)
+    assert "qqq" not in sleeves  # its bars are too short: never planned
 
 
 def test_a_failed_positions_read_does_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1025,12 +958,13 @@ def test_an_unknown_open_order_is_canceled_before_trading(tmp_path: Path) -> Non
 
 def test_a_sleeve_waits_while_an_unknown_order_cannot_be_canceled(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     broker.unseen = [strategy.create_order("SSO", 10, OrderSide.BUY, limit_price=D(90))]
     broker.ignores_cancel = True
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")]
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")]
 
 
 def test_an_unrecorded_stop_at_the_broker_is_adopted(tmp_path: Path) -> None:
@@ -1038,17 +972,18 @@ def test_an_unrecorded_stop_at_the_broker_is_adopted(tmp_path: Path) -> None:
     strategy.on_trading_iteration()
     stop = strategy.create_order("SSO", broker.quantity("SSO"), OrderSide.SELL, stop_price=D(98))
     broker.unseen = [stop]  # accepted although the submit raised
-    strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), stop_refused_session=TODAY)})
+    strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), stop_order_id=None)})
 
     _tick(broker, strategy)
 
     spy = _spy(strategy)
-    assert (spy.stop_order_id, spy.stop_refused_session) == (stop.identifier, None)
+    assert spy.stop_order_id == stop.identifier
     assert broker.canceled == [] and _stops(broker) == []
 
 
 def test_a_rule_error_in_one_sleeve_does_not_stop_the_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     original = strategy._plan
 
     def plan(name: str, sleeve: Sleeve, today: date) -> Sleeve | None:
@@ -1060,7 +995,7 @@ def test_a_rule_error_in_one_sleeve_does_not_stop_the_other(tmp_path: Path, monk
 
     strategy.on_trading_iteration()
 
-    assert _orders(broker) == [(OrderSide.BUY, "SHV")] and "[spy] boom" in caplog.text
+    assert _orders(broker) == [(OrderSide.BUY, "QLD")] and "[spy] boom" in caplog.text
 
 
 def test_an_over_fill_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1144,7 +1079,7 @@ def test_a_failed_order_lookup_keeps_the_stop_id_and_sends_nothing(tmp_path: Pat
 
     monkeypatch.setattr(broker, "pull_order", fail)
     count = len(broker.submitted)
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     _next_session(broker)
 
     strategy.on_trading_iteration()
@@ -1175,27 +1110,12 @@ def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) 
     broker.rejected, broker.refusal = {"SSO-stop"}, "connection reset"
     strategy.on_trading_iteration()
     _tick(broker, strategy)
-    assert _spy(strategy).stop_refused_session is None
+    assert _spy(strategy).stop_order_id is None
 
     broker.rejected = set()
     _tick(broker, strategy)
 
     assert len(_stops(broker)) == 1
-
-
-def test_a_crossed_stop_sells_even_on_a_refused_day(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    broker.rejected, broker.refusal = {"SSO-stop"}, PDT_REFUSAL
-    strategy.on_trading_iteration()
-    _tick(broker, strategy)
-    broker.price("SSO", D(90))
-
-    _tick(broker, strategy)
-
-    assert (_spy(strategy).mode, broker.quantity("SSO")) == (Mode.STOPPED, 0)
-
-
-# --- lost stream events ----------------------------------------------------------------------
 
 
 def _filled_unheard(broker: FillingBroker, order: Order, price: D) -> None:
@@ -1223,7 +1143,7 @@ def test_a_lost_stop_fill_is_read_next_session_and_applied_once(tmp_path: Path) 
 def test_a_failed_stop_cancel_reads_the_fill_and_sells_nothing_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     broker, strategy = _protected(tmp_path)
     stop = _stops(broker)[0]
-    strategy.parameters["adx_x2"] = 101
+    strategy.parameters["vol_x2"] = 0.0
     strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), planned_session=None)})
     count = len(broker.submitted)
 
@@ -1389,40 +1309,17 @@ def test_a_split_after_a_large_gain_rescales_and_sells_nothing(tmp_path: Path) -
 
 
 def test_found_shares_need_two_consecutive_reads(tmp_path: Path) -> None:
-    broker, strategy = _protected(tmp_path)  # the parked QQQ sleeve has no order that would hide a difference
-    held = broker.quantity("SHV")
+    broker, strategy = _setup(tmp_path)
+    broker.bar_frames["SPY"] = _daily(INERT)  # no sleeve is planned: no order of its own hides a difference
     for extra in (3, 0, 3):
-        broker.hold("SHV", held + extra)
+        broker.hold("QLD", D(extra))
         _tick(broker, strategy)
 
-        assert strategy.store.load()["qqq"].quantity == held
+        assert strategy.store.load().get("qqq", Sleeve()).quantity == 0
 
     _tick(broker, strategy)
 
-    assert strategy.store.load()["qqq"].quantity == held + 3
-
-
-def test_an_unremovable_park_order_still_protects_the_other_sleeve(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    strategy.on_trading_iteration()
-    broker.unseen = [strategy.create_order("SHV", 1, OrderSide.BUY, limit_price=D(90))]
-    broker.ignores_cancel = True
-    _new_day(broker, strategy)
-
-    assert [o.quantity for o in _stops(broker)] == [_spy(strategy).quantity]
-    assert _spy(strategy).planned_session == TODAY  # not planned: no switch while the park order is unknown
-
-
-def test_an_unremovable_park_order_does_not_protect_a_sleeve_with_missing_shares(tmp_path: Path) -> None:
-    broker, strategy = _setup(tmp_path)
-    strategy.on_trading_iteration()
-    broker.unseen = [strategy.create_order("SHV", 1, OrderSide.BUY, limit_price=D(90))]
-    broker.ignores_cancel = True
-    broker.positions = []
-
-    _tick(broker, strategy)
-
-    assert _stops(broker) == []
+    assert strategy.store.load()["qqq"].quantity == 3
 
 
 def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1437,7 +1334,7 @@ def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptur
     assert f"[spy] STOP ORDER sent: sell {quantity} SSO if price falls to 98.01" in caplog.text
 
     _next_session(broker)
-    strategy.parameters["adx_x2"] = 101  # now tier 1
+    strategy.parameters["vol_x2"] = 0.0  # now tier 1
     strategy.on_trading_iteration()
 
     assert f"[spy] SWITCH SELL sent: sell {quantity} SSO, limit 99.79" in caplog.text
@@ -1481,6 +1378,7 @@ def test_a_fill_repeats_the_purpose_of_its_order(tmp_path: Path, caplog: pytest.
 
 def test_a_refused_order_is_not_announced_as_sent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
+    _qqq_trades(broker)
     broker.rejected = {"SSO"}
     caplog.set_level("INFO")
 

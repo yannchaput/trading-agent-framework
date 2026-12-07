@@ -18,7 +18,7 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     stop_crossed,
 )
 
-P = SleeveParams(funds={1: "SPY", 2: "SSO"}, park="SHV", stop_atr=D("1.0"), buyback_dip=D("0.01"))
+P = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D("1.0"), buyback_dip=D("0.01"))
 DAY = date(2026, 3, 2)
 NEXT_DAY = date(2026, 3, 3)
 
@@ -36,10 +36,6 @@ def stopped(invested: Sleeve) -> Sleeve:
 def test_fresh_sleeve_wants_the_tier_fund():
     s = plan_session(Sleeve(), 2, DAY, P)
     assert (s.mode, s.want, s.tier, s.planned_session) == (Mode.FRESH, "SSO", 2, DAY)
-
-
-def test_tier_0_wants_the_park_fund():
-    assert plan_session(Sleeve(), 0, DAY, P).want == "SHV"
 
 
 def test_tier_change_keeps_an_invested_sleeve_until_the_switch(invested):
@@ -63,11 +59,6 @@ def test_entry_fill_without_atr_is_refused_for_a_leveraged_fund():
         on_entry_fill(Sleeve(want="SSO", tier=2), "SSO", D("10"), D("100"), None, P)
 
 
-def test_park_fill_has_no_stop():
-    s = on_entry_fill(Sleeve(want="SHV", tier=0), "SHV", D("5"), D("110"), None, P)
-    assert (s.mode, s.held, s.stop_price) == (Mode.PARKED, "SHV", None)
-
-
 def test_stop_fill_moves_to_stopped_with_a_buyback_one_percent_lower(stopped):
     s = stopped
     assert (s.mode, s.held, s.want, s.sale_price) == (Mode.STOPPED, None, None, D("97"))
@@ -87,17 +78,15 @@ def test_stopped_same_tier_keeps_waiting_for_the_buyback(stopped):
     assert s.planned_session == NEXT_DAY
 
 
-@pytest.mark.parametrize(("tier", "want"), [(1, "SPY"), (0, "SHV")])
-def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped, tier, want):
-    s = plan_session(stopped, tier, NEXT_DAY, P)
-    assert (s.mode, s.want, s.tier) == (Mode.FRESH, want, tier)
+def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped):
+    s = plan_session(stopped, 1, NEXT_DAY, P)
+    assert (s.mode, s.want, s.tier) == (Mode.FRESH, "SPY", 1)
     assert (s.sale_price, s.stop_session, buyback_limit(s, P)) == (None, None, None)
 
 
-@pytest.mark.parametrize(("tier", "want"), [(1, "SPY"), (0, "SHV")])
-def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested, tier, want):
-    s = on_stop_fill(plan_session(invested, tier, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
-    assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), want, tier)
+def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested):
+    s = on_stop_fill(plan_session(invested, 1, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
+    assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), "SPY", 1)
     assert (s.sale_price, s.stop_session, s.stop_price) == (None, None, None)
     assert buyback_limit(s, P) is None
 

@@ -1,4 +1,4 @@
-"""fallout_defensive_swing_leveraged: each index sleeve holds a 1x or 2x ETF by trend strength, or SHV. No LLM.
+"""fallout_defensive_swing_leveraged: each index sleeve holds a 1x or 2x ETF by trend and volatility. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
 with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
@@ -52,8 +52,7 @@ ORDER_WAIT_SECONDS = 60  # a marketable limit fills in seconds; after this it is
 DAILY_BARS = 300  # daily history read for the indicators
 _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
-_PDT_MARKS = ("pattern day", "pdt", "40310100")  # in Alpaca's body of a pattern-day-trader refusal
-_TIER_LABELS = ("weak", "normal", "high")  # by tier, for the log
+_TIER_LABELS = {1: "normal", 2: "high"}  # for the log
 
 
 def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
@@ -74,7 +73,7 @@ def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
 
 
 class FalloutDefensiveSwingLeveragedStrategy(Strategy):
-    """Index sleeves, each in a leveraged ETF while its index trends up and in the park fund while it does not."""
+    """Index sleeves, each in its 2x ETF while the index is above its EMA and calm, else in its 1x fund."""
 
     parameters = {
         # each sleeve: the index whose daily bars set its tier, and the fund it holds at each tier (1x, 2x)
@@ -82,18 +81,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             "spy": {"signal": "SPY", "funds": {1: "SPY", 2: "SSO"}},
             "qqq": {"signal": "QQQ", "funds": {1: "QQQ", 2: "QLD"}},
         },
-        "park_symbol": "SHV",  # cash-like fund a sleeve holds (tier 0) while its index is in a downtrend
         "weight": Decimal("0.49"),  # of the portfolio value, per sleeve: the most a sleeve buys (also capped by spendable cash)
         "ema_length": 100,  # trend filter: the index close above or below its EMA of this many sessions
-        "adx_length": 14,  # period of the ADX, which measures trend strength
-        "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
-        "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
-        "park_below_ema": True,  # False: never park, a sleeve under its EMA holds the 1x fund and only its stop defends it
-        "vol_x2": None,  # a yearly fraction (0.12 = 12%): the 2x tier needs the index's 20-session realised volatility under it, in place of ADX > adx_x2
+        "vol_x2": 0.25,  # a yearly fraction: the 2x tier needs the index above its EMA and its 20-session realised volatility under this
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
-        "buyback_days": None,  # None: the buy-back waits for that dip however long it takes; a number: after this many calendar days the sleeve buys at the market
+        "buyback_days": 7,  # after a stop sale, the sleeve buys at the market once this many calendar days have passed without the dip (None: it waits for the dip)
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
         "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
         "benchmark_symbol": "SPY",  # the line the dashboard compares the strategy's return against
@@ -149,18 +143,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         # shares recorded a moment ago may not show in the account yet: compared from the next tick
         after = self._load_all()
         recorded = {name for name, old in before.items() if (after[name].held, after[name].quantity) != (old.held, old.quantity)}
-        park_recorded = any(self.parameters["park_symbol"] in (before[name].held, after[name].held) for name in recorded)
-        reconciled = self._reconcile(today, recorded, park_recorded)
-        if reconciled is None:
+        blocked = self._reconcile(today, recorded)
+        if blocked is None:
             return
-        blocked, protect_only = reconciled
         for name in names:
             if name not in blocked and name not in self._switch_orders:
                 with self._isolated(name):
-                    if name in protect_only:
-                        self._protect(name, self._load(name), today)
-                    else:
-                        self._act(name, today)
+                    self._act(name, today)
 
     @contextmanager
     def _isolated(self, name: str) -> Generator[None]:
@@ -250,17 +239,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         frame = self._daily_frame(signal)
         if frame is None:
             return None
-        fast, slow, smoothing = self.parameters["macd"]
-        params = SignalParams(
-            ema_length=self.parameters["ema_length"],
-            adx_length=self.parameters["adx_length"],
-            adx_x2=self.parameters["adx_x2"],
-            macd_fast=fast,
-            macd_slow=slow,
-            macd_signal=smoothing,
-            park_below_ema=self.parameters["park_below_ema"],
-            vol_x2=self.parameters["vol_x2"],
-        )
+        params = SignalParams(ema_length=self.parameters["ema_length"], vol_x2=self.parameters["vol_x2"])
         reading = read_tier(frame, params)
         if reading is None:
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
@@ -279,11 +258,9 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             sleeve = self._remember_price(sleeve)
         self._save(name, sleeve)
         tier = reading.tier
-        fund = sleeve_params.fund(tier)
-        wanted = f"{tier}x {fund}" if tier >= 1 else fund
         self.log_info(
-            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {wanted} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
-            f"ADX {reading.adx:.1f}, vol {reading.vol:.1%}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
+            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {tier}x {sleeve_params.fund(tier)} (close {reading.close:.2f}, "
+            f"EMA{params.ema_length} {reading.ema:.2f}, vol {reading.vol:.1%}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
 
@@ -297,7 +274,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         """The rule settings of one sleeve."""
         return SleeveParams(
             funds=self.parameters["sleeves"][name]["funds"],
-            park=self.parameters["park_symbol"],
             stop_atr=self.parameters["stop_atr"],
             buyback_dip=self.parameters["buyback_dip"],
             buyback_days=self.parameters["buyback_days"],
@@ -342,12 +318,10 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             return
         if sleeve.buyback_order_id is not None:
             return  # never two buys for a sleeve
-        atr_value = None
-        if want != self.parameters["park_symbol"]:  # the stop distance is needed to record the buy
-            atr_value = self._atr(want)
-            if atr_value is None:
-                self.log_warning(f"no ATR for {want}: not bought")
-                return
+        atr_value = self._atr(want)  # the stop distance is needed to record the buy
+        if atr_value is None:
+            self.log_warning(f"no ATR for {want}: not bought")
+            return
         limit = self._marketable_limit(want, OrderSide.BUY)
         if limit is None:
             return
@@ -505,17 +479,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._wait_or_cancel(order)
             self._apply_stop(name, sleeve, today)
             return
-        if sleeve.stop_refused_session == today:
-            return  # no resting stop today; the crossed check above still runs
         stop_price = sleeve.stop_price.quantize(_CENT, ROUND_DOWN)
         try:
             order = self.submit_order(self.create_order(symbol, sleeve.quantity, OrderSide.SELL, stop_price=stop_price))
         except TradingFrameworkError as exc:
-            if any(mark in str(exc).lower() for mark in _PDT_MARKS):
-                self.log_warning(f"stop of {symbol} refused by the pattern day trader rule, no resting stop until the next session: {exc}")
-                self._save(name, replace(sleeve, stop_refused_session=today))
-            else:
-                self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
+            self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
             return
         self._announce(name, "STOP ORDER", order, f" if price falls to {stop_price}")
         self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))
@@ -564,17 +532,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     # --- reconciliation ------------------------------------------------------------------
 
-    def _reconcile(self, today: date, recorded: set[str], park_recorded: bool) -> tuple[set[str], set[str]] | None:
+    def _reconcile(self, today: date, recorded: set[str]) -> set[str] | None:
         """Make the orders and the sleeves agree with the account, which is the truth.
 
         Args:
             today: Session date.
             recorded: Sleeves whose shares changed on this tick; not compared with the account yet.
-            park_recorded: Same for the park fund.
 
         Returns:
-            The sleeves that must not trade this tick, and those that may only be protected (an unknown order on the
-            park fund they do not hold); None when the account cannot be read.
+            The sleeves that must not trade this tick; None when the account cannot be read.
         """
         try:
             self.broker.sync_open_orders()  # a submit can raise after the broker accepted the order
@@ -584,23 +550,17 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self.log_warning(f"the account cannot be read, nothing is done this tick: {exc}")
             return None
         sleeves = self._load_all()
-        park = self.parameters["park_symbol"]
         funds = {name: set(spec["funds"].values()) for name, spec in self.parameters["sleeves"].items()}
-        park_unknown = park in unknown
-        blocked = {name for name, symbols in funds.items() if unknown & (symbols - {park}) or (park_unknown and sleeves[name].held == park)}
+        blocked = {name for name, symbols in funds.items() if unknown & symbols}
         shares_held = {symbol: p.quantity for symbol, p in positions.items()}
         in_flight = recorded | set(self._switch_orders)
         blocked |= self._reconcile_splits(sleeves, shares_held, blocked | in_flight, today)
         busy = blocked | in_flight | {n for n, s in sleeves.items() if s.stop_order_id or s.buyback_order_id}
-        park_busy = park_recorded or park_unknown or any(order.asset.symbol == park for order, _ in self._switch_orders.values())
-        found = differences(sleeves, shares_held, funds, park, busy, park_busy)
+        found = differences(sleeves, shares_held, funds, busy)
 
         missing: set[tuple[str, str]] = set()
         new: set[tuple[str, str]] = set()
         for name, symbol, shares in found:
-            if name is None:
-                self._warn_once(symbol, f"{shares} {symbol} in the account belong to no sleeve")
-                continue
             with self._isolated(name):
                 if shares < 0:
                     missing.add((name, symbol))
@@ -621,7 +581,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 else:  # one read may be stale: believed only the second time
                     self.log_warning(f"[{name}] {shares} {symbol} unknown in the account: waiting for a second read")
         self._missing, self._found = missing, new
-        return blocked, set(funds) - blocked if park_unknown else set()
+        return blocked
 
     def _reconcile_splits(self, sleeves: dict[str, Sleeve], held: dict[str, Decimal], skip: set[str], today: date) -> set[str]:
         """Rescale the INVESTED sleeves whose fund split (live only), once two reads in a row show it.
@@ -681,7 +641,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             )
             if owner is not None and order.side is OrderSide.SELL and order.order_type is OrderType.STOP:
                 self.log_warning(f"[{owner}] adopting the stop of {symbol} found at the broker")
-                sleeves[owner] = replace(sleeves[owner], stop_order_id=order.identifier, stop_placed_session=today, stop_refused_session=None)
+                sleeves[owner] = replace(sleeves[owner], stop_order_id=order.identifier, stop_placed_session=today)
                 self._save(owner, sleeves[owner])
                 continue
             self.log_warning(f"canceling an unrecorded {order.side} {symbol} order")
@@ -712,7 +672,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             sleeve = replace(sleeve, quantity=sleeve.quantity + shares)
         else:
             price = position.avg_fill_price or self.get_last_price(symbol)
-            atr_value = None if symbol == self.parameters["park_symbol"] else self._atr(symbol)
+            atr_value = self._atr(symbol)
             if price is None:
                 self.log_warning(f"no price for {symbol}: not adopted yet")
                 return

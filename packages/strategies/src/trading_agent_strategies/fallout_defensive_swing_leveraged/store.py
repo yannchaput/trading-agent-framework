@@ -46,17 +46,14 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
         stop_order_id=_text(raw["stop_order_id"]),
         buyback_order_id=_text(raw["buyback_order_id"]),
         planned_session=_date(raw["planned_session"]),
-        stop_refused_session=_date(raw["stop_refused_session"]),
         stop_placed_session=_date(raw["stop_placed_session"]),
         buyback_placed_session=_date(raw["buyback_placed_session"]),
         seen_price=_price(raw["seen_price"]),
     )
     # what the rule relies on, per mode
     owns = sleeve.held is not None and sleeve.quantity > 0
-    if (
-        (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None or sleeve.stop_price is None))
-        or (sleeve.mode is Mode.PARKED and not owns)
-        or (sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None))
+    if (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None or sleeve.stop_price is None)) or (
+        sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None)
     ):
         raise InvalidState
     return sleeve
