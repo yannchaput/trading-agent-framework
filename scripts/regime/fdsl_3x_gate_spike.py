@@ -8,6 +8,7 @@ Run:
   uv run python scripts/regime/fdsl_3x_gate_spike.py select   # 1999 -> 2015: 16 variants + reference, writes the pass guard
   uv run python scripts/regime/fdsl_3x_gate_spike.py window   # 2016 -> 2026, every variant (asked for after the selection NO)
   uv run python scripts/regime/fdsl_3x_gate_spike.py lessons  # round trips by tier, rebounds after stops, 3x stop width, both periods
+  uv run python scripts/regime/fdsl_3x_gate_spike.py levers   # never park, 2x by volatility, decide at the close: 2016-2026 halves
   uv run python scripts/regime/fdsl_3x_gate_spike.py bear     # below-EMA tier-1 rule in bear rallies: variants and the index per state
 
 The tier decided from bars through session t-1 is held during session t (switches fill at its open).
@@ -91,7 +92,7 @@ def fund(name: str, data: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 def indicators(index: pd.DataFrame) -> pd.DataFrame:
-    """Close above EMA100 (`up`), ADX(14), MACD(12,26,9) line and whether it is above its signal, for each session."""
+    """Close above EMA100 (`up`), ADX(14), MACD(12,26,9) line, MACD above its signal, 20-day realised volatility (yearly)."""
     import pandas_ta_classic as ta
 
     close = index.close
@@ -102,20 +103,24 @@ def indicators(index: pd.DataFrame) -> pd.DataFrame:
             "adx": ta.adx(index.high, index.low, close, length=14)["ADX_14"],
             "macd": macd["MACD_12_26_9"],
             "macd_up": macd["MACD_12_26_9"] > macd["MACDs_12_26_9"],
+            "vol": np.log(close).diff().rolling(20).std() * np.sqrt(252),
         }
     )
 
 
-def tiers(index: pd.DataFrame, adx_x3: float, macd_gate: bool, rising: int, below: str = "macd") -> pd.Series:
+def tiers(index: pd.DataFrame, adx_x3: float, macd_gate: bool, rising: int, below: str = "macd", vol_x2: float | None = None) -> pd.Series:
     """Tier (0-3) held during each session, decided from bars through the session before (the rule of `signals.read_tier`).
 
     Tier 3 needs ADX > `adx_x3`, plus (gates) MACD above its signal and ADX above its value `rising` sessions ago
     (`rising` 0 = gate off). Below the EMA, `below` picks tier 1: "macd" (today: MACD above its signal), "zero" (and the
-    MACD line above zero) or "off" (never). Indicators not ready read tier 0.
+    MACD line above zero), "off" (never) or "always" (never park). `vol_x2` set: 2x when the
+    realised volatility is under it, in place of ADX > 20. Indicators not ready read tier 0 (except with "always").
     """
     ind = indicators(index)
     up, adx, macd_up = ind.up, ind.adx, ind.macd_up
-    lower = {"macd": macd_up, "zero": macd_up & (ind.macd > 0), "off": pd.Series(False, index=index.index)}[below]
+    lower = {"macd": macd_up, "zero": macd_up & (ind.macd > 0), "off": pd.Series(False, index=index.index)}.get(below)
+    if below == "always":
+        lower = pd.Series(True, index=index.index)
     three = up & (adx > adx_x3)
     if macd_gate:
         three &= macd_up
@@ -123,7 +128,7 @@ def tiers(index: pd.DataFrame, adx_x3: float, macd_gate: bool, rising: int, belo
         three &= adx > adx.shift(rising)
     tier = pd.Series(0, index=index.index)
     tier[up | lower] = 1
-    tier[up & (adx > 20)] = 2
+    tier[up & ((ind.vol < vol_x2) if vol_x2 is not None else (adx > 20))] = 2
     tier[three] = 3
     return tier.shift(1).fillna(0).astype(int)
 
@@ -143,18 +148,22 @@ def sleeve(
     cash: pd.Series,
     stop_atr: float | dict[int, float] = 1.5,
     log: list | None = None,
+    at_close: bool = False,
 ) -> pd.Series:
     """Equity curve (start 1.0) of one sleeve on daily bars, the rules 3-7 of the strategy.
 
     A tier change switches at the open. The stop sits `stop_atr` x ATR under the entry fill: an open at or under it
     fills at the open, a low at or under it fills at the stop. After a stop, a buy limit at sale x 0.99 from the next
     session while the tier is unchanged. Parked (tier 0) earns the cash return; stopped earns nothing.
-    `stop_atr` may be one width or one per fund tier; `log` collects ("buy", t, tier, price) and ("sell", t, tier, price, reason).
+    `stop_atr` may be one width or one per fund tier; `log` collects ("buy", t, tier, price) and ("sell", t, tier, price, reason). `at_close`: switches fill at the
+    previous session's close (the same information, traded at the close instead of the next open).
     """
     n = len(tier)
     t_arr = tier.to_numpy()
     open_, low, close, atr = ({k: f[col].to_numpy() for k, f in funds.items()} for col in ("open", "low", "close", "atr"))
     cash_r = cash.to_numpy()
+    # switches and new entries fill here; stops and buy-backs keep the session's own open and low
+    entry = {k: np.r_[o[:1], close[k][:-1]] for k, o in open_.items()} if at_close else open_
     width = stop_atr if isinstance(stop_atr, dict) else dict.fromkeys(funds, stop_atr)
     equity = np.empty(n)
 
@@ -167,8 +176,8 @@ def sleeve(
         want = t_arr[t]
         if state == "inv":
             if want != held:  # switch at the open
-                value, units, state = units * open_[held][t] * (1 - COST), 0.0, "cash"
-                note("sell", t, held, open_[held][t], "switch")
+                value, units, state = units * entry[held][t] * (1 - COST), 0.0, "cash"
+                note("sell", t, held, entry[held][t], "switch")
             else:
                 fill = open_[held][t] if open_[held][t] <= stop else stop if low[held][t] <= stop else None
                 if fill is None:
@@ -199,12 +208,13 @@ def sleeve(
         if want == 0 or np.isnan(atr[want][t]):
             value *= 1 + cash_r[t]
         else:
-            held, price = want, open_[want][t]
+            held, price = want, entry[want][t]
             units, state, stop = value * (1 - COST) / price, "inv", price - width[want] * atr[want][t]
             note("buy", t, want, price)
             if low[want][t] <= stop:
-                value, units, state, sale = units * stop * (1 - COST), 0.0, "stopped", stop
-                note("sell", t, want, stop, "stop")
+                fill = min(open_[want][t], stop)  # an entry at the previous close can see the open gap under the stop
+                value, units, state, sale = units * fill * (1 - COST), 0.0, "stopped", fill
+                note("sell", t, want, fill, "stop")
             else:
                 value = units * close[want][t]
         equity[t] = value
@@ -231,11 +241,11 @@ def build_sleeves(data: dict[str, pd.DataFrame]) -> dict[str, tuple[pd.DataFrame
     return sleeves
 
 
-def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list[tuple[float, bool, int]], stop3: float = 1.5) -> tuple[dict, dict]:
+def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list[tuple], stop3: float = 1.5, at_close: bool = False) -> tuple[dict, dict]:
     """Metrics of each variant (50/50 SPY and QQQ sleeves, each compounding alone) and of SPY buy-and-hold, over start..end.
 
     Tiers and ATR come from the whole history, then the window is cut, so every window starts with ready indicators.
-    `stop3` is the stop width (ATRs) of the 3x funds; the others stay at 1.5.
+    `stop3` is the stop width (ATRs) of the 3x funds; the others stay at 1.5. `at_close`: see `sleeve`.
     """
     cash = cash_returns(data)
     sleeves = build_sleeves(data)
@@ -246,7 +256,7 @@ def evaluate(data: dict[str, pd.DataFrame], start: str, end: str, variants: list
         for base, funds in sleeves.values():
             tier = tiers(base, *variant).loc[window]
             at_three += int((tier == 3).sum())
-            curves.append(sleeve(tier, {k: f.loc[window] for k, f in funds.items()}, cash.reindex(tier.index).fillna(0.0), {1: 1.5, 2: 1.5, 3: stop3}))
+            curves.append(sleeve(tier, {k: f.loc[window] for k, f in funds.items()}, cash.reindex(tier.index).fillna(0.0), {1: 1.5, 2: 1.5, 3: stop3}, at_close=at_close))
         rows[variant] = {**metrics(sum(curves) / len(curves)), "tier3": at_three}
     spy = data["SPY"].close.loc[window]
     return rows, metrics(spy)
@@ -383,6 +393,39 @@ def bear() -> None:
         print(f"  {year}  {cells}")
 
 
+HALVES = (("2016-01-04", "2020-12-31"), ("2021-01-04", "2026-12-04"))
+
+
+def levers() -> None:
+    """Levers 1-3 on 2016-2026 (never park, 2x by realised volatility, decide at the close) and their combinations.
+
+    Bar (fixed before running): beat today's rule on return with a worst drop no deeper, in both halves of 2016-2026.
+    The full window and 2000-2015 are printed for information only.
+    """
+    data = load()
+    cases = {"A today": ("macd", None, False), "1 never park": ("always", None, False), "3 at the close": ("macd", None, True)}
+    for vol in (0.12, 0.15, 0.18, 0.20, 0.25):
+        cases[f"2 vol < {vol:.0%}"] = ("macd", vol, False)
+        cases[f"1+2 vol < {vol:.0%}"] = ("always", vol, False)
+        cases[f"2+3 vol < {vol:.0%}"] = ("macd", vol, True)
+        cases[f"1+2+3 vol < {vol:.0%}"] = ("always", vol, True)
+    cases["1+3"] = ("always", None, True)
+    periods = [*HALVES, CONFIRM, SELECT]
+    out: dict[str, list[dict]] = {}
+    for label, (below, vol, at_close) in cases.items():
+        key = (101, False, 0, below, vol)
+        out[label] = [evaluate(data, p[0], p[1], [key], at_close=at_close)[0][key] for p in periods]
+    spy = [evaluate(data, p[0], p[1], [REFERENCE])[1] for p in periods]
+    head = "".join(f"{p[0][:4]}-{p[1][2:4]} ret / drop   " for p in periods)
+    print(f"{'':22} {head} pass")
+    today = out["A today"]
+    for label, rows in out.items():
+        ok = label != "A today" and all(rows[i]["ret"] > today[i]["ret"] and rows[i]["dd"] >= today[i]["dd"] for i in (0, 1))
+        cells = "".join(f"{r['ret']:>+7.0%} / {r['dd']:>5.0%}   " for r in rows)
+        print(f"{label:22} {cells} {'PASS' if ok else ''}")
+    print(f"{'SPY buy-and-hold':22} " + "".join(f"{r['ret']:>+7.0%} / {r['dd']:>5.0%}   " for r in spy))
+
+
 def track() -> None:
     """Print, per real fund and year 2011-2015, the log-return gap of the synthetic fund minus the real one."""
     data = load()
@@ -455,6 +498,20 @@ def check() -> None:
     held = {rule: tiers(bear_index, 101, False, 0, rule) >= 1 for rule in ("macd", "zero", "off")}
     assert (held["off"] <= held["zero"]).all() and (held["zero"] <= held["macd"]).all()
     assert held["off"].sum() < held["zero"].sum() < held["macd"].sum()
+    # lever 1: "always" holds at least the index once the indicators are ready
+    assert (tiers(bear_index, 101, False, 0, "always").iloc[150:] >= 1).all()
+    # lever 2: a volatility cap above any realised volatility gives 2x on every up session, a zero cap never
+    up_sessions = int(indicators(bear_index).up.shift(1).eq(True).sum())
+    assert int((tiers(bear_index, 101, False, 0, "macd", 10.0) == 2).sum()) == up_sessions
+    assert int((tiers(bear_index, 101, False, 0, "macd", 0.0) == 2).sum()) == 0
+    # lever 3: at the close, a switch fills at the previous session's close (the first session at its open)
+    late = bars([100, 100, 100, 100, 100, 100, 100, 100], [99] * 8, [90, 100, 100, 100, 100, 100, 100, 100])
+    step = pd.Series([0, 1, 1, 1, 1, 1, 1, 1], index=sessions)
+    assert np.isclose(sleeve(step, {1: late}, nocash, at_close=True).iloc[1], (1 - c) / 90 * 100)
+    assert np.isclose(sleeve(step, {1: late}, nocash).iloc[1], (1 - c) / 100 * 100)
+    assert np.isclose(sleeve(ones, {1: gap}, nocash, at_close=True).iloc[3], (1 - c) ** 2 * 0.95)  # a gap still fills at the open
+    drop = bars([100, 95, 95, 95, 95, 95, 95, 95], [99, 94, 94, 94, 94, 94, 94, 94], [100, 95, 95, 95, 95, 95, 95, 95])
+    assert np.isclose(sleeve(step, {1: drop}, nocash, at_close=True).iloc[1], (1 - c) ** 2 * 0.95)  # entry at 100, gap under 97
     print("self-check OK")
 
 
@@ -473,6 +530,8 @@ def main() -> None:
         return lessons()
     if mode == "bear":
         return bear()
+    if mode == "levers":
+        return levers()
     sys.exit(f"unknown mode {mode!r}")
 
 

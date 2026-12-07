@@ -160,3 +160,38 @@ The index in each state (open-to-open, state at the previous close), annualised 
 - **Cash below the EMA does not fix 2000-2015 alone:** B still falls -61.1%, deeper than SPY; the rest of the loss is
   taken above the EMA (2x funds in rallies that cross the EMA100).
 - A few episodes drive every gap (QQQ 2000/2002/2008, SPY 2020); the per-session means are noisy (a few hundred sessions each).
+
+## Fourth look: three levers on 2016-2026 (`levers` mode)
+
+Asked after an attribution of 2016-2026 (shipped rule, 3x off): the QQQ sleeve made +238% against QQQ +545%; parked
+(tier 0) sessions missed QQQ +56%/yr; out-after-stop sessions dodged -22% to -32%/yr (the stop works); SPY 1x
+sessions earned more than 2x sessions (+25.7% against +19.6%/yr), so ADX > 20 does not pick the leverage sessions.
+
+Levers: **1 never park** (below the EMA hold 1x, the stop stays the defence); **2 leverage by volatility** (2x when the
+index's 20-day realised volatility is under a cap, in place of ADX > 20); **3 decide at the close** (same information,
+traded at the previous close instead of the next open; stops and buy-backs keep the session's own open and low).
+Bar, fixed before running: beat today on return with a drop no deeper, in both 2016-2020 and 2021-2026.
+2000-2015 for information only. 23 variants; the main ones (return, drop, Sharpe):
+
+| variant | 2016-2020 | 2021-2026 | 2016-2026 | 2000-2015 (info) |
+|---|---|---|---|---|
+| A today | +82.7%, -28.7%, 0.69 | +125.0%, -28.9%, 0.74 | +299.2%, -28.7%, 0.71 | +32.5%, -73.9%, 0.19 |
+| 1 never park | +105%, -39% | +203%, -38% | +540%, -39% | -15%, -80% |
+| 3 at the close | +115%, -29% | +127%, -32% | +367%, -32% | +22%, -74% |
+| 2 vol < 12% / 15% / 20% | +119 / +139 / +151%, -21 to -27% | +45 / +55 / +78%, -20 to -25% | +212 / +273 / +326% | +33 / +21 / +80% |
+| 2 vol < 25% | +143.0%, -33.9%, 0.93 | +127.6%, -27.7%, 0.68 | +452.5%, -33.9%, 0.78 | +100.8%, -64.8%, 0.30 |
+| 1+2 vol < 12% | +138.9%, -25.2%, 0.98 | +120.2%, -25.0%, 0.79 | +394.7%, -25.2%, 0.85 | -30.9%, -73.3% |
+| **1+2+3 vol < 12% (only PASS)** | +131.2%, -24.9%, 0.92 | +129.3%, -26.9%, 0.85 | +418.7%, -27.0%, 0.87 | -47.6%, -77.6% |
+| 1+2+3 vol < 15% | +193.5%, -26.2%, 1.06 | +95.9%, -26.5%, 0.66 | +447.6%, -26.8%, 0.83 | -22.6%, -74.3% |
+| SPY | +104.9%, -33.7%, 0.86 | +113.1%, -24.5%, 0.85 | +330.7%, -33.7%, 0.84 | +88.6%, -55.2%, 0.30 |
+
+- **One pass of 23, and fragile:** 1+2+3 at a 12% cap beats today by only 4.3 points in 2021-2026; its 15% neighbour
+  loses 29 points there. One pass in 23 tries is what luck gives.
+- **Every lever that adds return adds drawdown** (never park: +241 points, drop -39%; at the close: drop -32% in
+  2021-2026), except the volatility cap, which cuts the drop (-20% to -27%) but loses 2021-2026 return at caps under 25%:
+  2021-2026 bulls ran at 15-25% volatility, so a low cap kept them at 1x.
+- **Never park + 2x only in calm markets (1+2, cap 12%) is the consistent risk-adjusted gain:** Sharpe 0.92-0.98 and
+  0.79-0.85 against 0.69 and 0.74, drop -25% to -27% against -29%, in both halves, with or without lever 3. It is
+  classic volatility-managed exposure. Its cost is slow bears: -31% to -48% in 2000-2015 against +32.5%.
+- **Lever 3 alone** gains in 2016-2020 (the COVID V) and nearly nothing in 2021-2026; it is also the hardest to build
+  (the strategy would have to decide near 15:50 on an intraday price).
