@@ -749,6 +749,7 @@ def _label_date_axis(fig: go.Figure, regime: dict[str, Any] | None) -> None:
     """Title the bottom x axis "Date" and make room for the regime row when there is one."""
     if regime is not None:
         fig.update_layout(height=450 + 140)
+    fig.update_xaxes(hoverformat="%d-%m-%Y")  # else the unified hover title falls back to "Mon YYYY" on the shared axis
     fig.update_xaxes(title_text="Date", row=2 if regime is not None else None, col=1 if regime is not None else None)
 
 
