@@ -13,11 +13,22 @@ SHARPE_HELP = (
     "Sharpe Ratio (Total Volatility): Measures excess return (return above a risk-free rate) divided by "
     "total standard deviation (both upside and downside swings). A higher Sharpe ratio indicates that the "
     "strategy isn't relying on wild, erratic price swings to generate its profits."
+    "\n\n"
+    "• Below 0: Returns are lower than the risk-free rate (unattractive).\n\n"
+    "• 0 to 1.0: Suboptimal to acceptable depending on the strategy and market environment.\n\n"
+    "• 1.0 to 2.0: Good — solid risk-adjusted return.\n\n"
+    "• 2.0 to 3.0: Very good — strong return per unit of total volatility.\n\n"
+    "• Above 3.0: Exceptional — rare over long periods"
 )
 SORTINO_HELP = (
     "Sortino Ratio (Downside Volatility): Measures excess return divided only by downside deviation "
     "(volatility of returns below a target or zero). A higher Sortino ratio indicates that the strategy "
     "avoids painful drawdowns and heavy losses, even if it experiences sharp upward spikes."
+    "\n\n"
+    "• 0 to 1.0: Suboptimal / weak downside compensation.\n\n"
+    "• 1.0 to 2.0: Good — solid return relative to downside risk.\n\n"
+    "• 2.0 to 3.0: Strong — high return relative to downside volatility.\n\n"
+    "• Above 3.0: Exceptional — hard to sustain long term."
 )
 
 
