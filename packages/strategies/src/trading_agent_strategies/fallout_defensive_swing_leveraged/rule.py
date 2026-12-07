@@ -46,6 +46,7 @@ class SleeveParams:
     park: str
     stop_atr: Decimal  # stop distance under the entry price, in ATRs
     buyback_dip: Decimal  # buy-back distance under the stop sale price, as a fraction
+    buyback_days: int | None = None  # calendar days after the stop sale at which the wait ends and the sleeve buys at the market; None = wait for the dip
 
     def fund(self, tier: int) -> str:
         """The fund a sleeve wants at `tier`."""
@@ -55,11 +56,13 @@ class SleeveParams:
 def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams) -> Sleeve:
     """Set what the sleeve wants for `session` from its tier.
 
-    A STOPPED sleeve keeps waiting for its buy-back while the tier (>= 1) is unchanged; otherwise
-    it drops the buy-back and becomes FRESH. Other modes change only on a fill.
+    A STOPPED sleeve keeps waiting for its buy-back while the tier (>= 1) is unchanged and the wait
+    (`buyback_days`) has not run out; otherwise it drops the buy-back and becomes FRESH. Other modes
+    change only on a fill.
     """
     if sleeve.mode is Mode.STOPPED:
-        if tier >= 1 and tier == sleeve.tier:
+        expired = params.buyback_days is not None and sleeve.stop_session is not None and (session - sleeve.stop_session).days >= params.buyback_days
+        if tier >= 1 and tier == sleeve.tier and not expired:
             return replace(sleeve, planned_session=session)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
     want = params.fund(tier)

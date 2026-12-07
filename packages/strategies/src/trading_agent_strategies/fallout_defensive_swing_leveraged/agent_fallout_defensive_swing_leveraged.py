@@ -92,6 +92,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
+        "buyback_days": None,  # None: the buy-back waits for that dip however long it takes; a number: after this many calendar days the sleeve buys at the market
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
         "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
         "benchmark_symbol": "SPY",  # the line the dashboard compares the strategy's return against
@@ -299,6 +300,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             park=self.parameters["park_symbol"],
             stop_atr=self.parameters["stop_atr"],
             buyback_dip=self.parameters["buyback_dip"],
+            buyback_days=self.parameters["buyback_days"],
         )
 
     def _load(self, name: str) -> Sleeve:

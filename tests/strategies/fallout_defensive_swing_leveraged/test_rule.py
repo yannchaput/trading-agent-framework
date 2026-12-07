@@ -1,6 +1,7 @@
 """One sleeve's transitions (`rule.py`)."""
 
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -99,6 +100,25 @@ def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested, tier, want
     assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), want, tier)
     assert (s.sale_price, s.stop_session, s.stop_price) == (None, None, None)
     assert buyback_limit(s, P) is None
+
+
+P_WINDOW = replace(P, buyback_days=7)
+
+
+def test_buyback_waits_forever_by_default(stopped):
+    s = plan_session(stopped, 2, DAY + timedelta(days=400), P)
+    assert s.mode is Mode.STOPPED
+
+
+def test_buyback_keeps_waiting_inside_its_window(stopped):
+    s = plan_session(stopped, 2, DAY + timedelta(days=6), P_WINDOW)
+    assert (s.mode, buyback_limit(s, P_WINDOW)) == (Mode.STOPPED, D("96.03"))
+
+
+def test_buyback_expires_into_a_fresh_entry_of_the_tier_fund(stopped):
+    s = plan_session(stopped, 2, DAY + timedelta(days=7), P_WINDOW)
+    assert (s.mode, s.want, s.tier, s.sale_price, s.stop_session) == (Mode.FRESH, "SSO", 2, None, None)
+    assert buyback_limit(s, P_WINDOW) is None
 
 
 def test_buyback_fill_reinvests_in_the_same_fund_with_a_new_stop(stopped):

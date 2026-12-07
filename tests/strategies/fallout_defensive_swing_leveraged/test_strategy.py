@@ -740,6 +740,20 @@ def test_tier_change_cancels_the_buyback(tmp_path: Path) -> None:
     assert _spy(strategy).buyback_order_id is None
 
 
+def test_buyback_wait_runs_out_and_the_sleeve_buys_at_the_market(tmp_path: Path) -> None:
+    broker, strategy, _ = _stopped_out(tmp_path)
+    _new_day(broker, strategy)
+    buyback = _order(broker, _spy(strategy).buyback_order_id)
+    _next_session(broker)
+    strategy.parameters["buyback_days"] = 2  # the stop sale was two days ago: the tier is unchanged (3) but the wait is over
+
+    strategy.on_trading_iteration()
+
+    assert buyback.is_canceled()
+    assert broker.quantity("UPRO") > 0  # bought again, not through the old dip limit
+    assert _spy(strategy).buyback_order_id is None
+
+
 def test_an_unconfirmed_buyback_cancel_delays_the_new_tier(tmp_path: Path) -> None:
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
