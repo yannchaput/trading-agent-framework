@@ -9,6 +9,17 @@ import streamlit as st
 from trading_agent_framework.dashboard import reviews_reader
 from trading_agent_framework.dashboard.models import BenchmarkModel, RunRef, ScenarioRun
 
+SHARPE_HELP = (
+    "Sharpe Ratio (Total Volatility): Measures excess return (return above a risk-free rate) divided by "
+    "total standard deviation (both upside and downside swings). A higher Sharpe ratio indicates that the "
+    "strategy isn't relying on wild, erratic price swings to generate its profits."
+)
+SORTINO_HELP = (
+    "Sortino Ratio (Downside Volatility): Measures excess return divided only by downside deviation "
+    "(volatility of returns below a target or zero). A higher Sortino ratio indicates that the strategy "
+    "avoids painful drawdowns and heavy losses, even if it experiences sharp upward spikes."
+)
+
 
 def render_metric_table(metrics: dict[str, tuple[float, float]], title: str = "") -> None:
     """Render a styled two-column metric table (Strategy vs Benchmark)."""
@@ -82,8 +93,8 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
         "Budget": st.column_config.NumberColumn("Budget", format="$%.0f"),
         "Period": st.column_config.TextColumn("Period"),
         "CAGR%": st.column_config.NumberColumn("CAGR%", format="%.2f%%"),
-        "Sharpe": st.column_config.NumberColumn("Sharpe", format="%.2f"),
-        "Sortino": st.column_config.NumberColumn("Sortino", format="%.2f"),
+        "Sharpe": st.column_config.NumberColumn("Sharpe", format="%.2f", help=SHARPE_HELP),
+        "Sortino": st.column_config.NumberColumn("Sortino", format="%.2f", help=SORTINO_HELP),
         "Max DD%": st.column_config.NumberColumn("Max DD%", format="%.2f%%"),
         "Volatility%": st.column_config.NumberColumn("Volatility%", format="%.2f%%"),
         "Model": st.column_config.TextColumn("Model"),

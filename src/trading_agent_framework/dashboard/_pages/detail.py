@@ -23,7 +23,7 @@ from trading_agent_framework.dashboard.components.charts import (
     trades_chart,
 )
 from trading_agent_framework.dashboard.components.metric_cards import render_header_card, render_metric_card
-from trading_agent_framework.dashboard.components.tables import render_reviews_table
+from trading_agent_framework.dashboard.components.tables import SHARPE_HELP, SORTINO_HELP, render_reviews_table
 from trading_agent_framework.dashboard.reader import (
     load_agent_calls,
     load_allocation,
@@ -143,9 +143,9 @@ def page_detail():
         st.subheader("Risk-Adjusted")
         cols = st.columns(4)
         with cols[0]:
-            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, spy=spy(m.sharpe_benchmark))
+            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, help=SHARPE_HELP, spy=spy(m.sharpe_benchmark))
         with cols[1]:
-            render_metric_card("Sortino", m.sortino_strategy, is_pct=False, spy=spy(m.sortino_benchmark))
+            render_metric_card("Sortino", m.sortino_strategy, is_pct=False, help=SORTINO_HELP, spy=spy(m.sortino_benchmark))
         with cols[2]:
             render_metric_card("Calmar", m.calmar_strategy, is_pct=False, spy=spy(m.calmar_benchmark))
         with cols[3]:
