@@ -29,6 +29,12 @@ def _text(value: Any) -> str | None:
     return value
 
 
+def _flag(value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise InvalidState
+    return value
+
+
 def _sleeve(raw: dict[str, Any]) -> Sleeve:
     tier = raw["tier"]
     if tier is not None and not is_int(tier):
@@ -39,6 +45,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
         quantity=parse_decimal(raw["quantity"]),
         want=_text(raw["want"]),
         tier=tier,
+        below_ema=_flag(raw.get("below_ema", False)),
         entry_price=_price(raw["entry_price"]),
         stop_price=_price(raw["stop_price"]),
         sale_price=_price(raw["sale_price"]),
@@ -52,9 +59,7 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
     )
     # what the rule relies on, per mode
     owns = sleeve.held is not None and sleeve.quantity > 0
-    if (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None or sleeve.stop_price is None)) or (
-        sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None)
-    ):
+    if (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None)) or (sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None)):
         raise InvalidState
     return sleeve
 

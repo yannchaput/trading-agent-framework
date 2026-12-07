@@ -136,3 +136,28 @@ def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
     partly_sold = on_exit_fill(invested, D("6"))
     with pytest.raises(ValueError, match="SPY.*SSO"):
         on_entry_fill(partly_sold, "SPY", D("1"), D("80"), D("2"), P)
+
+
+P_WIDE = replace(P, stop_atr_below_ema=D(3))
+P_NONE = replace(P, stop_atr_below_ema=D(0))
+
+
+def test_1x_bought_under_the_ema_gets_the_wide_stop():
+    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P_WIDE, below_ema=True), "SPY", D(10), D(100), D(2), P_WIDE)
+    assert (s.mode, s.stop_price) == (Mode.INVESTED, D(94))
+
+
+def test_1x_bought_under_the_ema_with_zero_has_no_stop():
+    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P_NONE, below_ema=True), "SPY", D(10), D(100), D(2), P_NONE)
+    assert (s.mode, s.stop_price) == (Mode.INVESTED, None)
+    assert not stop_crossed(s, D(1))
+
+
+@pytest.mark.parametrize(("tier", "fund", "below"), [(1, "SPY", False), (2, "SSO", True)])
+def test_other_buys_keep_stop_atr(tier, fund, below):
+    s = on_entry_fill(plan_session(Sleeve(), tier, DAY, P_NONE, below_ema=below), fund, D(10), D(100), D(2), P_NONE)
+    assert s.stop_price == D(98)
+
+
+def test_stopped_sleeve_takes_today_s_ema_side(stopped):
+    assert plan_session(stopped, 2, NEXT_DAY, P, below_ema=True).below_ema is True
