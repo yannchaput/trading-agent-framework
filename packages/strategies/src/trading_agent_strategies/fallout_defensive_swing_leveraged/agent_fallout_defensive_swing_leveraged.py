@@ -50,9 +50,9 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.store import Sta
 
 ORDER_WAIT_SECONDS = 60  # a marketable limit fills in seconds; after this it is canceled and re-priced at a later tick
 DAILY_BARS = 300  # daily history read for the indicators
+STOP_TRIES = 3  # refused stop submissions per sleeve and session; then no resting stop until the next session
 _SHARE_STEP = Decimal("0.000001")
 _CENT = Decimal("0.01")
-_TIER_LABELS = {1: "normal", 2: "high"}  # for the log
 
 
 def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
@@ -67,9 +67,7 @@ def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
     holding = f"{sleeve.mode.name}: {sleeve.quantity:.2f} {sleeve.held}"
     if sleeve.held != sleeve.want:
         return f"{holding}, signal now wants {sleeve.want} -> sell {sleeve.held}, then buy {sleeve.want}"
-    if sleeve.mode is Mode.INVESTED:
-        return f"{holding}, stop {sleeve.stop_price:.2f} -> keep, place today's stop"
-    return f"{holding} -> keep"
+    return f"{holding}, stop {sleeve.stop_price:.2f} -> keep, place today's stop"
 
 
 class FalloutDefensiveSwingLeveragedStrategy(Strategy):
@@ -110,9 +108,10 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._frames_session: date | None = None
         self._warned: set[str] = set()  # symbols already warned about this session
         self._found: set[tuple[str, str]] = set()  # (sleeve, symbol) with unknown shares on the last reconcile
-        # each sleeve's unsettled switch order, with the ATR its stop will be set from (buys of a tier fund)
+        # each sleeve's unsettled switch order, with the ATR its stop will be set from (None for a sale)
         self._switch_orders: dict[str, tuple[Order, Decimal | None]] = {}
         self._missing: set[tuple[str, str]] = set()  # (sleeve, symbol) short of shares on the last reconcile
+        self._stop_refusals: dict[str, tuple[date, int]] = {}  # sleeve -> (session, refused stop submissions)
         self._splits: set[str] = set()  # sleeves whose shares looked split on the last reconcile
         # order id -> `[sleeve] PURPOSE ` prefix of its fill lines; memory only: a restart loses the purpose
         self._purposes: dict[str, str] = {}
@@ -259,7 +258,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         self._save(name, sleeve)
         tier = reading.tier
         self.log_info(
-            f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {tier}x {sleeve_params.fund(tier)} (close {reading.close:.2f}, "
+            f"[{name}] tier {tier} = {tier}x {sleeve_params.fund(tier)} (close {reading.close:.2f}, "
             f"EMA{params.ema_length} {reading.ema:.2f}, vol {reading.vol:.1%}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
@@ -479,11 +478,19 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._wait_or_cancel(order)
             self._apply_stop(name, sleeve, today)
             return
+        session, refused = self._stop_refusals.get(name, (today, 0))
+        refused = refused if session == today else 0
+        if refused >= STOP_TRIES:
+            return  # no resting stop today; the crossed check above still runs
         stop_price = sleeve.stop_price.quantize(_CENT, ROUND_DOWN)
         try:
             order = self.submit_order(self.create_order(symbol, sleeve.quantity, OrderSide.SELL, stop_price=stop_price))
         except TradingFrameworkError as exc:
-            self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
+            self._stop_refusals[name] = (today, refused + 1)
+            if refused + 1 >= STOP_TRIES:
+                self.log_error(f"the stop of {symbol} was refused {STOP_TRIES} times, no resting stop until the next session: {exc}")
+            else:
+                self.log_warning(f"submitting the stop of {symbol} failed, next try at the next tick: {exc}")
             return
         self._announce(name, "STOP ORDER", order, f" if price falls to {stop_price}")
         self._save(name, replace(sleeve, stop_order_id=order.identifier, stop_placed_session=today))

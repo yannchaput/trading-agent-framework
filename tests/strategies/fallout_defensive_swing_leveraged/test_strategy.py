@@ -26,7 +26,7 @@ from trading_agent_framework.entities import AccountBalances, Asset, Order, Orde
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import build_strategy
-from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy, _status
+from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_defensive_swing_leveraged import STOP_TRIES, FalloutDefensiveSwingLeveragedStrategy, _status
 from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve, SleeveParams
 
 NAME = "fallout_defensive_swing_leveraged"
@@ -229,7 +229,7 @@ def test_volatility_cap_keeps_the_index_at_1x(tmp_path: Path, caplog: pytest.Log
     strategy.on_trading_iteration()
 
     assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "QQQ")]
-    assert "[spy] tier 1 (" in caplog.text
+    assert "[spy] tier 1 = 1x SPY" in caplog.text
     assert "vol 0.0%" in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
 
 
@@ -248,8 +248,8 @@ def test_first_tick_buys_the_tier_fund_of_each_sleeve(tmp_path: Path, caplog: py
     assert spy.entry_price == D("100.01")  # the average fill price
     assert spy.stop_price == D("100.01") - D(2)  # one ATR: every bar of the frame has a range of 2
     assert (qqq.mode, qqq.held, qqq.tier) == (Mode.INVESTED, "QLD", 2)
-    assert "[spy] tier 2 (high) = 2x SSO (close 249.50, EMA100 " in caplog.text
-    assert "[qqq] tier 2 (high) = 2x QLD (close " in caplog.text
+    assert "[spy] tier 2 = 2x SSO (close 249.50, EMA100 " in caplog.text
+    assert "[qqq] tier 2 = 2x QLD (close " in caplog.text
     assert "vol 0.0%) | NO POSITION -> buy QLD" in caplog.text
 
 
@@ -1105,7 +1105,7 @@ def test_a_buyback_fill_waits_for_the_atr_and_is_never_bought_again(tmp_path: Pa
     assert (_spy(strategy).mode, _spy(strategy).quantity) == (Mode.INVESTED, broker.quantity("SSO"))
 
 
-def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) -> None:
+def test_a_refused_stop_is_retried_next_tick(tmp_path: Path) -> None:
     broker, strategy = _setup(tmp_path)
     broker.rejected, broker.refusal = {"SSO-stop"}, "connection reset"
     strategy.on_trading_iteration()
@@ -1113,6 +1113,26 @@ def test_a_stop_refused_for_another_reason_is_retried_next_tick(tmp_path: Path) 
     assert _spy(strategy).stop_order_id is None
 
     broker.rejected = set()
+    _tick(broker, strategy)
+
+    assert len(_stops(broker)) == 1
+
+
+def test_a_stop_refused_again_and_again_is_given_up_for_the_session(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path)
+    broker.rejected, broker.refusal = {"SSO-stop"}, "stop above the market"
+    strategy.on_trading_iteration()
+    for _ in range(6):
+        _tick(broker, strategy)
+
+    assert len(broker.refused) == STOP_TRIES
+    assert "refused 3 times, no resting stop until the next session" in caplog.text
+
+    broker.rejected = set()
+    _tick(broker, strategy)
+    assert _stops(broker) == []  # still the same session
+
+    _new_day(broker, strategy)
     _tick(broker, strategy)
 
     assert len(_stops(broker)) == 1
