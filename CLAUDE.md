@@ -13,6 +13,7 @@ uv sync                                   # install/update the core only: no str
 uv sync --all-packages --extra dashboard  # development: core + the `trading-agent-strategies` workspace package + the dashboard extra (what CI runs); a later plain `uv run ...` keeps them
 uv run agent <strategy_name> <live|paper|backtesting>  # run a strategy (found through the `trading_agent_framework.strategies` entry points, so `trading-agent-strategies` must be installed)
 uv run agent --window 2y_latest <strategy_name> backtesting  # backtest on a `PredefinedWindow` value instead of the strategy's default window (backtesting only)
+uv run agent --start 2024-09-02 --end 2026-11-14 <strategy_name> backtesting  # exact dates (both required, not with --window): reproduces a run whose window a preset no longer gives
 uv run dashboard [--benchmark-dir PATH]   # Streamlit dashboard: Live and Paper tabs (P&L per day from the strategy's Alpaca or Tastytrade account), Backtesting tab (logs/ and memory/ run history) and Models tab (vLLM benchmark results)
 uv run batch-universe                     # rebuild the stock universe file (`batch_us_stock_universe.py` in the strategies package; so are `bull-bear-scores` below)
 uv run batch-universe --history --start YYYY-MM [--end YYYY-MM]  # build or extend the point-in-time universe history (one top-1,200 list per month) that cross_momentum and bull_bear backtests trade; a backtest does this itself as a pre-step

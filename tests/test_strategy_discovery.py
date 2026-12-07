@@ -1,3 +1,4 @@
+from datetime import datetime
 from importlib.metadata import EntryPoint
 from types import SimpleNamespace
 from typing import Any
@@ -7,6 +8,7 @@ import pytest
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.utils import strategy_factory
+from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError
 from trading_agent_framework.utils.strategy_factory import STRATEGY_ENTRY_POINT_GROUP, available_strategies, build_strategy
 
@@ -57,6 +59,16 @@ def test_build_strategy_calls_the_builder_with_the_window_parameters(monkeypatch
     assert build_strategy("demo", BROKER, TradingMode.BACKTESTING, PredefinedWindow.MONTH) is None
     start, end = backtest_window(PredefinedWindow.MONTH)
     assert seen == [{}, {"backtesting_start": start, "backtesting_end": end}]
+
+
+def test_build_strategy_takes_explicit_dates_as_the_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    _available(monkeypatch, demo=lambda: lambda broker, mode, parameters: seen.append(dict(parameters)))
+    window = (datetime(2024, 9, 2, tzinfo=MARKET_TZ), datetime(2026, 11, 14, tzinfo=MARKET_TZ))
+
+    build_strategy("demo", BROKER, TradingMode.BACKTESTING, window)
+
+    assert seen == [{"backtesting_start": window[0], "backtesting_end": window[1]}]
 
 
 def test_no_strategies_installed_raises_with_the_install_hint(monkeypatch: pytest.MonkeyPatch) -> None:
