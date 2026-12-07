@@ -67,6 +67,8 @@ def _status(sleeve: Sleeve, today: date, params: SleeveParams) -> str:
     holding = f"{sleeve.mode.name}: {sleeve.quantity:.2f} {sleeve.held}"
     if sleeve.held != sleeve.want:
         return f"{holding}, signal now wants {sleeve.want} -> sell {sleeve.held}, then buy {sleeve.want}"
+    if sleeve.stop_price is None:
+        return f"{holding}, no stop -> keep"
     return f"{holding}, stop {sleeve.stop_price:.2f} -> keep, place today's stop"
 
 
@@ -85,6 +87,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
+        "stop_atr_below_ema": None,  # a 1x fund bought while the index is under its EMA gets this many ATRs instead of `stop_atr`; 0 = no stop; None = off
         "buyback_days": 7,  # after a stop sale, the sleeve buys at the market once this many calendar days have passed without the dip (None: it waits for the dip)
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
         "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
@@ -244,14 +247,15 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
             return None
         sleeve_params = self._sleeve_params(name)
-        planned = plan_session(sleeve, reading.tier, today, sleeve_params)
+        below_ema = reading.close < reading.ema
+        planned = plan_session(sleeve, reading.tier, today, sleeve_params, below_ema)
         if sleeve.mode is Mode.STOPPED and planned.mode is not Mode.STOPPED and sleeve.buyback_order_id is not None:
             # the tier changed: the buy-back goes before anything else, and what it filled counts
             self._cancel_if_active(sleeve.buyback_order_id)
             sleeve = self._apply_buyback(name, sleeve)
             if sleeve.buyback_order_id is not None:
                 return None
-            planned = plan_session(sleeve, reading.tier, today, sleeve_params)
+            planned = plan_session(sleeve, reading.tier, today, sleeve_params, below_ema)
         sleeve = planned
         if sleeve.mode is Mode.INVESTED:
             sleeve = self._remember_price(sleeve)
@@ -271,11 +275,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     def _sleeve_params(self, name: str) -> SleeveParams:
         """The rule settings of one sleeve."""
+        below = self.parameters["stop_atr_below_ema"]
         return SleeveParams(
             funds=self.parameters["sleeves"][name]["funds"],
             stop_atr=self.parameters["stop_atr"],
             buyback_dip=self.parameters["buyback_dip"],
             buyback_days=self.parameters["buyback_days"],
+            stop_atr_below_ema=None if below is None else Decimal(str(below)),
         )
 
     def _load(self, name: str) -> Sleeve:
@@ -464,7 +470,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             return
         if sleeve.stop_order_id is not None:
             return
-        assert sleeve.stop_price is not None  # an INVESTED sleeve has one
+        if sleeve.stop_price is None:
+            return  # bought without a stop (`stop_atr_below_ema` 0)
         last = self._last_price(symbol)  # None: the broker still checks a resting stop
         if last is not None and stop_crossed(sleeve, last):
             limit = self._marketable_limit(symbol, OrderSide.SELL)
@@ -619,10 +626,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
                 released = self._release_stop(name, sleeve, today)  # the stop at the old price goes first
                 if released is None:
                     continue
-                assert released.entry_price is not None and released.stop_price is not None  # INVESTED
+                assert released.entry_price is not None  # INVESTED
                 scale = released.quantity / shares
                 seen_price = None if released.seen_price is None else released.seen_price * scale
-                scaled = replace(released, quantity=shares, entry_price=released.entry_price * scale, stop_price=released.stop_price * scale, seen_price=seen_price)
+                stop_price = None if released.stop_price is None else released.stop_price * scale
+                scaled = replace(released, quantity=shares, entry_price=released.entry_price * scale, stop_price=stop_price, seen_price=seen_price)
                 self.log_warning(f"[{name}] {released.held} split: {released.quantity} -> {shares} shares, stop {released.stop_price} -> {scaled.stop_price}")
                 self._save(name, scaled)
         self._splits = seen

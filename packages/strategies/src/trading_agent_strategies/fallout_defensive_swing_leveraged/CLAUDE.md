@@ -11,7 +11,7 @@
 3. States: FRESH, INVESTED (tier fund + stop), STOPPED (cash + buy-back).
 4. Ticks every minute from 09:31 ET; a sleeve is planned once per session, on the first tick that has its bars.
 5. Switch: marketable DAY limits (quote -/+ 0.2%, last trade when the quote is one-sided); the sale on one tick, the buy on a later one; an order not final after 60 s is canceled and re-priced later.
-6. Stop: DAY sell stop at entry fill - 1.5 x ATR(14) of the fund, never moved (only rescaled on a recognised fund split), re-placed each session. A price already at or under it sells at once with a marketable limit, recorded as a stop fill.
+6. Stop: DAY sell stop at entry fill - 1.5 x ATR(14) of the fund, never moved (only rescaled on a recognised fund split), re-placed each session. A price already at or under it sells at once with a marketable limit, recorded as a stop fill. Optional `stop_atr_below_ema` (off): a 1x fund bought while the index closes under its EMA gets that many ATRs instead (0 = no stop, no buy-back), fixed at the buy like any stop.
 7. Stop fill -> STOPPED: from the next session a DAY buy limit at sale price - 1%, re-placed each session while the tier is unchanged; a new tier cancels it. After `buyback_days` (7) calendar days the wait ends and the sleeve buys its tier fund at the market, as after a new tier. A stop that fills while a switch is pending gives no buy-back.
 8. Every tick: record finished orders, reconcile with the account, then act sleeve by sleeve (one sleeve's error does not stop the other).
 

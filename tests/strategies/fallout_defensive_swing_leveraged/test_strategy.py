@@ -1220,6 +1220,64 @@ def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, mon
     assert broker.quantity("SSO") > 0
 
 
+# --- 1x stop under the EMA ---------------------------------------------------------------------
+
+FALLING = [400 - i * 0.5 for i in range(300)]  # under its EMA100, tier 1
+
+
+def _spy_falls(tmp_path: Path, setting: int | None) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
+    broker, strategy = _setup(tmp_path)
+    broker.bar_frames["SPY"] = _daily(FALLING)
+    strategy.parameters["stop_atr"] = D("1.5")
+    strategy.parameters["stop_atr_below_ema"] = setting
+    return broker, strategy
+
+
+@pytest.mark.parametrize(("setting", "distance"), [(3, D(6)), (None, D(3))])
+def test_1x_bought_under_the_ema_uses_the_setting_for_its_stop(tmp_path: Path, setting: int | None, distance: D) -> None:
+    broker, strategy = _spy_falls(tmp_path, setting)
+
+    strategy.on_trading_iteration()
+
+    spy = _spy(strategy)
+    assert (spy.held, spy.below_ema) == ("SPY", True)
+    assert spy.entry_price is not None and spy.stop_price == spy.entry_price - distance
+
+
+def test_no_stop_under_the_ema_places_no_stop_order_and_sells_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _spy_falls(tmp_path, 0)
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+    _tick(broker, strategy)
+    broker.price("SPY", D(1))  # far under any stop
+    _tick(broker, strategy)
+    _new_day(broker, strategy)
+    _tick(broker, strategy)
+
+    assert _stops(broker) == []
+    assert [o.side for o in broker.submitted if o.asset.symbol == "SPY"] == [OrderSide.BUY]
+    assert (_spy(strategy).mode, _spy(strategy).stop_price) == (Mode.INVESTED, None)
+    assert "no stop -> keep" in caplog.text
+
+
+def test_a_split_of_a_fund_without_stop_scales_shares_and_entry_only(tmp_path: Path) -> None:
+    broker, strategy = _spy_falls(tmp_path, 0)
+    strategy.on_trading_iteration()
+    _tick(broker, strategy)
+    before = _spy(strategy)
+    broker.hold("SPY", before.quantity * 2)
+    broker.price("SPY", D(40))
+    _next_session(broker)
+
+    _tick(broker, strategy)
+    _tick(broker, strategy)
+
+    spy = _spy(strategy)
+    assert (spy.mode, spy.quantity, spy.stop_price) == (Mode.INVESTED, before.quantity * 2, None)
+    assert before.entry_price is not None and spy.entry_price == before.entry_price / 2
+
+
 # --- fund splits -----------------------------------------------------------------------------
 
 
