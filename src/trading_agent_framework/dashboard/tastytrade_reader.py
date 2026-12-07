@@ -28,8 +28,8 @@ class TastytradeReadSession(Protocol):
         ...
 
 
-# Money movements that are the owner's capital, not P&L: left out without a word.
-_CAPITAL_MOVEMENTS = frozenset({"Deposit", "Withdrawal", "Transfer"})
+# Money movements that are not P&L, left out without a word: the owner's capital and the broker's sub-cent rounding.
+_CAPITAL_MOVEMENTS = frozenset({"Deposit", "Withdrawal", "Transfer", "Balance Adjustment"})
 
 
 def _number(item: Mapping[str, Any], field: str) -> float:
@@ -116,4 +116,5 @@ def fetch_equity_snapshots(session: TastytradeReadSession, account_number: str, 
     params = {"start-date": start.isoformat(), "end-date": today.isoformat(), "time-of-day": "EOD"}
     snapshots = session.get_all(f"/accounts/{account_number}/balance-snapshots", params=params)
     # The filter is repeated here: a row without a time of day is the balance now, and must never replace a close.
-    return {date.fromisoformat(s["snapshot-date"]): _number(s, "net-liquidating-value") for s in snapshots if s.get("time-of-day") == "EOD"}
+    # Today's EOD row is listed before the close with no value: not a close yet.
+    return {date.fromisoformat(s["snapshot-date"]): _number(s, "net-liquidating-value") for s in snapshots if s.get("time-of-day") == "EOD" and s.get("net-liquidating-value") is not None}
