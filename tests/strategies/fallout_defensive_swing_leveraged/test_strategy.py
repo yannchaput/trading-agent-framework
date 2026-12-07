@@ -215,6 +215,28 @@ def test_shipped_defaults_cap_a_strong_trend_at_the_2x_fund_with_a_1_5_atr_stop(
     assert spy.stop_price == spy.entry_price - D(3)  # 1.5 ATR: every bar of the frame has a range of 2
 
 
+def test_parking_off_buys_the_index_of_a_falling_sleeve_instead_of_the_park_fund(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    strategy.parameters["park_below_ema"] = False
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SSO"), (OrderSide.BUY, "QQQ")]
+    assert strategy.store.load()["qqq"].tier == 1
+
+
+def test_volatility_cap_replaces_adx_for_the_2x_tier(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy = _setup(tmp_path, shipped_defaults=True)
+    strategy.parameters["vol_x2"] = 0.0  # no index is ever under a zero cap: the strong trend stays at 1x
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SPY"), (OrderSide.BUY, "SHV")]
+    assert "[spy] tier 1 (" in caplog.text
+    assert "ADX 100.0, vol 0.0%, MACD " in caplog.text  # the log line carries the realised volatility (a straight line: 0%)
+
+
 def test_first_tick_buys_the_tier_fund_and_parks_the_other_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     caplog.set_level("INFO")

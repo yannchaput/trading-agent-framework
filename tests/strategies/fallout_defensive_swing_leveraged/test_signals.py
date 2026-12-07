@@ -10,6 +10,8 @@ RISING = [100.0 + i for i in range(300)]
 # Accelerating fall: a straight line leaves MACD equal to its signal, up to float noise.
 FALLING = [1000.0 - 0.005 * i * i for i in range(300)]
 FALL_THEN_BOUNCE = [400.0 - i for i in range(250)] + [151.0 + 3.0 * i for i in range(1, 11)]
+# Same rise, swinging 5 points up and down every session: about 40% realised volatility a year.
+CHOPPY_RISE = [100.0 + i + (5.0 if i % 2 else -5.0) for i in range(300)]
 
 
 def _frame(closes: list[float], spread: float = 0.5) -> pd.DataFrame:
@@ -45,6 +47,32 @@ def test_below_ema_with_macd_turning_up_is_tier_1():
     assert reading.close < reading.ema
     assert reading.macd_up
     assert reading.tier == 1
+
+
+def test_downtrend_holds_the_index_when_parking_is_off():
+    assert _tier(FALLING, SignalParams(park_below_ema=False)) == 1
+
+
+def test_calm_uptrend_is_tier_2_under_the_volatility_cap():
+    reading = read_tier(_frame(RISING), SignalParams(adx_x2=1000, vol_x2=0.12))
+
+    assert reading is not None
+    assert reading.vol < Decimal("0.12")
+    assert reading.tier == 2  # the cap replaces ADX: an ADX level of 1000 would give tier 1
+
+
+def test_choppy_uptrend_stays_tier_1_over_the_volatility_cap():
+    reading = read_tier(_frame(CHOPPY_RISE), SignalParams(vol_x2=0.12))
+
+    assert reading is not None
+    assert reading.close > reading.ema
+    assert reading.vol > Decimal("0.12")
+    assert reading.tier == 1
+
+
+def test_parking_and_adx_tier_2_are_the_defaults():
+    assert SignalParams().park_below_ema is True
+    assert SignalParams().vol_x2 is None
 
 
 def test_too_short_history_reads_nothing():

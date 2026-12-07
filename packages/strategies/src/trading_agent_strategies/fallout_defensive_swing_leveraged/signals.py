@@ -3,13 +3,19 @@
 from dataclasses import dataclass
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 import pandas_ta_classic as ta
 
 
 @dataclass(frozen=True)
 class SignalParams:
-    """Indicator lengths (in sessions) and the ADX levels of the 2x and 3x tiers."""
+    """Indicator lengths (in sessions), the ADX levels of the 2x and 3x tiers, and the two optional rule changes.
+
+    `park_below_ema` False: below the EMA the tier is 1, never 0 (the stop is the only defence).
+    `vol_x2` set: the 2x tier needs the index's realised volatility (yearly, over `vol_length` sessions) under it,
+    in place of ADX above `adx_x2`.
+    """
 
     ema_length: int = 100
     adx_length: int = 14
@@ -18,6 +24,9 @@ class SignalParams:
     macd_fast: int = 12
     macd_slow: int = 26
     macd_signal: int = 9
+    park_below_ema: bool = True
+    vol_x2: float | None = None
+    vol_length: int = 20
 
 
 @dataclass(frozen=True)
@@ -29,6 +38,7 @@ class Reading:
     ema: Decimal
     adx: Decimal
     macd_up: bool
+    vol: Decimal  # realised volatility, yearly fraction
 
 
 def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
@@ -47,6 +57,7 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
     ema = ta.ema(close, length=params.ema_length)
     adx = ta.adx(frame["high"], frame["low"], close, length=params.adx_length)
     macd = ta.macd(close, fast=params.macd_fast, slow=params.macd_slow, signal=params.macd_signal)
+    vol = close.transform(np.log).diff().rolling(params.vol_length).std() * np.sqrt(252)
     if ema is None or adx is None or macd is None:
         return None
     suffix = f"{params.macd_fast}_{params.macd_slow}_{params.macd_signal}"
@@ -56,22 +67,24 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
         adx[f"ADX_{params.adx_length}"].iloc[-1],
         macd[f"MACD_{suffix}"].iloc[-1],
         macd[f"MACDs_{suffix}"].iloc[-1],
+        vol.iloc[-1],
     )
     if any(pd.isna(value) for value in values):
         return None
-    last, average, strength, line, signal = (float(value) for value in values)
+    last, average, strength, line, signal, volatility = (float(value) for value in values)
 
     up = last > average
     macd_up = line > signal
+    strong = volatility < params.vol_x2 if params.vol_x2 is not None else strength > params.adx_x2
     if up and strength > params.adx_x3:
         tier = 3
-    elif up and strength > params.adx_x2:
+    elif up and strong:
         tier = 2
-    elif up or macd_up:
+    elif up or macd_up or not params.park_below_ema:
         tier = 1
     else:
         tier = 0
-    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(strength)), macd_up)
+    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(strength)), macd_up, Decimal(str(volatility)))
 
 
 def atr(frame: pd.DataFrame, length: int) -> Decimal | None:

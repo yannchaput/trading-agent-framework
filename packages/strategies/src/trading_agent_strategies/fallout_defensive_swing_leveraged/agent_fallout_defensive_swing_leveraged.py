@@ -87,6 +87,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "adx_x2": 20,  # ADX above this (with the close above the EMA) raises the tier to 2
         "adx_x3": 101,  # ADX above this (with the close above the EMA) raises the tier to 3; 101 keeps the 3x funds off (ADX tops out at 100), 30 turns them on
         "macd": (12, 26, 9),  # fast, slow, signal periods: in a downtrend, MACD above its signal gives tier 1 instead of park
+        "park_below_ema": True,  # False: never park, a sleeve under its EMA holds the 1x fund and only its stop defends it
+        "vol_x2": None,  # a yearly fraction (0.12 = 12%): the 2x tier needs the index's 20-session realised volatility under it, in place of ADX > adx_x2
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
@@ -255,6 +257,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             macd_fast=fast,
             macd_slow=slow,
             macd_signal=smoothing,
+            park_below_ema=self.parameters["park_below_ema"],
+            vol_x2=self.parameters["vol_x2"],
         )
         reading = read_tier(frame, params)
         if reading is None:
@@ -278,7 +282,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         wanted = f"{tier}x {fund}" if tier >= 1 else fund
         self.log_info(
             f"[{name}] tier {tier} ({_TIER_LABELS[tier]}) = {wanted} (close {reading.close:.2f}, EMA{params.ema_length} {reading.ema:.2f}, "
-            f"ADX {reading.adx:.1f}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
+            f"ADX {reading.adx:.1f}, vol {reading.vol:.1%}, MACD {'up' if reading.macd_up else 'down'}) | {_status(sleeve, today, sleeve_params)}"
         )
         return sleeve
 
