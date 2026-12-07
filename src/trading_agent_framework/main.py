@@ -1,7 +1,8 @@
-"""Command-line entry point: `agent [--window WINDOW] <strategy> <live|paper|backtesting>`."""
+"""Command-line entry point: `agent [--window WINDOW | --start DATE --end DATE] <strategy> <live|paper|backtesting>`."""
 
 import argparse
 import logging
+from datetime import datetime
 
 from rich import box
 from rich.console import Console
@@ -15,6 +16,7 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.factory import build_broker
 from trading_agent_framework.config import find_project_root, load_strategy_env
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TradingMode
+from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import NO_STRATEGIES_MESSAGE, available_strategies, build_strategy
 
@@ -30,20 +32,29 @@ def _refuse_tastytrade_sandbox() -> None:
         )
 
 
-def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, window: PredefinedWindow | None = None) -> None:
+def _market_midnight(text: str) -> datetime:
+    """Parse a `YYYY-MM-DD` argument into midnight in the market timezone, the form `PredefinedWindow` dates take."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=MARKET_TZ)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a YYYY-MM-DD date") from exc
+
+
+def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, window: PredefinedWindow | tuple[datetime, datetime] | None = None) -> None:
     """Load and run the selected strategy.
 
     Args:
         console (Console): the standard output
         trading_mode (TradingMode): the trading mode.
         strategy (str): the name of the strategy to run
-        window (PredefinedWindow | None): backtest window replacing the strategy's default; only valid in backtesting mode.
+        window (PredefinedWindow | tuple[datetime, datetime] | None): backtest window, or explicit (start, end), replacing the strategy's default;
+            only valid in backtesting mode.
 
     Returns:
         None
     """
     if window is not None and trading_mode is not TradingMode.BACKTESTING:
-        console.print(f"--window only applies in backtesting mode, not {trading_mode.value}", style="bold red")
+        console.print(f"--window, --start and --end only apply in backtesting mode, not {trading_mode.value}", style="bold red")
         raise SystemExit(1)
     console.print(f"Running strategy: [bold cyan2]{strategy}[/bold cyan2] in [bold dark_red]{trading_mode.value}[/bold dark_red] mode")
 
@@ -111,7 +122,16 @@ def main() -> None:
     parser.add_argument("strategy", nargs="?")
     parser.add_argument("trading_mode", nargs="?")
     parser.add_argument("--window", choices=[window.value for window in PredefinedWindow], help="backtest window replacing the strategy's default (backtesting only)")
+    parser.add_argument("--start", type=_market_midnight, metavar="YYYY-MM-DD", help="first day of the backtest, replacing the strategy's default (needs --end; backtesting only)")
+    parser.add_argument("--end", type=_market_midnight, metavar="YYYY-MM-DD", help="last day of the backtest, replacing the strategy's default (needs --start; backtesting only)")
     args = parser.parse_intermixed_args()
+    if (args.start is None) != (args.end is None):
+        parser.error("--start and --end go together")
+    if args.start is not None and args.window is not None:
+        parser.error("--start/--end and --window are exclusive")
+    if args.start is not None and args.start >= args.end:
+        parser.error("--start must be before --end")
+    window = (args.start, args.end) if args.start is not None else PredefinedWindow(args.window) if args.window else None
 
     # Check if the strategy and the trading mode are provided as command-line arguments
     if args.strategy is None or args.trading_mode is None:
@@ -142,7 +162,7 @@ def main() -> None:
 
     # Get the trading mode from the command-line argument and convert it to the TradingMode enum
     enum_mode = TradingMode(trading_mode)
-    _run_strategy(console, enum_mode, strategy, PredefinedWindow(args.window) if args.window else None)
+    _run_strategy(console, enum_mode, strategy, window)
 
 
 if __name__ == "__main__":

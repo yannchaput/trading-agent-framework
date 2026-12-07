@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 
 from trading_agent_framework import main as main_module
 from trading_agent_framework.backtesting.time_window import PredefinedWindow
 from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.utils.clock import MARKET_TZ
 
 
 @pytest.fixture(autouse=True)
@@ -103,8 +106,8 @@ def test_live_tastytrade_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None
     assert built == ["news_binary"]
 
 
-def _run_main(monkeypatch: pytest.MonkeyPatch, *argv: str) -> list[tuple[str, TradingMode, PredefinedWindow | None]]:
-    calls: list[tuple[str, TradingMode, PredefinedWindow | None]] = []
+def _run_main(monkeypatch: pytest.MonkeyPatch, *argv: str) -> list[tuple[str, TradingMode, PredefinedWindow | tuple[datetime, datetime] | None]]:
+    calls: list[tuple[str, TradingMode, PredefinedWindow | tuple[datetime, datetime] | None]] = []
     monkeypatch.setattr("sys.argv", ["agent", *argv])
     monkeypatch.setattr(main_module, "_run_strategy", lambda console, mode, strategy, window=None: calls.append((strategy, mode, window)))
     main_module.main()
@@ -122,6 +125,33 @@ def test_window_option_reaches_the_run_wherever_it_sits(monkeypatch: pytest.Monk
 
 def test_without_the_window_option_the_run_gets_none(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _run_main(monkeypatch, "bull_bear", "backtesting") == [("bull_bear", TradingMode.BACKTESTING, None)]
+
+
+def test_start_and_end_reach_the_run_as_market_midnights(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = _run_main(monkeypatch, "bull_bear", "backtesting", "--start", "2024-09-02", "--end", "2026-11-14")
+
+    window = (datetime(2024, 9, 2, tzinfo=MARKET_TZ), datetime(2026, 11, 14, tzinfo=MARKET_TZ))
+    assert calls == [("bull_bear", TradingMode.BACKTESTING, window)]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--start", "2024-09-02"],
+        ["--end", "2026-11-14"],
+        ["--window", "2y", "--start", "2024-09-02", "--end", "2026-11-14"],
+        ["--start", "02/09/2024", "--end", "2026-11-14"],
+        ["--start", "2026-11-14", "--end", "2024-09-02"],
+    ],
+)
+def test_a_bad_start_end_combination_exits_before_the_run(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["agent", *argv, "bull_bear", "backtesting"])
+    monkeypatch.setattr(main_module, "_run_strategy", lambda *a, **k: pytest.fail("the run started"))
+
+    with pytest.raises(SystemExit) as excinfo:
+        main_module.main()
+
+    assert excinfo.value.code != 0
 
 
 def test_an_unknown_window_exits_and_lists_the_valid_ones(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

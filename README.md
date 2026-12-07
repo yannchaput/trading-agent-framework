@@ -15,7 +15,7 @@ A trading agent harness managing runtime, the broker layer, agent layer, memory 
 | Build the core package | `uv build` builds only the root package (`trading-agent-framework`: sdist and wheel in `dist/`) |
 | Build the strategies package | `uv build --package trading-agent-strategies` |
 | Build both packages | `uv build --all-packages` |
-| Run a strategy | `uv run agent <strategy_name> <trading_mode>` (backtesting only: `--window <PredefinedWindow value>`, e.g. `uv run agent --window 2y_latest bull_bear backtesting`, replaces the strategy's default window) or `uv run poe <script_name>` where script name is defined in `pyproject.tom` |
+| Run a strategy | `uv run agent <strategy_name> <trading_mode>` (backtesting only: `--window <PredefinedWindow value>`, e.g. `uv run agent --window 2y_latest bull_bear backtesting`, replaces the strategy's default window; or `--start YYYY-MM-DD --end YYYY-MM-DD` for exact dates) or `uv run poe <script_name>` where script name is defined in `pyproject.tom` |
 | Run the dashboard | `uv run dashboard` or `uv run poe dashboard` |
 | Run a batch | `uv run batch-universe` or `uv run poe batch-universe` (needs the strategies package installed) |
 | Run the ruff linter | `uv run ruff check` |

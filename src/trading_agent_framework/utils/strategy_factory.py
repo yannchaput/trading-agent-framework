@@ -1,6 +1,7 @@
 """Create a strategy instance from its name: the strategies are found through the `trading_agent_framework.strategies` entry points."""
 
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from importlib.metadata import EntryPoint, entry_points
 from typing import Any
 
@@ -32,14 +33,15 @@ def available_strategies() -> dict[str, EntryPoint]:
     return found
 
 
-def build_strategy(name: str, broker: Broker, mode: TradingMode, window: PredefinedWindow | None = None) -> Strategy | None:
+def build_strategy(name: str, broker: Broker, mode: TradingMode, window: PredefinedWindow | tuple[datetime, datetime] | None = None) -> Strategy | None:
     """Build a strategy instance from a strategy name, Broker and trading mode.
 
     Args:
         name (str): The strategy name, as registered in the entry-point group.
         broker (Broker): The broker instance.
         mode (TradingMode): The trading mode.
-        window (PredefinedWindow | None): Backtest window replacing the strategy's own default; None keeps the default.
+        window (PredefinedWindow | tuple[datetime, datetime] | None): Backtest window, or explicit (start, end), replacing the strategy's own
+            default; None keeps the default.
 
     Returns:
         Strategy | None: The strategy instance, or None if it needs a universe file that does not exist.
@@ -58,5 +60,5 @@ def build_strategy(name: str, broker: Broker, mode: TradingMode, window: Predefi
         raise ConfigurationError(f"strategy {name} failed to load: {exc}") from exc
     parameters: dict[str, Any] = {}
     if window is not None:
-        parameters["backtesting_start"], parameters["backtesting_end"] = backtest_window(window)
+        parameters["backtesting_start"], parameters["backtesting_end"] = window if isinstance(window, tuple) else backtest_window(window)
     return builder(broker, mode, parameters)
