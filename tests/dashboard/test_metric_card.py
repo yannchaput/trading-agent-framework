@@ -34,6 +34,21 @@ def test_a_card_with_help_shows_it_as_a_tooltip_on_the_label() -> None:
     assert 'title="tip"' in at.markdown[0].value
 
 
+def test_a_multi_line_help_keeps_the_card_one_html_block() -> None:
+    # A blank line inside the tooltip would end the HTML block and spill the rest of the text onto the page.
+    def script() -> None:
+        from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+
+        render_metric_card("Sharpe", 1.64, is_pct=False, help="first\n\nsecond\nthird")
+
+    at = AppTest.from_function(script, default_timeout=30).run()
+
+    assert not at.exception
+    html = at.markdown[0].value
+    assert "\n" not in html
+    assert 'title="first&#10;&#10;second&#10;third"' in html
+
+
 def test_a_card_without_a_spy_value_has_no_spy_line_and_no_blank_line() -> None:
     html = _card_html(None)
     assert "SPY" not in html

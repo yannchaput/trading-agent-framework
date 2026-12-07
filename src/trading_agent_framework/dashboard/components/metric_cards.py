@@ -37,7 +37,9 @@ def render_metric_card(
     if tone is not None:
         css_class = tone
 
-    hint = f' <span title="{escape(help, quote=True)}" style="cursor: help;">ⓘ</span>' if help else ""
+    # &#10; keeps the tooltip's line breaks without a real newline: a blank line would end the HTML block below.
+    tip = escape(help, quote=True).replace("\n", "&#10;") if help else ""
+    hint = f' <span title="{tip}" style="cursor: help;">ⓘ</span>' if help else ""
 
     spy_line = f'<div class="spy">SPY {_format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
 
