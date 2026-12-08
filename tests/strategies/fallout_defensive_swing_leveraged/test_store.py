@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
 from pathlib import Path
@@ -21,6 +22,7 @@ def _full(mode: Mode, fund: str) -> Sleeve:
         quantity=D("12"),
         want=fund,
         tier=2,
+        below_ema=True,
         entry_price=D("92.28"),
         seen_price=D("97.50"),
         stop_price=D("85.10"),
@@ -29,13 +31,12 @@ def _full(mode: Mode, fund: str) -> Sleeve:
         stop_order_id="stop-1",
         buyback_order_id="buy-1",
         planned_session=date(2026, 11, 5),
-        stop_refused_session=date(2026, 11, 3),
         stop_placed_session=date(2026, 11, 4),
         buyback_placed_session=date(2026, 11, 5),
     )
 
 
-SAVED = {"spy": _full(Mode.INVESTED, "UPRO"), "qqq": _full(Mode.PARKED, "SHV")}
+SAVED = {"spy": _full(Mode.INVESTED, "SSO"), "qqq": _full(Mode.INVESTED, "QLD")}
 
 
 def _store(path: Path, *, fresh: bool = False) -> StateStore:
@@ -57,6 +58,25 @@ def test_round_trip_of_default_and_stopped_sleeves(tmp_path: Path) -> None:
     assert store.load() == sleeves
 
 
+def test_invested_without_stop_round_trips(tmp_path: Path) -> None:
+    sleeves = {"spy": replace(SAVED["spy"], stop_price=None)}
+    store = _store(tmp_path / "state.json")
+    store.save(sleeves)
+
+    assert store.load() == sleeves
+
+
+def test_a_file_without_below_ema_loads_it_as_false(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    store = _store(path)
+    store.save(SAVED)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    del raw["sleeves"]["spy"]["below_ema"]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    assert store.load()["spy"].below_ema is False
+
+
 def test_missing_file_is_empty(tmp_path: Path) -> None:
     assert _store(tmp_path / "state.json").load() == {}
 
@@ -73,7 +93,8 @@ def test_fresh_wipes_the_file(tmp_path: Path) -> None:
     ("sleeve", "changes"),
     [
         ("spy", {"mode": "nope"}),
-        ("spy", {"stop_price": None}),
+        ("spy", {"below_ema": "yes"}),
+        ("spy", {"stop_price": None, "below_ema": False}),  # only a 1x fund bought under its EMA has no stop
         ("spy", {"held": None}),
         ("spy", {"entry_price": None}),
         ("spy", {"quantity": "0"}),

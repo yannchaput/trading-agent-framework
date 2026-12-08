@@ -3,40 +3,38 @@
 from dataclasses import dataclass
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 import pandas_ta_classic as ta
 
 
 @dataclass(frozen=True)
 class SignalParams:
-    """Indicator lengths (in sessions) and the ADX levels of the 2x and 3x tiers."""
+    """Indicator lengths (in sessions) and the volatility caps of the 2x tier (yearly fractions: 0.25 = 25%)."""
 
     ema_length: int = 100
-    adx_length: int = 14
-    adx_x2: float = 20
-    adx_x3: float = 101  # above ADX's ceiling of 100: the 3x tier is off, as in the strategy's defaults
-    macd_fast: int = 12
-    macd_slow: int = 26
-    macd_signal: int = 9
+    vol_x2: float = 0.25  # a sleeve already at 2x keeps it under this cap
+    vol_x2_entry: float = 0.20  # any other sleeve enters 2x only under this lower cap
+    vol_length: int = 20
 
 
 @dataclass(frozen=True)
 class Reading:
-    """The tier (0-3) of the last session and the values behind it, for the log line."""
+    """The tier (1 or 2) of the last session and the values behind it, for the log line."""
 
     tier: int
     close: Decimal
     ema: Decimal
-    adx: Decimal
-    macd_up: bool
+    vol: Decimal  # realised volatility, yearly fraction
 
 
-def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
-    """Read the tier on the last row of `frame`.
+def read_tier(frame: pd.DataFrame, params: SignalParams, previous: int | None = None) -> Reading | None:
+    """Read the tier on the last row of `frame`: 2 while the close is above its EMA and the volatility is under the cap, else 1.
 
     Args:
-        frame: daily `high`, `low`, `close` columns.
+        frame: daily `close` column.
         params: indicator settings.
+        previous: the sleeve's tier at its last plan; 2 keeps the `vol_x2` cap, anything else needs `vol_x2_entry`.
 
     Returns:
         The reading, or None when the history is too short for any of the indicators.
@@ -45,33 +43,16 @@ def read_tier(frame: pd.DataFrame, params: SignalParams) -> Reading | None:
         return None
     close = frame["close"]
     ema = ta.ema(close, length=params.ema_length)
-    adx = ta.adx(frame["high"], frame["low"], close, length=params.adx_length)
-    macd = ta.macd(close, fast=params.macd_fast, slow=params.macd_slow, signal=params.macd_signal)
-    if ema is None or adx is None or macd is None:
+    vol = close.transform(np.log).diff().rolling(params.vol_length).std() * np.sqrt(252)
+    if ema is None:
         return None
-    suffix = f"{params.macd_fast}_{params.macd_slow}_{params.macd_signal}"
-    values = (
-        close.iloc[-1],
-        ema.iloc[-1],
-        adx[f"ADX_{params.adx_length}"].iloc[-1],
-        macd[f"MACD_{suffix}"].iloc[-1],
-        macd[f"MACDs_{suffix}"].iloc[-1],
-    )
+    values = (close.iloc[-1], ema.iloc[-1], vol.iloc[-1])
     if any(pd.isna(value) for value in values):
         return None
-    last, average, strength, line, signal = (float(value) for value in values)
-
-    up = last > average
-    macd_up = line > signal
-    if up and strength > params.adx_x3:
-        tier = 3
-    elif up and strength > params.adx_x2:
-        tier = 2
-    elif up or macd_up:
-        tier = 1
-    else:
-        tier = 0
-    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(strength)), macd_up)
+    last, average, volatility = (float(value) for value in values)
+    cap = params.vol_x2 if previous == 2 else params.vol_x2_entry
+    tier = 2 if last > average and volatility < cap else 1
+    return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(volatility)))
 
 
 def atr(frame: pd.DataFrame, length: int) -> Decimal | None:

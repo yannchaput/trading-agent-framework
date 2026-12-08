@@ -11,8 +11,7 @@ class Mode(StrEnum):
     """What a sleeve is doing."""
 
     FRESH = "fresh"  # no position of its own yet: never traded, or between two funds
-    INVESTED = "invested"  # holds a tier fund; `held`, `quantity`, `entry_price`, `stop_price` set
-    PARKED = "parked"  # holds the park fund, no stop
+    INVESTED = "invested"  # holds a tier fund; `held`, `quantity`, `entry_price` set, `stop_price` unless bought without a stop
     STOPPED = "stopped"  # in cash waiting for the buy-back; `sale_price` set, `held` None
 
 
@@ -25,6 +24,7 @@ class Sleeve:
     quantity: Decimal = Decimal(0)
     want: str | None = None  # fund it should hold; None = cash (STOPPED only)
     tier: int | None = None  # tier when `want` was set
+    below_ema: bool = False  # the index closed under its EMA when the sleeve was last planned
     entry_price: Decimal | None = None
     stop_price: Decimal | None = None
     sale_price: Decimal | None = None  # price of the stop sale (STOPPED only)
@@ -32,7 +32,6 @@ class Sleeve:
     stop_order_id: str | None = None
     buyback_order_id: str | None = None
     planned_session: date | None = None
-    stop_refused_session: date | None = None
     stop_placed_session: date | None = None  # session of the stop order: a DAY order can only fill in it
     buyback_placed_session: date | None = None  # session of the buy-back order
     seen_price: Decimal | None = None  # price of `held` when last planned; None = none since the entry
@@ -40,30 +39,32 @@ class Sleeve:
 
 @dataclass(frozen=True)
 class SleeveParams:
-    """A sleeve's funds per tier (1-3), its park fund (tier 0), stop and buy-back distances."""
+    """A sleeve's funds per tier (1-2), stop and buy-back distances."""
 
     funds: Mapping[int, str]
-    park: str
     stop_atr: Decimal  # stop distance under the entry price, in ATRs
     buyback_dip: Decimal  # buy-back distance under the stop sale price, as a fraction
+    buyback_days: int  # calendar days after the stop sale at which the wait ends and the sleeve buys at the market
 
     def fund(self, tier: int) -> str:
         """The fund a sleeve wants at `tier`."""
-        return self.funds[tier] if tier >= 1 else self.park
+        return self.funds[tier]
 
 
-def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams) -> Sleeve:
-    """Set what the sleeve wants for `session` from its tier.
+def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams, below_ema: bool = False) -> Sleeve:
+    """Set what the sleeve wants for `session` from its tier; `below_ema` says the index closed under its EMA.
 
-    A STOPPED sleeve keeps waiting for its buy-back while the tier (>= 1) is unchanged; otherwise
-    it drops the buy-back and becomes FRESH. Other modes change only on a fill.
+    A STOPPED sleeve keeps waiting for its buy-back while the tier is unchanged and the wait
+    (`buyback_days`) has not run out; otherwise it drops the buy-back and becomes FRESH. Other modes
+    change only on a fill.
     """
     if sleeve.mode is Mode.STOPPED:
-        if tier >= 1 and tier == sleeve.tier:
-            return replace(sleeve, planned_session=session)
+        expired = sleeve.stop_session is not None and (session - sleeve.stop_session).days >= params.buyback_days
+        if tier == sleeve.tier and not expired:
+            return replace(sleeve, planned_session=session, below_ema=below_ema)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
     want = params.fund(tier)
-    return replace(sleeve, want=want, tier=tier, planned_session=session)
+    return replace(sleeve, want=want, tier=tier, planned_session=session, below_ema=below_ema)
 
 
 def buyback_limit(sleeve: Sleeve, params: SleeveParams) -> Decimal | None:
@@ -81,30 +82,26 @@ def on_entry_fill(
     atr: Decimal | None,
     params: SleeveParams,
 ) -> Sleeve:
-    """Add a buy fill of `fund`; a tier fund gets a stop `stop_atr` ATRs under `price`.
+    """Add a buy fill of `fund`, with a stop `stop_atr` ATRs under `price`; none for the 1x fund bought while `sleeve.below_ema`.
 
     Raises:
-        ValueError: shares of another fund are still held, or `atr` is None for a fund other than
-            the park fund.
+        ValueError: shares of another fund are still held, or `atr` is None.
     """
     if sleeve.held != fund and sleeve.quantity > 0:
         raise ValueError(f"bought {fund} while the sleeve still holds {sleeve.held}")
-    if fund == params.park:
-        mode, stop_price = Mode.PARKED, None
-    elif atr is None:
+    if atr is None:
         raise ValueError(f"no ATR to set the stop of {fund}")
-    else:
-        mode, stop_price = Mode.INVESTED, price - params.stop_atr * atr
     owned = sleeve.quantity if sleeve.held == fund else Decimal(0)
+    no_stop = sleeve.below_ema and fund == params.funds[1]
     return replace(
         sleeve,
-        mode=mode,
+        mode=Mode.INVESTED,
         held=fund,
         quantity=owned + quantity,
         want=fund,
         entry_price=price,
         seen_price=None,
-        stop_price=stop_price,
+        stop_price=None if no_stop else price - params.stop_atr * atr,
         sale_price=None,
         stop_session=None,
     )

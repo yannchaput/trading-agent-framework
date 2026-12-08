@@ -1,6 +1,6 @@
 """One sleeve's transitions (`rule.py`)."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
@@ -17,7 +17,7 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     stop_crossed,
 )
 
-P = SleeveParams(funds={1: "SPY", 2: "SSO", 3: "UPRO"}, park="SHV", stop_atr=D("1.0"), buyback_dip=D("0.01"))
+P = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D("1.0"), buyback_dip=D("0.01"), buyback_days=7)
 DAY = date(2026, 3, 2)
 NEXT_DAY = date(2026, 3, 3)
 
@@ -33,17 +33,13 @@ def stopped(invested: Sleeve) -> Sleeve:
 
 
 def test_fresh_sleeve_wants_the_tier_fund():
-    s = plan_session(Sleeve(), 3, DAY, P)
-    assert (s.mode, s.want, s.tier, s.planned_session) == (Mode.FRESH, "UPRO", 3, DAY)
-
-
-def test_tier_0_wants_the_park_fund():
-    assert plan_session(Sleeve(), 0, DAY, P).want == "SHV"
+    s = plan_session(Sleeve(), 2, DAY, P)
+    assert (s.mode, s.want, s.tier, s.planned_session) == (Mode.FRESH, "SSO", 2, DAY)
 
 
 def test_tier_change_keeps_an_invested_sleeve_until_the_switch(invested):
-    s = plan_session(invested, 3, NEXT_DAY, P)
-    assert (s.mode, s.held, s.want, s.stop_price) == (Mode.INVESTED, "SSO", "UPRO", D("97.5"))
+    s = plan_session(invested, 1, NEXT_DAY, P)
+    assert (s.mode, s.held, s.want, s.stop_price) == (Mode.INVESTED, "SSO", "SPY", D("97.5"))
 
 
 def test_entry_fill_sets_a_stop_one_atr_under_the_fill(invested):
@@ -60,11 +56,6 @@ def test_second_entry_fill_adds_to_the_holding(invested):
 def test_entry_fill_without_atr_is_refused_for_a_leveraged_fund():
     with pytest.raises(ValueError, match="ATR"):
         on_entry_fill(Sleeve(want="SSO", tier=2), "SSO", D("10"), D("100"), None, P)
-
-
-def test_park_fill_has_no_stop():
-    s = on_entry_fill(Sleeve(want="SHV", tier=0), "SHV", D("5"), D("110"), None, P)
-    assert (s.mode, s.held, s.stop_price) == (Mode.PARKED, "SHV", None)
 
 
 def test_stop_fill_moves_to_stopped_with_a_buyback_one_percent_lower(stopped):
@@ -86,18 +77,27 @@ def test_stopped_same_tier_keeps_waiting_for_the_buyback(stopped):
     assert s.planned_session == NEXT_DAY
 
 
-@pytest.mark.parametrize(("tier", "want"), [(1, "SPY"), (0, "SHV")])
-def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped, tier, want):
-    s = plan_session(stopped, tier, NEXT_DAY, P)
-    assert (s.mode, s.want, s.tier) == (Mode.FRESH, want, tier)
+def test_stopped_new_tier_becomes_fresh_and_drops_the_buyback(stopped):
+    s = plan_session(stopped, 1, NEXT_DAY, P)
+    assert (s.mode, s.want, s.tier) == (Mode.FRESH, "SPY", 1)
     assert (s.sale_price, s.stop_session, buyback_limit(s, P)) == (None, None, None)
 
 
-@pytest.mark.parametrize(("tier", "want"), [(3, "UPRO"), (0, "SHV")])
-def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested, tier, want):
-    s = on_stop_fill(plan_session(invested, tier, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
-    assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), want, tier)
+def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested):
+    s = on_stop_fill(plan_session(invested, 1, NEXT_DAY, P), D("10"), D("97"), NEXT_DAY)
+    assert (s.mode, s.held, s.quantity, s.want, s.tier) == (Mode.FRESH, None, D("0"), "SPY", 1)
     assert (s.sale_price, s.stop_session, s.stop_price) == (None, None, None)
+    assert buyback_limit(s, P) is None
+
+
+def test_buyback_keeps_waiting_inside_its_window(stopped):
+    s = plan_session(stopped, 2, DAY + timedelta(days=6), P)
+    assert (s.mode, buyback_limit(s, P)) == (Mode.STOPPED, D("96.03"))
+
+
+def test_buyback_expires_into_a_fresh_entry_of_the_tier_fund(stopped):
+    s = plan_session(stopped, 2, DAY + timedelta(days=7), P)
+    assert (s.mode, s.want, s.tier, s.sale_price, s.stop_session) == (Mode.FRESH, "SSO", 2, None, None)
     assert buyback_limit(s, P) is None
 
 
@@ -125,5 +125,21 @@ def test_partial_switch_sale_keeps_the_rest(invested):
 
 def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
     partly_sold = on_exit_fill(invested, D("6"))
-    with pytest.raises(ValueError, match="UPRO.*SSO"):
-        on_entry_fill(partly_sold, "UPRO", D("1"), D("80"), D("2"), P)
+    with pytest.raises(ValueError, match="SPY.*SSO"):
+        on_entry_fill(partly_sold, "SPY", D("1"), D("80"), D("2"), P)
+
+
+def test_1x_bought_under_the_ema_has_no_stop():
+    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P, below_ema=True), "SPY", D(10), D(100), D(2), P)
+    assert (s.mode, s.stop_price) == (Mode.INVESTED, None)
+    assert not stop_crossed(s, D(1))
+
+
+@pytest.mark.parametrize(("tier", "fund", "below"), [(1, "SPY", False), (2, "SSO", True)])
+def test_other_buys_keep_the_stop(tier, fund, below):
+    s = on_entry_fill(plan_session(Sleeve(), tier, DAY, P, below_ema=below), fund, D(10), D(100), D(2), P)
+    assert s.stop_price == D(98)
+
+
+def test_stopped_sleeve_takes_today_s_ema_side(stopped):
+    assert plan_session(stopped, 2, NEXT_DAY, P, below_ema=True).below_ema is True
