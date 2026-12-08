@@ -56,7 +56,7 @@ def main() -> int:
     creds = _load_credentials()
     broker = AlpacaBroker.from_credentials(STRATEGY_NAME, trading=creds, data=AlpacaCredentials.for_data(), news=AlpacaCredentials.for_news, with_stream=False)
     strategy = Strategy(broker)
-    [get_fred_series] = macro_tools(strategy)
+    get_fred_series = {tool.__name__: tool for tool in macro_tools(strategy)}["get_fred_series"]
 
     result = get_fred_series("M2SL", limit=5)
     print(f"get_fred_series(M2SL) -> {result}")
