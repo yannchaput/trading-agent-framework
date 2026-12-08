@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 import pandas as pd
+import pytest
 
 from trading_agent_strategies.fallout_defensive_swing_leveraged.signals import SignalParams, atr, read_tier
 
@@ -63,3 +64,26 @@ def test_atr_of_a_constant_range_is_that_range():
 
 def test_atr_of_too_short_history_is_none():
     assert atr(_frame([100.0] * 5), 14) is None
+
+
+def _choppy_vol() -> float:
+    reading = read_tier(_frame(CHOPPY_RISE), SignalParams())
+    assert reading is not None
+    return float(reading.vol)
+
+
+@pytest.mark.parametrize(("previous", "tier"), [(2, 2), (1, 1), (None, 1)])
+def test_2x_is_entered_under_the_entry_cap_and_kept_under_the_exit_cap(previous: int | None, tier: int) -> None:
+    v = _choppy_vol()
+    reading = read_tier(_frame(CHOPPY_RISE), SignalParams(vol_x2=v + 0.01, vol_x2_entry=v - 0.01), previous=previous)
+
+    assert reading is not None
+    assert reading.tier == tier
+
+
+def test_without_an_entry_cap_the_previous_tier_does_not_matter() -> None:
+    v = _choppy_vol()
+    reading = read_tier(_frame(CHOPPY_RISE), SignalParams(vol_x2=v + 0.01), previous=1)
+
+    assert reading is not None
+    assert reading.tier == 2

@@ -1220,6 +1220,30 @@ def test_an_unknown_order_final_at_the_broker_does_not_block(tmp_path: Path, mon
     assert broker.quantity("SSO") > 0
 
 
+# --- 2x entry cap ---------------------------------------------------------------------------
+
+
+def test_a_fresh_sleeve_needs_the_entry_cap_for_2x(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    strategy.parameters["vol_x2_entry"] = 0.0  # no index is under a zero cap
+
+    strategy.on_trading_iteration()
+
+    assert _orders(broker) == [(OrderSide.BUY, "SPY")]
+
+
+def test_a_sleeve_at_2x_keeps_it_under_the_exit_cap(tmp_path: Path) -> None:
+    broker, strategy = _protected(tmp_path)
+    assert _spy(strategy).tier == 2
+    strategy.parameters["vol_x2_entry"] = 0.0
+    count = len(broker.submitted)
+
+    _new_day(broker, strategy)
+
+    assert (_spy(strategy).held, _spy(strategy).tier) == ("SSO", 2)
+    assert [o.order_type for o in broker.submitted[count:]] == [OrderType.STOP]  # only today's stop, no switch
+
+
 # --- 1x stop under the EMA ---------------------------------------------------------------------
 
 FALLING = [400 - i * 0.5 for i in range(300)]  # under its EMA100, tier 1

@@ -7,7 +7,7 @@
 ## The rule
 
 1. Two sleeves: `spy` (SPY/SSO) and `qqq` (QQQ/QLD), each up to 49% of portfolio value at each buy, capped by `spendable_cash()`; a buy-back is sized the same way, not from the stop proceeds.
-2. Tier from the index's daily bars up to yesterday: 2 when the close is above EMA100 and the 20-session realised volatility is under 25% a year, else 1. The sleeve is never in cash by signal.
+2. Tier from the index's daily bars up to yesterday: 2 when the close is above EMA100 and the 20-session realised volatility is under 25% a year, else 1. The sleeve is never in cash by signal. Optional `vol_x2_entry` (off): a sleeve not already at 2x (its saved tier) enters 2x only under that lower cap.
 3. States: FRESH, INVESTED (tier fund + stop), STOPPED (cash + buy-back).
 4. Ticks every minute from 09:31 ET; a sleeve is planned once per session, on the first tick that has its bars.
 5. Switch: marketable DAY limits (quote -/+ 0.2%, last trade when the quote is one-sided); the sale on one tick, the buy on a later one; an order not final after 60 s is canceled and re-priced later.

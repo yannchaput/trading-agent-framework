@@ -87,6 +87,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
+        "vol_x2_entry": None,  # a sleeve not already at 2x enters it only under this volatility cap (lower than `vol_x2`); None = off
         "stop_atr_below_ema": None,  # a 1x fund bought while the index is under its EMA gets this many ATRs instead of `stop_atr`; 0 = no stop; None = off
         "buyback_days": 7,  # after a stop sale, the sleeve buys at the market once this many calendar days have passed without the dip (None: it waits for the dip)
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
@@ -241,8 +242,8 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         frame = self._daily_frame(signal)
         if frame is None:
             return None
-        params = SignalParams(ema_length=self.parameters["ema_length"], vol_x2=self.parameters["vol_x2"])
-        reading = read_tier(frame, params)
+        params = SignalParams(ema_length=self.parameters["ema_length"], vol_x2=self.parameters["vol_x2"], vol_x2_entry=self.parameters["vol_x2_entry"])
+        reading = read_tier(frame, params, sleeve.tier)
         if reading is None:
             self._warn_once(signal, f"not enough daily bars for {signal}: {len(frame)}")
             return None
