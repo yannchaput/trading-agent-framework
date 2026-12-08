@@ -152,6 +152,12 @@ def _setup(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeverage
     return broker, strategy
 
 
+def _force_tier_1(strategy: FalloutDefensiveSwingLeveragedStrategy) -> None:
+    """No index is under a zero volatility cap: every sleeve stays at 1x (entering or keeping 2x)."""
+    strategy.parameters["vol_x2"] = 0.0
+    strategy.parameters["vol_x2_entry"] = 0.0
+
+
 def _next_session(broker: FillingBroker) -> None:
     broker.fake_clock.advance(24 * 3600)
 
@@ -186,7 +192,7 @@ def test_initialize_ticks_every_minute_from_0931(tmp_path: Path) -> None:
     assert strategy.state_file().name == f"{NAME}_state_paper.json"
 
 
-STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D(1), buyback_dip=D("0.01"))
+STATUS_PARAMS = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D(1), buyback_dip=D("0.01"), buyback_days=7)
 STOPPED = Sleeve(mode=Mode.STOPPED, tier=2, sale_price=D("44.457760"), stop_session=date(2025, 1, 10))
 
 
@@ -223,7 +229,7 @@ def test_the_shipped_stop_is_1_5_atr(tmp_path: Path) -> None:
 def test_volatility_cap_keeps_the_index_at_1x(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     broker, strategy = _setup(tmp_path)
     _qqq_trades(broker)
-    strategy.parameters["vol_x2"] = 0.0  # no index is ever under a zero cap: the strong trend stays at 1x
+    _force_tier_1(strategy)  # no index is ever under a zero cap: the strong trend stays at 1x
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
@@ -312,7 +318,7 @@ def test_tier_change_sells_the_old_fund_and_buys_the_new_one_on_the_next_tick(tm
     held, count = broker.quantity("SSO"), len(broker.submitted)
 
     _next_session(broker)
-    strategy.parameters["vol_x2"] = 0.0  # same bars, now tier 1
+    _force_tier_1(strategy)  # same bars, now tier 1
     strategy.on_trading_iteration()
 
     # the account may not show the proceeds yet: nothing is bought on the tick of the sale
@@ -334,7 +340,7 @@ def test_second_tick_of_a_session_neither_replans_nor_reads_bars_again(tmp_path:
     strategy.on_trading_iteration()
     count, reads = len(broker.submitted), len(broker.bars_calls)
 
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     strategy.on_trading_iteration()
 
     assert [o.order_type for o in broker.submitted[count:]] == [OrderType.STOP]  # the entry's stop, no switch
@@ -380,7 +386,7 @@ def test_partly_filled_sale_keeps_the_rest_and_buys_only_after_all_is_sold(tmp_p
     strategy.on_trading_iteration()
     count = len(broker.submitted)
     _next_session(broker)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     broker.partial = {"SSO": D("0.5")}
 
     strategy.on_trading_iteration()
@@ -496,7 +502,7 @@ def _invested_with_a_stop(broker: FillingBroker, strategy: FalloutDefensiveSwing
     sleeves["spy"] = replace(sleeves["spy"], stop_order_id=stop.identifier)
     strategy.store.save(sleeves)
     _next_session(broker)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     return stop
 
 
@@ -718,7 +724,7 @@ def test_tier_change_cancels_the_buyback(tmp_path: Path) -> None:
     _new_day(broker, strategy)
     buyback = _order(broker, _spy(strategy).buyback_order_id)
     _next_session(broker)  # no expiry: the order is still live when the tier changes
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
 
     strategy.on_trading_iteration()
 
@@ -745,7 +751,7 @@ def test_an_unconfirmed_buyback_cancel_delays_the_new_tier(tmp_path: Path) -> No
     broker, strategy, _ = _stopped_out(tmp_path)
     _new_day(broker, strategy)
     _next_session(broker)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     broker.ignores_cancel = True
 
     strategy.on_trading_iteration()
@@ -831,7 +837,7 @@ def test_a_stop_filled_before_the_switch_sale_is_not_sold_twice(tmp_path: Path) 
     broker, strategy = _protected(tmp_path)
     broker.price("SSO", D(97))
     broker.process_orders()
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     _next_session(broker)
 
     strategy.on_trading_iteration()
@@ -842,7 +848,7 @@ def test_a_stop_filled_before_the_switch_sale_is_not_sold_twice(tmp_path: Path) 
 @pytest.mark.parametrize("part", [None, D("0.4")])
 def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, part: D | None) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     _next_session(broker)
     broker.price("SSO", D(97))
     if part is not None:
@@ -867,7 +873,7 @@ def test_a_stop_filling_during_its_cancel_stops_the_switch_sale(tmp_path: Path, 
 
 def test_no_stop_while_a_switch_is_pending(tmp_path: Path) -> None:
     broker, strategy = _protected(tmp_path)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     broker.stuck = {"SSO"}
 
     _new_day(broker, strategy)
@@ -1079,7 +1085,7 @@ def test_a_failed_order_lookup_keeps_the_stop_id_and_sends_nothing(tmp_path: Pat
 
     monkeypatch.setattr(broker, "pull_order", fail)
     count = len(broker.submitted)
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     _next_session(broker)
 
     strategy.on_trading_iteration()
@@ -1163,7 +1169,7 @@ def test_a_lost_stop_fill_is_read_next_session_and_applied_once(tmp_path: Path) 
 def test_a_failed_stop_cancel_reads_the_fill_and_sells_nothing_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     broker, strategy = _protected(tmp_path)
     stop = _stops(broker)[0]
-    strategy.parameters["vol_x2"] = 0.0
+    _force_tier_1(strategy)
     strategy.store.save({**strategy.store.load(), "spy": replace(_spy(strategy), planned_session=None)})
     count = len(broker.submitted)
 
@@ -1249,27 +1255,35 @@ def test_a_sleeve_at_2x_keeps_it_under_the_exit_cap(tmp_path: Path) -> None:
 FALLING = [400 - i * 0.5 for i in range(300)]  # under its EMA100, tier 1
 
 
-def _spy_falls(tmp_path: Path, setting: int | None) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
+def _spy_falls(tmp_path: Path) -> tuple[FillingBroker, FalloutDefensiveSwingLeveragedStrategy]:
     broker, strategy = _setup(tmp_path)
     broker.bar_frames["SPY"] = _daily(FALLING)
-    strategy.parameters["stop_atr"] = D("1.5")
-    strategy.parameters["stop_atr_below_ema"] = setting
     return broker, strategy
 
 
-@pytest.mark.parametrize(("setting", "distance"), [(3, D(6)), (None, D(3))])
-def test_1x_bought_under_the_ema_uses_the_setting_for_its_stop(tmp_path: Path, setting: int | None, distance: D) -> None:
-    broker, strategy = _spy_falls(tmp_path, setting)
+def test_1x_bought_under_the_ema_has_no_stop(tmp_path: Path) -> None:
+    broker, strategy = _spy_falls(tmp_path)
 
     strategy.on_trading_iteration()
 
     spy = _spy(strategy)
-    assert (spy.held, spy.below_ema) == ("SPY", True)
-    assert spy.entry_price is not None and spy.stop_price == spy.entry_price - distance
+    assert (spy.held, spy.below_ema, spy.stop_price) == ("SPY", True, None)
+
+
+def test_1x_bought_above_the_ema_keeps_its_stop(tmp_path: Path) -> None:
+    broker, strategy = _setup(tmp_path)
+    _force_tier_1(strategy)
+    strategy.parameters["stop_atr"] = D("1.5")
+
+    strategy.on_trading_iteration()
+
+    spy = _spy(strategy)
+    assert (spy.held, spy.below_ema) == ("SPY", False)
+    assert spy.entry_price is not None and spy.stop_price == spy.entry_price - D(3)
 
 
 def test_no_stop_under_the_ema_places_no_stop_order_and_sells_nothing(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    broker, strategy = _spy_falls(tmp_path, 0)
+    broker, strategy = _spy_falls(tmp_path)
     caplog.set_level("INFO")
 
     strategy.on_trading_iteration()
@@ -1286,7 +1300,7 @@ def test_no_stop_under_the_ema_places_no_stop_order_and_sells_nothing(tmp_path: 
 
 
 def test_a_split_of_a_fund_without_stop_scales_shares_and_entry_only(tmp_path: Path) -> None:
-    broker, strategy = _spy_falls(tmp_path, 0)
+    broker, strategy = _spy_falls(tmp_path)
     strategy.on_trading_iteration()
     _tick(broker, strategy)
     before = _spy(strategy)
@@ -1436,7 +1450,7 @@ def test_each_order_says_why_it_is_sent(tmp_path: Path, caplog: pytest.LogCaptur
     assert f"[spy] STOP ORDER sent: sell {quantity} SSO if price falls to 98.01" in caplog.text
 
     _next_session(broker)
-    strategy.parameters["vol_x2"] = 0.0  # now tier 1
+    _force_tier_1(strategy)  # now tier 1
     strategy.on_trading_iteration()
 
     assert f"[spy] SWITCH SELL sent: sell {quantity} SSO, limit 99.79" in caplog.text

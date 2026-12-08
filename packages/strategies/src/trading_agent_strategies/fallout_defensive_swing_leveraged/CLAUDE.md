@@ -7,11 +7,11 @@
 ## The rule
 
 1. Two sleeves: `spy` (SPY/SSO) and `qqq` (QQQ/QLD), each up to 49% of portfolio value at each buy, capped by `spendable_cash()`; a buy-back is sized the same way, not from the stop proceeds.
-2. Tier from the index's daily bars up to yesterday: 2 when the close is above EMA100 and the 20-session realised volatility is under 25% a year, else 1. The sleeve is never in cash by signal. Optional `vol_x2_entry` (off): a sleeve not already at 2x (its saved tier) enters 2x only under that lower cap.
+2. Tier from the index's daily bars up to yesterday: 2 when the close is above EMA100 and the 20-session realised volatility is under a cap, else 1. The cap is `vol_x2_entry` (20%) for a sleeve not already at 2x (its saved tier) and `vol_x2` (25%) for one that is: the gap stops the 1x/2x flipping around the cap. The sleeve is never in cash by signal.
 3. States: FRESH, INVESTED (tier fund + stop), STOPPED (cash + buy-back).
 4. Ticks every minute from 09:31 ET; a sleeve is planned once per session, on the first tick that has its bars.
 5. Switch: marketable DAY limits (quote -/+ 0.2%, last trade when the quote is one-sided); the sale on one tick, the buy on a later one; an order not final after 60 s is canceled and re-priced later.
-6. Stop: DAY sell stop at entry fill - 1.5 x ATR(14) of the fund, never moved (only rescaled on a recognised fund split), re-placed each session. A price already at or under it sells at once with a marketable limit, recorded as a stop fill. Optional `stop_atr_below_ema` (off): a 1x fund bought while the index closes under its EMA gets that many ATRs instead (0 = no stop, no buy-back), fixed at the buy like any stop.
+6. Stop: DAY sell stop at entry fill - 1.5 x ATR(14) of the fund, never moved (only rescaled on a recognised fund split), re-placed each session. A price already at or under it sells at once with a marketable limit, recorded as a stop fill. The 1x fund bought while the index closes under its EMA (the saved `below_ema`) gets no stop, hence no buy-back: a stop there only churns in a slow fall.
 7. Stop fill -> STOPPED: from the next session a DAY buy limit at sale price - 1%, re-placed each session while the tier is unchanged; a new tier cancels it. After `buyback_days` (7) calendar days the wait ends and the sleeve buys its tier fund at the market, as after a new tier. A stop that fills while a switch is pending gives no buy-back.
 8. Every tick: record finished orders, reconcile with the account, then act sleeve by sleeve (one sleeve's error does not stop the other).
 
@@ -27,5 +27,6 @@
 
 - No stop while a switch sale keeps failing; a partly filled entry or buy-back is not topped up.
 - A fund split is recognised only for an INVESTED sleeve whose price moved with it, against `seen_price`: after more than a 41% move on a 2:1 split, or with no price, the old stop may sell once; a reverse split is booked as shares gone with the stop unscaled.
+- A 1x fund bought under its EMA has no stop: a fast crash from there is not limited.
 - A backtest's daily indicators use ~283 sessions (the framework floor), live 300.
 - The defaults are not to be tuned to one window; a minute backtest checks the code, not the edge.

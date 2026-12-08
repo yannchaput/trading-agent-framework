@@ -1,6 +1,5 @@
 """One sleeve's transitions (`rule.py`)."""
 
-from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal as D
 
@@ -18,7 +17,7 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import (
     stop_crossed,
 )
 
-P = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D("1.0"), buyback_dip=D("0.01"))
+P = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D("1.0"), buyback_dip=D("0.01"), buyback_days=7)
 DAY = date(2026, 3, 2)
 NEXT_DAY = date(2026, 3, 3)
 
@@ -91,23 +90,15 @@ def test_stop_fill_during_a_switch_is_fresh_with_no_buyback(invested):
     assert buyback_limit(s, P) is None
 
 
-P_WINDOW = replace(P, buyback_days=7)
-
-
-def test_buyback_waits_forever_by_default(stopped):
-    s = plan_session(stopped, 2, DAY + timedelta(days=400), P)
-    assert s.mode is Mode.STOPPED
-
-
 def test_buyback_keeps_waiting_inside_its_window(stopped):
-    s = plan_session(stopped, 2, DAY + timedelta(days=6), P_WINDOW)
-    assert (s.mode, buyback_limit(s, P_WINDOW)) == (Mode.STOPPED, D("96.03"))
+    s = plan_session(stopped, 2, DAY + timedelta(days=6), P)
+    assert (s.mode, buyback_limit(s, P)) == (Mode.STOPPED, D("96.03"))
 
 
 def test_buyback_expires_into_a_fresh_entry_of_the_tier_fund(stopped):
-    s = plan_session(stopped, 2, DAY + timedelta(days=7), P_WINDOW)
+    s = plan_session(stopped, 2, DAY + timedelta(days=7), P)
     assert (s.mode, s.want, s.tier, s.sale_price, s.stop_session) == (Mode.FRESH, "SSO", 2, None, None)
-    assert buyback_limit(s, P_WINDOW) is None
+    assert buyback_limit(s, P) is None
 
 
 def test_buyback_fill_reinvests_in_the_same_fund_with_a_new_stop(stopped):
@@ -138,24 +129,15 @@ def test_entry_fill_of_another_fund_while_shares_remain_is_refused(invested):
         on_entry_fill(partly_sold, "SPY", D("1"), D("80"), D("2"), P)
 
 
-P_WIDE = replace(P, stop_atr_below_ema=D(3))
-P_NONE = replace(P, stop_atr_below_ema=D(0))
-
-
-def test_1x_bought_under_the_ema_gets_the_wide_stop():
-    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P_WIDE, below_ema=True), "SPY", D(10), D(100), D(2), P_WIDE)
-    assert (s.mode, s.stop_price) == (Mode.INVESTED, D(94))
-
-
-def test_1x_bought_under_the_ema_with_zero_has_no_stop():
-    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P_NONE, below_ema=True), "SPY", D(10), D(100), D(2), P_NONE)
+def test_1x_bought_under_the_ema_has_no_stop():
+    s = on_entry_fill(plan_session(Sleeve(), 1, DAY, P, below_ema=True), "SPY", D(10), D(100), D(2), P)
     assert (s.mode, s.stop_price) == (Mode.INVESTED, None)
     assert not stop_crossed(s, D(1))
 
 
 @pytest.mark.parametrize(("tier", "fund", "below"), [(1, "SPY", False), (2, "SSO", True)])
-def test_other_buys_keep_stop_atr(tier, fund, below):
-    s = on_entry_fill(plan_session(Sleeve(), tier, DAY, P_NONE, below_ema=below), fund, D(10), D(100), D(2), P_NONE)
+def test_other_buys_keep_the_stop(tier, fund, below):
+    s = on_entry_fill(plan_session(Sleeve(), tier, DAY, P, below_ema=below), fund, D(10), D(100), D(2), P)
     assert s.stop_price == D(98)
 
 

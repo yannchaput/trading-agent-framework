@@ -35,8 +35,8 @@ def test_choppy_uptrend_stays_tier_1_over_the_volatility_cap():
     assert reading.tier == 1
 
 
-def test_the_cap_is_a_setting():
-    reading = read_tier(_frame(RISING), SignalParams(vol_x2=0.0))
+def test_the_entry_cap_is_a_setting():
+    reading = read_tier(_frame(RISING), SignalParams(vol_x2_entry=0.0))
 
     assert reading is not None
     assert reading.tier == 1
@@ -79,11 +79,3 @@ def test_2x_is_entered_under_the_entry_cap_and_kept_under_the_exit_cap(previous:
 
     assert reading is not None
     assert reading.tier == tier
-
-
-def test_without_an_entry_cap_the_previous_tier_does_not_matter() -> None:
-    v = _choppy_vol()
-    reading = read_tier(_frame(CHOPPY_RISE), SignalParams(vol_x2=v + 0.01), previous=1)
-
-    assert reading is not None
-    assert reading.tier == 2

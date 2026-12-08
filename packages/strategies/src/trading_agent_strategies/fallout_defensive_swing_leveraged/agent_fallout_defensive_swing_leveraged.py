@@ -83,13 +83,12 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         },
         "weight": Decimal("0.49"),  # of the portfolio value, per sleeve: the most a sleeve buys (also capped by spendable cash)
         "ema_length": 100,  # trend filter: the index close above or below its EMA of this many sessions
-        "vol_x2": 0.25,  # a yearly fraction: the 2x tier needs the index above its EMA and its 20-session realised volatility under this
+        "vol_x2": 0.25,  # a yearly fraction: a sleeve at 2x keeps it while the index is above its EMA and its 20-session realised volatility is under this
+        "vol_x2_entry": 0.20,  # the lower cap a sleeve not at 2x must be under to enter it
         "atr_length": 14,  # period of the ATR, the average daily range used to size the stop
         "stop_atr": Decimal("1.5"),  # the stop sits this many ATRs under the entry fill price of the fund
         "buyback_dip": Decimal("0.01"),  # after a stop sale, the buy-back limit sits this fraction under the sale price
-        "vol_x2_entry": None,  # a sleeve not already at 2x enters it only under this volatility cap (lower than `vol_x2`); None = off
-        "stop_atr_below_ema": None,  # a 1x fund bought while the index is under its EMA gets this many ATRs instead of `stop_atr`; 0 = no stop; None = off
-        "buyback_days": 7,  # after a stop sale, the sleeve buys at the market once this many calendar days have passed without the dip (None: it waits for the dip)
+        "buyback_days": 7,  # after a stop sale, the sleeve buys at the market once this many calendar days have passed without the dip
         "limit_offset": Decimal("0.002"),  # marketable limits are priced this fraction through the quote, so they fill at once
         "budget": 10000,  # starting cash of a backtest only; read by run_backtesting and the dashboard, unused live
         "benchmark_symbol": "SPY",  # the line the dashboard compares the strategy's return against
@@ -276,13 +275,11 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
 
     def _sleeve_params(self, name: str) -> SleeveParams:
         """The rule settings of one sleeve."""
-        below = self.parameters["stop_atr_below_ema"]
         return SleeveParams(
             funds=self.parameters["sleeves"][name]["funds"],
             stop_atr=self.parameters["stop_atr"],
             buyback_dip=self.parameters["buyback_dip"],
             buyback_days=self.parameters["buyback_days"],
-            stop_atr_below_ema=None if below is None else Decimal(str(below)),
         )
 
     def _load(self, name: str) -> Sleeve:
@@ -472,7 +469,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         if sleeve.stop_order_id is not None:
             return
         if sleeve.stop_price is None:
-            return  # bought without a stop (`stop_atr_below_ema` 0)
+            return  # the 1x fund bought under its EMA has no stop
         last = self._last_price(symbol)  # None: the broker still checks a resting stop
         if last is not None and stop_crossed(sleeve, last):
             limit = self._marketable_limit(symbol, OrderSide.SELL)

@@ -14,7 +14,7 @@ class SignalParams:
 
     ema_length: int = 100
     vol_x2: float = 0.25  # a sleeve already at 2x keeps it under this cap
-    vol_x2_entry: float | None = None  # any other sleeve enters 2x only under this cap; None = `vol_x2`
+    vol_x2_entry: float = 0.20  # any other sleeve enters 2x only under this lower cap
     vol_length: int = 20
 
 
@@ -50,7 +50,7 @@ def read_tier(frame: pd.DataFrame, params: SignalParams, previous: int | None = 
     if any(pd.isna(value) for value in values):
         return None
     last, average, volatility = (float(value) for value in values)
-    cap = params.vol_x2 if previous == 2 or params.vol_x2_entry is None else params.vol_x2_entry
+    cap = params.vol_x2 if previous == 2 else params.vol_x2_entry
     tier = 2 if last > average and volatility < cap else 1
     return Reading(tier, Decimal(str(last)), Decimal(str(average)), Decimal(str(volatility)))
 

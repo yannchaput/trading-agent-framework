@@ -44,8 +44,7 @@ class SleeveParams:
     funds: Mapping[int, str]
     stop_atr: Decimal  # stop distance under the entry price, in ATRs
     buyback_dip: Decimal  # buy-back distance under the stop sale price, as a fraction
-    buyback_days: int | None = None  # calendar days after the stop sale at which the wait ends and the sleeve buys at the market; None = wait for the dip
-    stop_atr_below_ema: Decimal | None = None  # stop distance, in ATRs, of the 1x fund bought while the index is under its EMA; 0 = no stop; None = `stop_atr`
+    buyback_days: int  # calendar days after the stop sale at which the wait ends and the sleeve buys at the market
 
     def fund(self, tier: int) -> str:
         """The fund a sleeve wants at `tier`."""
@@ -60,7 +59,7 @@ def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams,
     change only on a fill.
     """
     if sleeve.mode is Mode.STOPPED:
-        expired = params.buyback_days is not None and sleeve.stop_session is not None and (session - sleeve.stop_session).days >= params.buyback_days
+        expired = sleeve.stop_session is not None and (session - sleeve.stop_session).days >= params.buyback_days
         if tier == sleeve.tier and not expired:
             return replace(sleeve, planned_session=session, below_ema=below_ema)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
@@ -83,9 +82,7 @@ def on_entry_fill(
     atr: Decimal | None,
     params: SleeveParams,
 ) -> Sleeve:
-    """Add a buy fill of `fund`, with a stop `stop_atr` ATRs under `price`.
-
-    The 1x fund bought while `sleeve.below_ema` uses `stop_atr_below_ema` instead when it is set; 0 gives no stop.
+    """Add a buy fill of `fund`, with a stop `stop_atr` ATRs under `price`; none for the 1x fund bought while `sleeve.below_ema`.
 
     Raises:
         ValueError: shares of another fund are still held, or `atr` is None.
@@ -95,8 +92,7 @@ def on_entry_fill(
     if atr is None:
         raise ValueError(f"no ATR to set the stop of {fund}")
     owned = sleeve.quantity if sleeve.held == fund else Decimal(0)
-    wide = sleeve.below_ema and fund == params.funds[1] and params.stop_atr_below_ema is not None
-    distance = params.stop_atr_below_ema if wide else params.stop_atr
+    no_stop = sleeve.below_ema and fund == params.funds[1]
     return replace(
         sleeve,
         mode=Mode.INVESTED,
@@ -105,7 +101,7 @@ def on_entry_fill(
         want=fund,
         entry_price=price,
         seen_price=None,
-        stop_price=price - distance * atr if distance else None,
+        stop_price=None if no_stop else price - params.stop_atr * atr,
         sale_price=None,
         stop_session=None,
     )
