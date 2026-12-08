@@ -889,3 +889,13 @@ def test_a_rebalance_that_raises_still_releases_them():
         CrossMomentumStrategy.rebalance(fake, [_target("AAA", 1.0, 100.0, 1)], {"AAA": 1})
 
     assert fake.vars.yahoo_bars == {}
+
+
+def test_a_stock_buy_cut_to_the_leftover_budget_below_the_minimum_trade_is_skipped():
+    # Spendable is $0.06: the buy would shrink to 0.0006 AAA, under the broker's $1 minimum order (Alpaca refuses it)
+    prices = {"AAA": 100.0, "BBB": 10.0}
+    fake = FakeStrategy(cash=20.06, positions=[_held("BBB", 98.0)], last_prices=prices)
+
+    CrossMomentumStrategy.rebalance(fake, [_target("AAA", 0.5, 100.0, 1)], {"AAA": 1, "BBB": 30})
+
+    assert _orders(fake, "AAA", "buy") == []

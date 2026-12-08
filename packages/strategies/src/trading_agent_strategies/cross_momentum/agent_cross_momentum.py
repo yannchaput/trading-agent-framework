@@ -797,6 +797,9 @@ class CrossMomentumStrategy(Strategy):
             if cost > available_cash:
                 quantity = fractional_qty(available_cash / price)
                 cost = quantity * price
+                # What is left to spend can be dust, under the broker's minimum order (Alpaca refuses under $1)
+                if cost < book.min_trade_value:
+                    continue
             # quantity can be equal to 0 for very tiny amount passed to fractional_qty
             if quantity <= 0:
                 continue
