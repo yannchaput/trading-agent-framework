@@ -1,5 +1,7 @@
 # fdsl 1x stop below the EMA100 Implementation Plan
 
+> **Superseded.** The optional settings described here were turned into fixed rules (commit 09f7507c): a 1x fund bought under its EMA100 has no stop, a sleeve enters 2x under 20% volatility and keeps it under 25%, `buyback_days` is always 7. Kept as a record of the experiment.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** an optional setting `stop_atr_below_ema` that gives a 1x fund bought while the index is under its EMA100 a wider stop (A = 3 ATR) or no stop (B = 0), then two decade backtests against W1.

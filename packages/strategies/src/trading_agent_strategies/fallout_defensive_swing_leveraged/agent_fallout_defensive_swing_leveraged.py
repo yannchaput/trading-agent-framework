@@ -1,7 +1,7 @@
 """fallout_defensive_swing_leveraged: each index sleeve holds a 1x or 2x ETF by trend and volatility. No LLM.
 
 Once per session every sleeve gets the fund it wants from its index's daily bars; every minute it is moved there
-with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it;
+with marketable limit orders: the sale on one tick, the buy on a later one. A tier fund has a DAY stop under it (not the 1x fund bought under its EMA);
 after a stop sale the sleeve waits in cash for a limit buy-back.
 
 Each tick: record the finished orders, reconcile with the account, then act sleeve by sleeve.

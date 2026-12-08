@@ -59,7 +59,9 @@ def _sleeve(raw: dict[str, Any]) -> Sleeve:
     )
     # what the rule relies on, per mode
     owns = sleeve.held is not None and sleeve.quantity > 0
-    if (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None)) or (sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None)):
+    if (sleeve.mode is Mode.INVESTED and (not owns or sleeve.entry_price is None or (sleeve.stop_price is None and not sleeve.below_ema))) or (
+        sleeve.mode is Mode.STOPPED and (sleeve.held is not None or sleeve.sale_price is None)
+    ):
         raise InvalidState
     return sleeve
 

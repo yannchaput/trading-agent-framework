@@ -94,6 +94,7 @@ def test_fresh_wipes_the_file(tmp_path: Path) -> None:
     [
         ("spy", {"mode": "nope"}),
         ("spy", {"below_ema": "yes"}),
+        ("spy", {"stop_price": None, "below_ema": False}),  # only a 1x fund bought under its EMA has no stop
         ("spy", {"held": None}),
         ("spy", {"entry_price": None}),
         ("spy", {"quantity": "0"}),

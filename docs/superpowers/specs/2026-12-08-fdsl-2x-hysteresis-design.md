@@ -1,5 +1,7 @@
 # fdsl: a lower volatility cap to enter 2x than to leave it (design)
 
+> **Superseded.** The optional settings described here were turned into fixed rules (commit 09f7507c): a 1x fund bought under its EMA100 has no stop, a sleeve enters 2x under 20% volatility and keeps it under 25%, `buyback_days` is always 7. Kept as a record of the experiment.
+
 ## Why
 
 With no stop at 1x under the EMA100 (setting `stop_atr_below_ema=0`, "B"), the decade return rose to +763.1% against W1's

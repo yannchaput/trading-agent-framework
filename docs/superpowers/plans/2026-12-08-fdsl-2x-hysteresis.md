@@ -1,5 +1,7 @@
 # fdsl 2x hysteresis Implementation Plan
 
+> **Superseded.** The optional settings described here were turned into fixed rules (commit 09f7507c): a 1x fund bought under its EMA100 has no stop, a sleeve enters 2x under 20% volatility and keeps it under 25%, `buyback_days` is always 7. Kept as a record of the experiment.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** an optional `vol_x2_entry` cap for entering 2x, then two decade backtests on top of B.

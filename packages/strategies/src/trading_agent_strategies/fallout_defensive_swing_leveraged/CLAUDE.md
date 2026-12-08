@@ -8,7 +8,7 @@
 
 - **The tier uses daily bars through yesterday only** (no look-ahead); a sleeve is planned once per session, on the first tick that has its bars.
 - **The 2x entry cap is below its exit cap**, chosen from the sleeve's saved `tier`: one cap flips a sleeve between 1x and 2x around it. A sleeve is never in cash by signal (user decision); a stopped sleeve waits in cash for its buy-back.
-- **No stop for the 1x fund bought under its EMA** (the saved `below_ema`, decided at the buy): a stop there only churns in a slow fall. The cost is accepted: a fast crash from there is not limited.
+- **No stop for the 1x fund bought under its EMA** (the saved `below_ema`, decided at the buy and kept until the sleeve is sold): a stop there only churns in a slow fall. The cost is accepted: a fast crash from there is not limited.
 - **Stops are DAY orders, re-placed each session and never moved** (only rescaled on a recognised fund split); a price already under the stop sells at once, recorded as a stop fill. A stop that fills while a switch is pending gives no buy-back.
 - **A switch sells on one tick and buys on a later one**: an account read right after a fill may not show the proceeds yet.
 - **Alpaca only**: `initialize` raises `ConfigurationError` when `BROKER` is not `alpaca`, in every mode (in a backtest it sets the fees), because only Alpaca takes fractional limit and stop orders.

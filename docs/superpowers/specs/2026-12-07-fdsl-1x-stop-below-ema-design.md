@@ -1,5 +1,7 @@
 # fdsl: a wider or no stop for 1x below the EMA100 (design)
 
+> **Superseded.** The optional settings described here were turned into fixed rules (commit 09f7507c): a 1x fund bought under its EMA100 has no stop, a sleeve enters 2x under 20% volatility and keeps it under 25%, `buyback_days` is always 7. Kept as a record of the experiment.
+
 ## Why
 
 In 2022 the W1 baseline lost 35.1% against 25.9% for holding SPY and QQQ half and half. The largest cost is the stop, then
