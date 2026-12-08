@@ -44,7 +44,7 @@ def page_side_by_side():
     st.subheader("Equity Curves Overlay")
     colors = [c for c in MODEL_COLORS if c != "#f59e0b"]  # amber reads as the benchmark's yellow
     fig = go.Figure()
-    benchmarks = []  # (benchmark curve, label of the run it comes from)
+    benchmarks = []  # (benchmark curve, label of the run it comes from, that run)
     for i, run in enumerate(runs):
         breakdown = load_portfolio_breakdown(run.ref)
         if breakdown and breakdown.get("dates") and breakdown.get("portfolio_value"):
@@ -60,7 +60,7 @@ def page_side_by_side():
         label = f"{run.ref.strategy_name} ({run.ref.run_ts[:10]})"
         benchmark = benchmark_equity(load_cumulative_returns(run.ref), run.settings.budget if run.settings else 10000.0)
         if benchmark:
-            benchmarks.append((benchmark, label))
+            benchmarks.append((benchmark, label, run))
         fig.add_trace(
             go.Scatter(
                 x=dates,
@@ -71,7 +71,7 @@ def page_side_by_side():
             )
         )
     # One benchmark line, from the run covering the most sessions: runs may differ in window and budget.
-    benchmark, benchmark_run = max(benchmarks, key=lambda b: len(b[0]["dates"]), default=(None, ""))
+    benchmark, benchmark_run, spy_run = max(benchmarks, key=lambda b: len(b[0]["dates"]), default=(None, "", None))
     if benchmark:
         fig.add_trace(
             go.Scatter(
@@ -108,7 +108,9 @@ def page_side_by_side():
         ("Omega", "omega_strategy", False),
     ]
 
-    cols = st.columns(len(runs) + 1)
+    # A run without a benchmark series has no *_benchmark keys; MetricSet would fill them with 0.0, a false SPY column.
+    spy_metrics = spy_run.metrics if spy_run and "total_return_benchmark" in spy_run.metrics.model_fields_set else None
+    cols = st.columns(len(runs) + 1 + (spy_metrics is not None))
     with cols[0]:
         st.markdown("**Metric**")
         st.caption("Run date")
@@ -125,6 +127,14 @@ def page_side_by_side():
                     st.markdown(f"{val * 100:.2f}%")
                 else:
                     st.markdown(f"{val:.2f}")
+
+    if spy_metrics is not None and benchmark:
+        with cols[-1]:
+            st.markdown(f"**{benchmark['label']}**")
+            st.caption(f"as in {benchmark_run}")
+            for _label, attr, is_pct in metrics_spec:
+                val = getattr(spy_metrics, attr.replace("_strategy", "_benchmark"), 0)
+                st.markdown(f"{val * 100:.2f}%" if is_pct else f"{val:.2f}")
 
     # Winner summary
     st.subheader("Winner Summary")

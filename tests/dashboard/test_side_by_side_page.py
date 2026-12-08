@@ -58,6 +58,25 @@ def test_overlays_one_dashed_spy_line_from_the_longest_run(tmp_path: Path) -> No
     assert any("beta (2026-06-22)" in c and "SPY" in c for c in captions)
 
 
+def _markdown_cells(run_dirs: list[str]) -> list[str]:
+    at = AppTest.from_function(_page_script, args=(run_dirs,), default_timeout=30).run()
+    assert not at.exception
+    return [m.value for m in at.markdown]
+
+
+def test_metrics_table_gets_a_spy_column_when_a_run_recorded_a_benchmark(tmp_path: Path) -> None:
+    run = _write_run(tmp_path, "alpha", 1000.0, [0.0, 0.1])
+    (Path(run) / "metrics.json").write_text(json.dumps({"cagr_strategy": 0.5, "cagr_benchmark": 0.25, "total_return_benchmark": 0.1}), encoding="utf-8")
+
+    cells = _markdown_cells([run])
+
+    assert "**SPY**" in cells and "50.00%" in cells and "25.00%" in cells
+
+
+def test_metrics_table_has_no_spy_column_without_a_benchmark(tmp_path: Path) -> None:
+    assert "**SPY**" not in _markdown_cells([_write_run(tmp_path, "alpha", 1000.0, None)])
+
+
 def test_without_a_recorded_benchmark_there_is_no_spy_line(tmp_path: Path) -> None:
     traces, captions = _traces([_write_run(tmp_path, "alpha", 1000.0, None)])
 
