@@ -1025,6 +1025,7 @@ def account_pnl_chart(days: list[dict[str, Any]], title: str = "P&L per day") ->
 
     Markers are green for a gain, red for
     a loss; the hover gives the realized part and the open P&L level at the close.
+    A light purple area behind the line fills the open P&L level at each close.
     """
     if not days:
         fig = go.Figure()
@@ -1033,9 +1034,22 @@ def account_pnl_chart(days: list[dict[str, Any]], title: str = "P&L per day") ->
         return fig
 
     changes = [day["change"] for day in days]
+    dates = [day["date"] for day in days]
     fig = go.Figure(
         go.Scatter(
-            x=[day["date"] for day in days],
+            x=dates,
+            y=[day["unrealized"] for day in days],
+            name="Open P&L",
+            mode="lines",
+            line=dict(color="#a78bfa", width=1),
+            fill="tozeroy",
+            fillcolor="rgba(167, 139, 250, 0.35)",
+            hoverinfo="skip",  # the day line's hover already gives the open P&L
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
             y=changes,
             name="Day",
             mode="lines+markers",
