@@ -131,7 +131,7 @@ every step reading order statuses over REST. Restore the check once the sandbox 
 `fractional_trading_invalid_symbol` preflight error).
 
     uv run python scripts/tests/smoke_tastytrade_account.py   # read-only: auth, account check, balances, positions
-    uv run python scripts/tests/smoke_tastytrade_orders.py    # rest, modify, cancel, fill, close; PASS/FAIL per step (fill steps SKIP outside market hours)
+    uv run python scripts/tests/smoke_tastytrade_orders.py    # rest, modify, cancel; PASS/FAIL per step (no fill: a cash account cannot buy and sell the same day)
     uv run python scripts/tests/probe_tastytrade_orders.py    # one-off API probe (Task 1 of the Tastytrade plan); not run by run_smoke_tests.sh
 
 ## Tools

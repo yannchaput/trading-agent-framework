@@ -4,19 +4,16 @@ PLACES SANDBOX ORDERS (and run_smoke_tests.sh runs it, as it runs every smoke_*.
 credentials; without them it prints SKIP. Any failure exits non-zero. Same credentials as
 smoke_tastytrade_account.py; always the sandbox. The sandbox clears trades and positions every 24 hours.
 
-Its fills are NOT the documented synthetic ones ($1 market fills, limits under $3 filling at once): during
-US market hours (2026-10-19) it filled market orders at the real price and left a $1 limit buy resting.
-So a $5 limit buy of AAPL rests, and the fill step is a market buy (about one AAPL share of sandbox cash).
+A cash account cannot buy and sell the same symbol on the same day before the cash settles (Tastytrade refuses
+it: "illegal_buy_and_sell_on_same_symbol"), so there is no fill step: the script never buys or sells, it only
+places a resting limit buy, modifies it and cancels it. A $5 limit buy of AAPL rests in the sandbox.
 
   1. $5 limit buy of 1 AAPL           -> rests (NEW during market hours; SUBMITTED while the US market is
                                          closed: the sandbox keeps a resting order in "Received" then)
   2. modify it to $6                   -> still working at $6; the original id's Cancelled must not cancel it
   3. cancel it                         -> CANCELED
-  4. market buy of 1 AAPL             -> FILL; the position appears         (US market hours only, else SKIP)
-  5. close the AAPL position (market) -> FILL; the position is gone         (US market hours only, else SKIP)
 
-Run it during US market hours to exercise the fill steps and the Live status; outside them steps 4-5 are
-skipped. Fractional and notional orders are not tested: the sandbox refuses them for AAPL.
+Fractional and notional orders are not tested: the sandbox refuses them for AAPL.
 
 The account streamer is NOT checked: since about 2026-09 the cert streamer has refused every connect with
 "queue-declare-failed", a Tastytrade-side outage (https://github.com/joaquinbejar/tastytrade/issues/160),
@@ -25,10 +22,9 @@ is down, reads order statuses over REST (`broker.reconcile()`) instead. Once the
 again, order notifications are exercised by the same steps and a NOTE says the stream subscribed;
 restore a `check("the account stream subscribes", ...)` then.
 
-It refuses to start if the strategy already has open orders or the account already holds AAPL (leftovers
-of an earlier run would make the checks spurious). Whatever happens, it then cancels the orders it left
-active and sells the AAPL it bought, before closing the session. An order whose outcome is unknown
-(BrokerUncertainError) is reported as a FAIL, left tracked and never resent.
+It refuses to start if the strategy already has open orders (leftovers of an earlier run would make the checks
+spurious). Whatever happens, it then cancels the orders it left active before closing the session. An order whose
+outcome is unknown (BrokerUncertainError) is reported as a FAIL, left tracked and never resent.
 
     uv run python scripts/tests/smoke_tastytrade_orders.py
 """
@@ -79,12 +75,8 @@ def _market_open(broker: TastytradeBroker) -> bool:
     return session is not None and session.open <= broker.clock.now() < session.close
 
 
-def _aapl_quantity(broker: TastytradeBroker) -> Decimal:
-    return sum((p.quantity for p in broker.pull_positions() if p.asset == AAPL), Decimal(0))
-
-
-def _cleanup(broker: TastytradeBroker, poll: Callable[[], None] | None, *, bought_aapl: bool, uncertain: bool) -> None:
-    """Leave the sandbox as found: each step is isolated, so a failing one never masks the original error."""
+def _cleanup(broker: TastytradeBroker, poll: Callable[[], None] | None) -> None:
+    """Cancel the orders this script left active; each step is isolated, so a failing one never masks the original error."""
     active = broker.tracker.get_active_orders()  # only this script's orders: it refuses to start with leftovers
     for order in active:
         try:
@@ -96,19 +88,6 @@ def _cleanup(broker: TastytradeBroker, poll: Callable[[], None] | None, *, bough
             _wait_for(order, {OrderStatus.CANCELED, OrderStatus.FILL, OrderStatus.ERROR}, poll, seconds=10.0)
         except Exception as exc:
             print(f"  CLEANUP: waiting for order {order.identifier} failed: {exc!r}")
-    if not bought_aapl:
-        return
-    if uncertain:  # an unresolved write could still fill: selling now might oversell
-        print("  CLEANUP: a write had an unknown outcome, so the AAPL position is NOT closed; check the account (the sandbox resets daily)")
-        return
-    try:
-        held = _aapl_quantity(broker)  # nothing was held at the start, so everything held was bought here
-        if held > 0:
-            print(f"  CLEANUP: selling the {held} AAPL this script bought")
-            sell = broker.submit_order(Order(STRATEGY_NAME, AAPL, OrderSide.SELL, OrderType.MARKET, quantity=held))
-            _wait_for(sell, {OrderStatus.FILL}, poll)
-    except Exception as exc:
-        print(f"  CLEANUP: could not close the AAPL position: {exc!r}")
 
 
 def _report(results: list[tuple[str, bool]]) -> int:
@@ -137,7 +116,7 @@ def main() -> int:
     broker = TastytradeBroker.from_settings(STRATEGY_NAME, TastytradeSettings.from_env(is_paper=True), data=AlpacaCredentials.for_data())
     results: list[tuple[str, bool]] = []
     events: list[tuple[str, OrderEvent]] = []
-    state = {"bought_aapl": False, "uncertain": False}
+    state = {"uncertain": False}
     market_open = _market_open(broker)
     poll: Callable[[], None] | None = None  # set to broker.reconcile when the account stream is down
 
@@ -163,12 +142,8 @@ def main() -> int:
     broker.tracker.listeners.append(lambda order, event: events.append((order.identifier, event)))
     try:
         leftovers = broker.sync_open_orders()  # adopted into the tracker, so the cleanup below cancels them
-        held = _aapl_quantity(broker)
-        if leftovers or held > 0:
-            print(
-                f"FAIL: leftovers of an earlier run: {len(leftovers)} open order(s) of {STRATEGY_NAME!r} (cancelled below) "
-                f"and {held} AAPL held (close it by hand, or wait for the sandbox's daily reset), then rerun"
-            )
+        if leftovers:
+            print(f"FAIL: leftovers of an earlier run: {len(leftovers)} open order(s) of {STRATEGY_NAME!r} (cancelled below), then rerun")
             return 1
         print("0) the account stream subscribes (not a check: the sandbox streamer is down, see the docstring)")
         broker.start_stream()
@@ -198,31 +173,9 @@ def main() -> int:
                 check("cancel -> CANCELED", _wait_for(resting, {OrderStatus.CANCELED}, poll))
 
         if state["uncertain"]:
-            print("an earlier write had an unknown outcome: stopping before the fill steps")
-            return 1
-
-        if not market_open:
-            print("4) SKIP: the US market is closed, the sandbox does not fill orders now (run during market hours)")
-            print("5) SKIP: nothing to close")
-            return _report(results)
-        print("4) market buy 1 AAPL (the sandbox fills it at the market price)")
-        filled = Order(STRATEGY_NAME, AAPL, OrderSide.BUY, OrderType.MARKET, quantity=Decimal(1))
-        state["bought_aapl"] = True  # from the submit on: the buy may fill even if the call fails
-        if write("submit the market buy", lambda: broker.submit_order(filled)):
-            check("the market buy fills (FILL)", _wait_for(filled, {OrderStatus.FILL}, poll))
-            print(f"  filled at {filled.avg_fill_price} (Alpaca IEX last trade {broker.get_last_price(AAPL)})")
-            position = next((p for p in broker.pull_positions() if p.asset == AAPL), None)
-            check("the AAPL position appears", position is not None and position.quantity >= 1)
-
-            print("5) close the AAPL position at market")
-            closed: list[Order | None] = []
-            if write("close the AAPL position", lambda: closed.append(broker.close_position(AAPL))):
-                close = closed[0]
-                check("the close fills (FILL)", close is not None and _wait_for(close, {OrderStatus.FILL}, poll))
-                time.sleep(2)
-                check("the AAPL position is gone", all(p.asset != AAPL for p in broker.pull_positions()))
+            print("an earlier write had an unknown outcome")
     finally:
-        _cleanup(broker, poll, bought_aapl=state["bought_aapl"], uncertain=state["uncertain"])
+        _cleanup(broker, poll)
         broker.stop_stream()
     return _report(results)
 
