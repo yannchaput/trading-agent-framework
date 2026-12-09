@@ -461,7 +461,7 @@ def test_janus_return_bases_are_the_slice_equity_and_spy(tmp_path: Path, monkeyp
 
     bases = account_reader.load_strategy_return_bases("alpha", "paper", env_dir, date(2026, 10, 12), date(2026, 10, 13))
 
-    assert bases.equity == {date(2026, 10, 12): 1020.0, date(2026, 10, 13): 1035.0}
+    assert bases.equity == {date(2026, 10, 11): 1000.0, date(2026, 10, 12): 1020.0, date(2026, 10, 13): 1035.0}
     assert bases.benchmark == {date(2026, 10, 12): 100.0}
 
 
@@ -475,4 +475,17 @@ def test_standalone_strategy_still_reads_account(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(janus_reader, "load_slice_pnl", lambda *args: pytest.fail("alpha is not a Janus slice"))
 
     assert account_reader.strategies_for_mode("paper", env_dir) == ["alpha", "beta"]
+    assert account_reader.load_strategy_pnl("alpha", "paper", env_dir, date(2026, 10, 13)) == ("trading", "data")
+
+
+def test_a_broken_janus_config_leaves_the_standalone_strategies_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "data" / "janus").mkdir(parents=True)
+    (tmp_path / "data" / "janus" / "janus_config-paper.json").write_text("{not json")
+    env_dir = tmp_path / "env"
+    _env(env_dir, ".env.alpha.paper", SHOWN + KEYS)
+    monkeypatch.setattr(account_reader, "build_trading_client", lambda creds: "trading")
+    monkeypatch.setattr(account_reader, "build_stock_data_client", lambda creds: "data")
+    monkeypatch.setattr(account_reader, "load_account_pnl", lambda trading, data, today: (trading, data))
+
+    assert account_reader.strategies_for_mode("paper", env_dir) == ["alpha"]
     assert account_reader.load_strategy_pnl("alpha", "paper", env_dir, date(2026, 10, 13)) == ("trading", "data")

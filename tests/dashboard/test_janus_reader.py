@@ -12,7 +12,7 @@ from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import AlpacaCredentials
 from trading_agent_framework.dashboard import janus_reader
 from trading_agent_framework.dashboard.janus_reader import JanusRow
-from trading_agent_framework.dashboard.pnl import AccountPnl, Dividend, Fill
+from trading_agent_framework.dashboard.pnl import AccountPnl, Dividend, Fill, ReturnBases, daily_returns_pct
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus
 from trading_agent_framework.entities.order import Order
@@ -108,7 +108,16 @@ def test_slice_equity_closes_adds_budget() -> None:
         unpriced=[],
     )
 
-    assert janus_reader.slice_equity_closes(1000.0, pnl) == {date(2026, 10, 5): 980.0, date(2026, 10, 6): 1050.0, date(2026, 10, 7): 1055.0}
+    # The day before the first fill is seeded with the budget, so the first day has a base.
+    equity = janus_reader.slice_equity_closes(1000.0, pnl)
+    assert equity == {date(2026, 10, 4): 1000.0, date(2026, 10, 5): 980.0, date(2026, 10, 6): 1050.0, date(2026, 10, 7): 1055.0}
+    first = daily_returns_pct(pnl.days, ReturnBases(equity=equity, benchmark={}))[0]
+    assert first["strategy"] == pytest.approx((980.0 / 1000.0 - 1) * 100)
+
+
+def test_slice_equity_closes_without_days_is_empty() -> None:
+    pnl = AccountPnl(days=[], realized_total=0.0, unrealized_now=0.0, broker_unrealized=0.0, positions=[], mismatches=[], unmatched_sales={}, unpriced=[])
+    assert janus_reader.slice_equity_closes(1000.0, pnl) == {}
 
 
 class FakeAccount:

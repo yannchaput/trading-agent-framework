@@ -75,6 +75,19 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice
 
 
+def test_page_janus_with_a_broken_config_shows_the_error(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    janus = root / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-paper.json").write_text('{"strategies": [{"name": "alpha", "budget": 1000},]}')  # trailing comma
+    monkeypatch.setattr(janus_reader, "janus_overview", lambda *args: pytest.fail("a broken config reads no account"))
+
+    at = AppTest.from_function(_janus_script, default_timeout=30)
+    at.run()
+
+    assert not at.exception
+    assert len(at.error) == 1 and "Janus config" in at.error[0].value
+
+
 def test_page_janus_without_config(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(janus_reader, "janus_overview", lambda *args: pytest.fail("no config, no account read"))
 

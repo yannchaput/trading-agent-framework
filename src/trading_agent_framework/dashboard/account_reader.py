@@ -44,6 +44,14 @@ def _env_values(path: Path) -> dict[str, str]:
     return {key: value or "" for key, value in dotenv_values(path).items()}
 
 
+def _janus_budgets(mode: str, env_dir: Path) -> dict[str, float]:
+    """The mode's Janus budgets; `{}` when the config is broken, so standalone strategies stay readable (the page shows the error)."""
+    try:
+        return janus_reader.janus_budgets(mode, env_dir.parent)
+    except ConfigurationError:
+        return {}
+
+
 _DISPLAY_VALUES = frozenset({"true", "1", "yes"})
 _DASHBOARD_BROKERS = frozenset({BrokerKind.ALPACA, BrokerKind.TASTYTRADE})
 
@@ -57,7 +65,7 @@ def strategies_for_mode(mode: str, env_dir: Path) -> list[str]:
     """
     if not env_dir.is_dir():
         return []
-    janus = janus_reader.janus_budgets(mode, env_dir.parent)
+    janus = _janus_budgets(mode, env_dir)
     prefix, suffix = ".env.", f".{mode}"
     names = []
     for path in env_dir.glob(f"{prefix}*{suffix}"):
@@ -265,7 +273,7 @@ def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> A
 
     A strategy of the mode's Janus config gets its own slice, from the Janus ledger, not the whole account.
     """
-    if strategy in janus_reader.janus_budgets(mode, env_dir.parent):
+    if strategy in _janus_budgets(mode, env_dir):
         _, data_creds = load_account_credentials(strategy, mode, env_dir)
         data = cast(AccountDataClient, build_stock_data_client(data_creds))
         return janus_reader.load_slice_pnl(strategy, mode, env_dir.parent, data, today)
@@ -287,7 +295,7 @@ def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_da
     """The equity and benchmark closes the strategy's daily % are measured against, fetched now."""
     # One Yahoo bar per session: enough of them to reach back a week before the first day.
     benchmark = YahooDailyBars(history=max(HISTORY_BARS, (today - first_day).days + _BASE_DAYS))
-    budgets = janus_reader.janus_budgets(mode, env_dir.parent)
+    budgets = _janus_budgets(mode, env_dir)
     if strategy in budgets:  # a Janus slice: its own equity, the budget plus its P&L
         equity = janus_reader.slice_equity_closes(budgets[strategy], load_strategy_pnl(strategy, mode, env_dir, today))
         return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, first_day, today))

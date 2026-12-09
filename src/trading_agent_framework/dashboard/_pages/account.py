@@ -11,7 +11,7 @@ import streamlit as st
 from alpaca.common.exceptions import APIError
 from requests import RequestException
 
-from trading_agent_framework.dashboard import account_reader
+from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard.components.charts import account_pnl_chart, account_returns_chart, signed_usd
 from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
 from trading_agent_framework.dashboard.pnl import AccountPnl, ReturnBases, daily_returns_pct, days_between
@@ -117,6 +117,10 @@ def _render_positions(pnl: AccountPnl) -> None:
 def page_account(mode: str) -> None:
     """One tab: the sidebar picks the strategy, the page shows its account's P&L per day and its open positions."""
     st.title(mode.capitalize())
+    try:
+        janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent)
+    except ConfigurationError as exc:
+        st.error(f"{exc} Until it is fixed, every strategy here is read from its whole account.")
     strategies = account_reader.strategies_for_mode(mode, account_reader.default_env_dir())
     if not strategies:
         st.info(f"No strategy to show for {mode}: add DASHBOARD_DISPLAY=true to an env/.env.<strategy>.{mode} file with BROKER=alpaca or tastytrade.")

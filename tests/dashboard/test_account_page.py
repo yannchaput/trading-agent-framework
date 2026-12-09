@@ -103,6 +103,19 @@ def test_paper_tab_lists_the_paper_strategies_and_shows_the_first_ones_pnl(env_d
     assert "+$5.00" in page_text and "+$30.00" in page_text and "+$35.00" in page_text
 
 
+def test_a_broken_janus_config_shows_its_error_and_keeps_the_standalone_strategies(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    janus = env_dir.parent / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-paper.json").write_text('{"strategies": [{"name": "gamma", "budget": 1000},]}')  # trailing comma
+
+    at, calls = _run(_paper_script, monkeypatch, PNL)
+
+    assert not at.exception
+    assert at.sidebar.selectbox[0].options == ["alpha", "beta"]
+    assert calls == [("alpha", "paper")]
+    assert len(at.error) == 1 and "Janus config" in at.error[0].value
+
+
 def test_choosing_another_strategy_fetches_its_account(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     at, calls = _run(_paper_script, monkeypatch, PNL)
 

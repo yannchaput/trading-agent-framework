@@ -44,12 +44,11 @@ def page_janus() -> None:
     """The Janus tab: the account value, its unallocated cash, one row per slice and each slice's daily % against SPY."""
     st.title("Janus")
     mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="paper", key="janus_mode") or "paper"
-    if not janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent):
-        st.info(f"No Janus config for {mode}")
-        return
-
-    today = datetime.now(MARKET_TZ).date()
     try:
+        if not janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent):
+            st.info(f"No Janus config for {mode}")
+            return
+        today = datetime.now(MARKET_TZ).date()
         account_value, unallocated, rows = _overview(mode, today)
     except ConfigurationError as exc:
         st.error(str(exc))

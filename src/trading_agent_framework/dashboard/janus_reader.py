@@ -7,7 +7,7 @@ seam, the only place the ledger's `Decimal` money becomes float.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -85,8 +85,13 @@ def load_slice_pnl(strategy: str, mode: str, project_root: Path, data: account_r
 
 
 def slice_equity_closes(budget: float, pnl: AccountPnl) -> dict[date, float]:
-    """The slice's equity at each day's close: the budget plus the realized P&L so far plus that close's unrealized P&L."""
-    equity: dict[date, float] = {}
+    """The slice's equity at each day's close: the budget plus the realized P&L so far plus that close's unrealized P&L.
+
+    The day before the first day holds the budget, so the first day's return has a base.
+    """
+    if not pnl.days:
+        return {}
+    equity = {date.fromisoformat(pnl.days[0]["date"]) - timedelta(days=1): budget}
     realized = 0.0
     for day in pnl.days:
         realized += day["realized"]
