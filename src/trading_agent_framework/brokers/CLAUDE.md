@@ -36,3 +36,19 @@
 ## Market data
 
 - `get_last_price` is the last *trade*; use `get_quote(...).mid` for the midpoint. Live/paper trades, quotes and minute bars are IEX; daily bars are SIP with the end 16 minutes back (`SIP_DELAY`: 15 plus 1 for clock skew), so today's forming bar lags and is absent in a session's first 16 minutes. Alpaca backtests read SIP by default (`feed="iex"` for live parity); IEX is ~2-3% of volume, so thin stocks have gaps and simulated stops fill late or never, which makes backtest minute signals cleaner than live ones. Nothing is cached (200 requests/min on the free plan).
+
+## Janus
+
+`--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
+
+- **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders; Janus owns no connection of its own.
+- **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
+- **Fills are booked on the strategy thread only** (pull model: copied from the tracker before each read and order), never pushed by the stream thread, which only feeds `OrderTracker`.
+- **The ledger connection is shared across threads behind one `RLock`**: agent tools read the account from LangGraph worker threads.
+- **Multi-statement ledger writes refuse to run outside `write_lock()`**: a crash half way would leave an order or dividend half booked.
+- **The account check uses `buying_power` only, with no credit for open sells**: another process's open-order rows can be stale while it sleeps.
+- **Open sells, protective stops included, reserve their shares**: a slice cannot sell shares its stop already covers.
+- **`modify_order` re-checks the slice when a buy's limit rises**, since a higher limit costs more cash.
+- **A dividend is split by the account's real position**: each slice gets its shares' part, shares no slice owns keep theirs unallocated. Dividends are fetched from the day before the last booked day (late postings) and duplicates are ignored.
+- **Shares no slice owns count in unallocated**, so budgets must fit inside the account value; `supervise` refuses to start otherwise.
+- **A strategy listed in the config refuses `--standalone`**: two processes would trade the same money.

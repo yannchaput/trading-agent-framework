@@ -133,6 +133,22 @@ backtest env file only picks the Tastytrade fee schedule).
    `BrokerUncertainError` (an order whose outcome is unknown after a timeout); read
    `src/trading_agent_framework/brokers/CLAUDE.md` before trading them live on Tastytrade.
 
+## 🤝 Janus: several strategies on one Alpaca account
+
+Janus lets several strategy processes share one Alpaca account (live or paper). Each strategy gets a budget slice; orders, fills and dividends are booked per strategy in a shared ledger (`data/janus/janus_ledger-<mode>.db`), and each strategy only sees and trades its own slice.
+
+Budgets live in `data/janus/janus_config-<mode>.json` (`live` or `paper`), re-read at each order:
+
+```json
+{"strategies": [{"name": "bull_bear", "budget": 5000}, {"name": "sector_pods", "budget": 3000}]}
+```
+
+- `uv run agent --janus <strategy_name> <live|paper>` runs a strategy under Janus; `--standalone` (the default) runs it alone on its account as before.
+- `scripts/run_all_strategies.sh` takes an optional third word per entry: `"bull_bear live janus"` or `"bull_bear live standalone"` (default).
+- A strategy listed in the config refuses to run standalone (two processes would trade the same money): remove it from the config first.
+- The budgets must fit inside the account value; leave a small cushion for fees, or Janus refuses to start.
+- The dashboard's Janus tab shows each slice.
+
 ## Components
 
 ### 🚧 Backtesting
