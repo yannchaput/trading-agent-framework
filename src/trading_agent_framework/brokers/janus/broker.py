@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import ClassVar
@@ -152,13 +152,21 @@ class JanusBroker(Broker):
         today = self.clock.now().date()
         if self._dividend_day == today:
             return
-        for activity in self.fetch_dividends(self.ledger.last_dividend_day()):
+        last_day = self.ledger.last_dividend_day()
+        # From the day before: a dividend posted after that day was booked is still read (INSERT OR IGNORE dedupes).
+        activities = self.fetch_dividends(None if last_day is None else last_day - timedelta(days=1))
+        account_shares = {}
+        if activities:
+            account_shares = {position.asset.symbol: position.quantity for position in self.real.pull_positions()}
+        for activity in activities:
             shares = {}
             for strategy in self.ledger.strategies():
                 holding = self.ledger.holdings(strategy).get(activity.symbol)
                 if holding is not None:
                     shares[strategy] = holding.quantity
-            self.ledger.record_dividend(activity.activity_id, activity.symbol, activity.day, activity.amount, shares)
+            # Split over the account's whole position: shares no slice owns keep their part unallocated.
+            total = max(account_shares.get(activity.symbol, Decimal(0)), sum(shares.values(), Decimal(0)))
+            self.ledger.record_dividend(activity.activity_id, activity.symbol, activity.day, activity.amount, shares, total_shares=total)
         self._dividend_day = today
 
     def _synced_holdings(self) -> dict[str, Holding]:
@@ -282,9 +290,19 @@ class JanusBroker(Broker):
         limit_price: Decimal | None = None,
         stop_price: Decimal | None = None,
     ) -> Order:
-        """Replace `order`'s prices at the real broker and move its ledger row to the replacement."""
+        """Replace `order`'s prices at the real broker and move its ledger row to the replacement.
+
+        Raises:
+            JanusRefusedError: A buy's higher limit costs more than the slice's free cash (cash minus open buys).
+        """
         with self.ledger.write_lock():
             self._sync_fills_locked()
+            old_limit = order.limit_price
+            if order.side == OrderSide.BUY and limit_price is not None and old_limit is not None and limit_price > old_limit:
+                extra = ((order.quantity or Decimal(0)) - order.filled_quantity) * (limit_price - old_limit)
+                free = self._budget() + self.ledger.cash_flow(self.strategy_name) - self._open_buys_value()
+                if extra > free:
+                    raise self._refused(order, f"raising the limit to ${limit_price} costs ${extra} more but the slice has ${free} free.")
             replacement = self.real.modify_order(order, limit_price=limit_price, stop_price=stop_price)
             self.ledger.replace_order(order.identifier, replacement, self.clock.now())
         return replacement
@@ -300,14 +318,16 @@ class JanusBroker(Broker):
     def close_all_positions(self, cancel_orders: bool = True) -> list[Order]:
         """Cancel this slice's open orders (by default), then sell each of its holdings.
 
-        A symbol whose shares are still reserved by an open sell (a cancel not yet confirmed) is skipped with a
-        warning: its sell is refused, and the next call sells it.
+        Each cancelled order is re-read at the broker (the cancel is asynchronous), so a protective stop whose
+        cancel has landed frees its shares. A symbol still reserved by an open sell is skipped with a warning:
+        its sell is refused, and the next call sells it.
         """
         if cancel_orders:
             for row in self.ledger.open_orders(self.strategy_name):
                 order = self.tracker.get_tracked_order(row.identifier) or self.real.pull_order(row.identifier)
                 if order is not None:
                     self.real.cancel_order(order)
+                    self.real.refresh_order(order)
         closed = []
         for symbol in self._synced_holdings():
             try:

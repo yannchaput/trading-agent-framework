@@ -34,6 +34,13 @@ def ledger(tmp_path: Path) -> Iterator[JanusLedger]:
     ledger.close()
 
 
+def test_record_dividend_divides_by_total_shares(ledger: JanusLedger) -> None:
+    with ledger.write_lock():
+        ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(25), {"a": Decimal(2)}, total_shares=Decimal(50))
+
+    assert ledger.dividends("a") == [(date(2026, 12, 1), Decimal(1))]
+
+
 def test_holdings_and_cash_flow_replay_fills(ledger: JanusLedger) -> None:
     _filled(ledger, "o1", OrderSide.BUY, "10", "100")
     _filled(ledger, "o2", OrderSide.BUY, "10", "110")

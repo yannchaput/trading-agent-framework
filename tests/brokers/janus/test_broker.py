@@ -282,6 +282,36 @@ def test_close_all_positions_skips_a_symbol_whose_stop_is_still_cancelling(broke
     assert [(o.asset, o.quantity) for o in closed] == [(MSFT, Decimal(3))]
 
 
+def test_close_all_positions_sells_a_holding_once_its_stop_cancel_lands(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
+    _hold(ledger, "bull_bear", "AAPL", 10)
+    stop = broker.submit_order(_sell(10, stop=90))
+    real.remote_orders[stop.identifier] = dataclasses.replace(stop, status=OrderStatus.CANCELED)
+
+    closed = broker.close_all_positions()
+
+    assert real.canceled == [stop]
+    assert [(o.side, o.asset, o.quantity) for o in closed] == [(OrderSide.SELL, AAPL, Decimal(10))]
+
+
+def test_modify_raising_a_buy_limit_beyond_the_slice_refused(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
+    order = broker.submit_order(_buy(10, limit=100))
+
+    with pytest.raises(JanusRefusedError, match="500"):
+        broker.modify_order(order, limit_price=Decimal(150))
+    assert real.modified == []
+
+    replacement = broker.modify_order(order, limit_price=Decimal(90))
+    assert [row.identifier for row in ledger.open_orders("bull_bear")] == [replacement.identifier]
+
+
+def test_modify_raising_a_buy_limit_within_the_slice_passes(broker: JanusBroker, real: FakeBroker) -> None:
+    order = broker.submit_order(_buy(5, limit=100))
+
+    broker.modify_order(order, limit_price=Decimal(150))
+
+    assert real.modified == [(order, Decimal(150), None)]
+
+
 @pytest.mark.parametrize("text", [None, "{"])
 def test_buy_refused_when_strategy_removed_from_config(broker: JanusBroker, real: FakeBroker, config: Path, text: str | None) -> None:
     if text is None:
@@ -314,8 +344,31 @@ def test_dividends_booked_once_per_session_by_shares(broker: JanusBroker, ledger
 
     clock.advance(24 * 3600)
     broker.get_account()
-    assert dividends.calls == [None, date(2026, 12, 9)]
+    assert dividends.calls == [None, date(2026, 12, 8)]  # the day before: a same-day dividend posted later is still read
     assert ledger.dividends("other") == [(date(2026, 12, 9), Decimal(1))]
+
+
+def test_dividend_split_by_the_account_shares_leaves_the_rest_unallocated(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, dividends: Dividends) -> None:
+    real.positions = [Position("bull_bear", AAPL, Decimal(50), PositionSide.LONG)]
+    _hold(ledger, "bull_bear", "AAPL", 2)
+    dividends.activities = [DividendActivity("div-1", "AAPL", date(2026, 12, 9), Decimal(25))]
+
+    broker.get_account()
+
+    assert ledger.dividends("bull_bear") == [(date(2026, 12, 9), Decimal(1))]
+
+
+def test_dividend_posted_later_on_a_booked_day_is_booked(broker: JanusBroker, ledger: JanusLedger, clock: FakeClock, dividends: Dividends) -> None:
+    _hold(ledger, "bull_bear", "AAPL", 2)
+    _hold(ledger, "bull_bear", "MSFT", 4)
+    dividends.activities = [DividendActivity("div-1", "AAPL", date(2026, 12, 9), Decimal(2))]
+    broker.get_account()
+
+    dividends.activities.append(DividendActivity("div-2", "MSFT", date(2026, 12, 9), Decimal(4)))
+    clock.advance(24 * 3600)
+    broker.get_account()
+
+    assert ledger.dividends("bull_bear") == [(date(2026, 12, 9), Decimal(2)), (date(2026, 12, 9), Decimal(4))]
 
 
 def test_unallocated(real: FakeBroker, ledger: JanusLedger) -> None:

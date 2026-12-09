@@ -317,7 +317,16 @@ class JanusLedger:
                 costs[order.symbol] = cost - order.filled_quantity * cost / quantity
         return {symbol: Holding(quantity, costs[symbol] / quantity) for symbol, quantity in quantities.items() if quantity > 0}
 
-    def record_dividend(self, activity_id: str, symbol: str, day: date, amount: Decimal, shares: dict[str, Decimal]) -> None:
+    def record_dividend(
+        self,
+        activity_id: str,
+        symbol: str,
+        day: date,
+        amount: Decimal,
+        shares: dict[str, Decimal],
+        *,
+        total_shares: Decimal | None = None,
+    ) -> None:
         """Book a dividend once and split it between strategies by the shares each held.
 
         `INSERT OR IGNORE` on the activity id, so N processes booking the same dividend book it once.
@@ -328,6 +337,8 @@ class JanusLedger:
             day: The payment day.
             amount: The whole cash amount.
             shares: Strategy -> shares held in `symbol`; nothing is booked when empty.
+            total_shares: The divisor of the split (default: the sum of `shares`). Pass the account's whole
+                position so shares no strategy owns keep their part outside every slice.
 
         Raises:
             BrokerError: If called outside `write_lock()`: a crash between the two inserts would book the
@@ -347,7 +358,7 @@ class JanusLedger:
             for strategy, quantity in shares.items():
                 self._execute(
                     "INSERT INTO dividend_shares (activity_id, strategy, amount) VALUES (?, ?, ?)",
-                    (activity_id, strategy, str(amount * quantity / held)),
+                    (activity_id, strategy, str(amount * quantity / (total_shares or held))),
                 )
 
     def dividends(self, strategy: str) -> list[tuple[date, Decimal]]:
