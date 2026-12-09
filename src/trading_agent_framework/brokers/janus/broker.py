@@ -3,7 +3,7 @@
 It wraps the real broker. Reads (`get_account`, `pull_positions`) return only the slice the Janus ledger books
 for this strategy; every order is checked against that slice and the real account inside the ledger's write
 lock, then sent through the real broker and booked. Fills are copied from the shared tracker into the ledger
-before each read and order (pull model, strategy thread only).
+before each read and order (pull model) by the calling thread, strategy or agent worker; never by the stream thread.
 """
 
 from __future__ import annotations

@@ -41,9 +41,9 @@
 
 `--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
 
-- **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders; Janus owns no connection of its own.
+- **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders. The caller, not `JanusBroker`, closes the ledger.
 - **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
-- **Fills are booked on the strategy thread only** (pull model: copied from the tracker before each read and order), never pushed by the stream thread, which only feeds `OrderTracker`.
+- **The stream thread never books fills** (it only feeds `OrderTracker`): the thread that reads the account or sends an order (the strategy thread or an agent worker thread) pulls them from the tracker under `write_lock()`.
 - **The ledger connection is shared across threads behind one `RLock`**: agent tools read the account from LangGraph worker threads.
 - **Multi-statement ledger writes refuse to run outside `write_lock()`**: a crash half way would leave an order or dividend half booked.
 - **The account check uses `buying_power` only, with no credit for open sells**: another process's open-order rows can be stale while it sleeps.
