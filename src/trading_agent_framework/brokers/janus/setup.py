@@ -33,11 +33,18 @@ def supervise(broker: Broker, strategy: str, mode: TradingMode, janus: bool, pro
     Raises:
         ConfigurationError: Under Janus, the broker is not Alpaca, the config is missing or invalid, it does not
             list the strategy, or the budgets do not fit in the account. Standalone, an existing config lists the
-            strategy (two processes would trade the same money).
+            strategy (two processes would trade the same money) or cannot be read.
     """
     config = config_path(project_root, mode)
     if not janus:
-        if config.exists() and strategy in load_budgets(config):
+        if not config.exists():
+            return broker
+        try:
+            budgets = load_budgets(config)
+        except ConfigurationError as exc:
+            # Fail-safe: an unreadable config may list this strategy.
+            raise ConfigurationError(f"The Janus config {config} is broken; a standalone run reads it to check the strategy is not supervised by Janus. Fix it first. ({exc})") from exc
+        if strategy in budgets:
             raise ConfigurationError(f"{strategy!r} is in the Janus config: remove it from {config} to run it standalone.")
         return broker
 

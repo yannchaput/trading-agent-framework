@@ -45,6 +45,15 @@ def test_supervise_standalone_refused_when_listed(tmp_path: Path) -> None:
         supervise(_alpaca(), "bull_bear", MODE, janus=False, project_root=tmp_path)
 
 
+def test_supervise_standalone_refused_with_a_broken_config_names_it(tmp_path: Path) -> None:
+    path = config_path(tmp_path, MODE)
+    path.parent.mkdir(parents=True)
+    path.write_text("{")
+
+    with pytest.raises(ConfigurationError, match=f"Janus config {path} is broken.*standalone run reads it"):
+        supervise(_alpaca(), "bull_bear", MODE, janus=False, project_root=tmp_path)
+
+
 def test_supervise_janus_wraps_alpaca_broker(tmp_path: Path) -> None:
     config = _write_config(tmp_path, {"bull_bear": 10000, "other": 10000})
     real = _alpaca()
