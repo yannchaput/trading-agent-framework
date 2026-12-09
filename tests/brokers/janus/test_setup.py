@@ -52,10 +52,12 @@ def test_supervise_janus_wraps_alpaca_broker(tmp_path: Path) -> None:
     broker = supervise(real, "bull_bear", MODE, janus=True, project_root=tmp_path)
 
     assert isinstance(broker, JanusBroker)
-    assert broker.real is real
-    assert broker.config == config
-    assert broker.fetch_dividends == real.pull_dividends
-    broker.ledger.close()
+    try:
+        assert broker.real is real
+        assert broker.config == config
+        assert broker.fetch_dividends == real.pull_dividends
+    finally:
+        broker.ledger.close()
 
 
 def test_supervise_janus_refuses_non_alpaca(tmp_path: Path) -> None:

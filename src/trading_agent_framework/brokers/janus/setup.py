@@ -47,7 +47,11 @@ def supervise(broker: Broker, strategy: str, mode: TradingMode, janus: bool, pro
     if strategy not in budgets:
         raise ConfigurationError(f"Strategy {strategy!r} is not in the Janus config {config}.")
     ledger = JanusLedger(ledger_path(project_root, mode))
-    if unallocated(broker, ledger, budgets) < 0:
-        slices = ", ".join(f"{name} ${value}" for name, value in slice_values(broker, ledger, budgets).items())
-        raise ConfigurationError(f"The Janus budgets do not fit in the account: account value ${broker.get_account().portfolio_value}, slices {slices}.")
+    try:
+        if unallocated(broker, ledger, budgets) < 0:
+            slices = ", ".join(f"{name} ${value}" for name, value in slice_values(broker, ledger, budgets).items())
+            raise ConfigurationError(f"The Janus budgets do not fit in the account: account value ${broker.get_account().portfolio_value}, slices {slices}.")
+    except Exception:
+        ledger.close()  # a refused start hands no ledger back, so nobody else could close it
+        raise
     return JanusBroker(broker, ledger, config, broker.pull_dividends)
