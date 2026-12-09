@@ -72,18 +72,19 @@ def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal])
     return {name: slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()}
 
 
-def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> Decimal:
+def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], account: AccountBalances | None = None) -> Decimal:
     """The real account's value that no configured slice owns; negative means the budgets do not fit.
 
     Args:
         real: The real broker of the shared account.
         ledger: The Janus ledger.
         budgets: Strategy -> budget, from the Janus config.
+        account: The real account's balances when the caller already read them; read from `real` when None.
 
     Returns:
-        `real.get_account().portfolio_value` minus every configured slice's `portfolio_value`.
+        The account's `portfolio_value` minus every configured slice's `portfolio_value`.
     """
-    account_value = real.get_account().portfolio_value
+    account_value = (account or real.get_account()).portfolio_value
     return account_value - sum(slice_values(real, ledger, budgets).values(), Decimal(0))
 
 
@@ -160,7 +161,7 @@ class JanusBroker(Broker):
             BrokerError: An order is filled but carries no fill price (booking it would corrupt the slice).
         """
         for row in self.ledger.open_orders(self.strategy_name):
-            order = self.tracker.get_tracked_order(row.identifier) or self.real.pull_order(row.identifier)
+            order = self._current_order(row.identifier)
             if order is None:
                 continue
             price = _fill_price(order)
@@ -168,6 +169,10 @@ class JanusBroker(Broker):
                 raise BrokerError(f"Janus: order {order.identifier} ({order.asset.symbol}) has filled shares but no fill price.")
             if (order.status.value, order.filled_quantity, price) != (row.status, row.filled_quantity, row.avg_fill_price):
                 self.ledger.update_order(row.identifier, order.status, order.filled_quantity, price, self.clock.now())
+
+    def _current_order(self, identifier: str) -> Order | None:
+        """The order as the shared tracker sees it, else as the real broker reads it; None when unknown."""
+        return self.tracker.get_tracked_order(identifier) or self.real.pull_order(identifier)
 
     def _sync(self) -> None:
         """Sync fills and, once a day, book new dividends; the dividend reads run before the write lock.
@@ -204,11 +209,18 @@ class JanusBroker(Broker):
 
     def _book_dividends_locked(self, activities: list[DividendActivity], account_shares: dict[str, Decimal]) -> None:
         """Split each dividend between the slices by their shares; the caller holds `write_lock()`."""
+        if not activities:
+            return
+        # Read once: booking a dividend changes no order, so neither the holdings nor the first fills move in the loop.
+        strategies = self.ledger.strategies()
+        holdings = {strategy: self.ledger.holdings(strategy) for strategy in strategies}
+        paid = {activity.symbol for activity in activities}
+        first_fills = {(strategy, symbol): self.ledger.first_fill_day(strategy, symbol) for strategy in strategies for symbol in paid}
         for activity in activities:
             shares = {}
-            for strategy in self.ledger.strategies():
-                holding = self.ledger.holdings(strategy).get(activity.symbol)
-                first_fill = self.ledger.first_fill_day(strategy, activity.symbol)
+            for strategy in strategies:
+                holding = holdings[strategy].get(activity.symbol)
+                first_fill = first_fills[strategy, activity.symbol]
                 # A dividend paid before the strategy first bought the stock was earned by someone else.
                 if holding is not None and first_fill is not None and activity.day >= first_fill:
                     shares[strategy] = holding.quantity
@@ -300,19 +312,18 @@ class JanusBroker(Broker):
         """
         cost = self._buy_cost(order)
         budget = self._budget()
+        account = self.real.get_account()
         if budget != self._verified_budget:
             # A budget edited at runtime must still fit in the account, as `supervise` checks at startup.
-            short = -unallocated(self.real, self.ledger, self._budgets())
+            short = -unallocated(self.real, self.ledger, self._budgets(), account)
             if short > 0:
                 raise self._refused(order, f"its budget in the Janus config {self.config} is now ${budget} and the budgets exceed the account by ${short}.")
             self._verified_budget = budget
-        cash = budget + self.ledger.cash_flow(self.strategy_name)
-        open_buys = self._open_buys_value()
+        cash, open_buys = self._cash_and_open_buys(budget)
         if cost > cash - open_buys:
             raise self._refused(order, f"it costs ${cost} but the slice has ${cash - open_buys} (cash ${cash} minus ${open_buys} held by open buys).")
-        buying_power = self.real.get_account().buying_power
-        if cost > buying_power:
-            raise self._refused(order, f"it costs ${cost} but the shared account's buying power is ${buying_power}.")
+        if cost > account.buying_power:
+            raise self._refused(order, f"it costs ${cost} but the shared account's buying power is ${account.buying_power}.")
 
     def _buy_cost(self, order: Order) -> Decimal:
         """A buy's cost: its notional, else its quantity at the limit, the stop limit or the last price."""
@@ -324,17 +335,21 @@ class JanusBroker(Broker):
             raise self._refused(order, "it has no limit price and the broker has no last price to cost it.")
         return order.quantity * price
 
+    def _cash_and_open_buys(self, budget: Decimal) -> tuple[Decimal, Decimal]:
+        """The slice's cash (its budget plus its cash flow) and the part of it its open buys hold; free cash is the difference."""
+        return budget + self.ledger.cash_flow(self.strategy_name), self._open_buys_value()
+
     def _open_buys_value(self) -> Decimal:
-        """The unfilled value of this slice's open buys, at their limit price else the last price."""
+        """The unfilled value of this slice's open buys, at their limit price else the last price (one batched request)."""
+        buys = [row for row in self.ledger.open_orders(self.strategy_name) if row.side == OrderSide.BUY]
+        prices = _last_prices(self.real, {row.symbol for row in buys if row.quantity is not None and not row.limit_price})
         total = Decimal(0)
-        for row in self.ledger.open_orders(self.strategy_name):
-            if row.side != OrderSide.BUY:
-                continue
+        for row in buys:
             if row.quantity is None:
                 assert row.notional is not None
                 total += row.notional - row.filled_quantity * (row.avg_fill_price or Decimal(0))
                 continue
-            price = row.limit_price or self.real.get_last_price(Asset(row.symbol))
+            price = row.limit_price or prices.get(row.symbol)
             if price is None:
                 raise JanusRefusedError(f"Janus refused a buy for {self.strategy_name}: no price to value its open buy {row.identifier} ({row.symbol}).")
             total += (row.quantity - row.filled_quantity) * price
@@ -358,25 +373,33 @@ class JanusBroker(Broker):
             old_limit = order.limit_price
             if order.side == OrderSide.BUY and limit_price is not None and old_limit is not None and limit_price > old_limit:
                 extra = ((order.quantity or Decimal(0)) - order.filled_quantity) * (limit_price - old_limit)
-                free = self._budget() + self.ledger.cash_flow(self.strategy_name) - self._open_buys_value()
-                if extra > free:
-                    raise self._refused(order, f"raising the limit to ${limit_price} costs ${extra} more but the slice has ${free} free.")
+                cash, open_buys = self._cash_and_open_buys(self._budget())
+                if extra > cash - open_buys:
+                    raise self._refused(order, f"raising the limit to ${limit_price} costs ${extra} more but the slice has ${cash - open_buys} free.")
             replacement = self.real.modify_order(order, limit_price=limit_price, stop_price=stop_price)
-            # The old row closes for good: book any fill that reached the broker before the replace but not yet the tracker.
-            # The modify already went through: a failed re-read must not stop the replacement's booking.
-            try:
-                final = self.real.pull_order(order.identifier)
-            except BrokerError as exc:
-                logger.warning("Janus: could not re-read replaced order %s (%s); kept its synced fills.", order.identifier, exc)
-                final = None
-            if final is not None:
-                price = _fill_price(final)
-                if final.filled_quantity > 0 and price is None:
-                    logger.warning("Janus: replaced order %s shows %s filled shares but no fill price; kept its synced fill.", final.identifier, final.filled_quantity)
-                else:
-                    self.ledger.update_order(order.identifier, final.status, final.filled_quantity, price, self.clock.now())
+            self._book_replaced_locked(order)
             self.ledger.replace_order(order.identifier, replacement, self.clock.now())
         return replacement
+
+    def _book_replaced_locked(self, order: Order) -> None:
+        """Re-read a replaced order at the broker and book its last fill; the caller holds `write_lock()`.
+
+        Its row closes for good, so a fill that reached the broker before the replace but not yet the tracker is
+        booked now. The modify already went through: a failed re-read or a fill without a price only logs a
+        warning (the synced fills stay); it must not stop the replacement's booking.
+        """
+        try:
+            final = self.real.pull_order(order.identifier)
+        except BrokerError as exc:
+            logger.warning("Janus: could not re-read replaced order %s (%s); kept its synced fills.", order.identifier, exc)
+            return
+        if final is None:
+            return
+        price = _fill_price(final)
+        if final.filled_quantity > 0 and price is None:
+            logger.warning("Janus: replaced order %s shows %s filled shares but no fill price; kept its synced fill.", final.identifier, final.filled_quantity)
+            return
+        self.ledger.update_order(order.identifier, final.status, final.filled_quantity, price, self.clock.now())
 
     def close_position(self, asset: Asset, fraction: Decimal = Decimal(1)) -> Order | None:
         """Sell `fraction` of the slice's shares of `asset` through `submit_order`; `None` when it holds none."""
@@ -395,7 +418,7 @@ class JanusBroker(Broker):
         """
         if cancel_orders:
             for row in self.ledger.open_orders(self.strategy_name):
-                order = self.tracker.get_tracked_order(row.identifier) or self.real.pull_order(row.identifier)
+                order = self._current_order(row.identifier)
                 if order is not None:
                     self.real.cancel_order(order)
                     self.real.refresh_order(order)

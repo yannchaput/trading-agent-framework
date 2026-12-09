@@ -65,7 +65,7 @@ def test_slice_fills_and_dividends_from_ledger(tmp_path: Path) -> None:
     filled(ledger, "alpha", "o1", OrderSide.BUY, "2", "100", MONDAY)
     filled(ledger, "beta", "o2", OrderSide.BUY, "5", "50", MONDAY)
     with ledger.write_lock():
-        ledger.record_dividend("d1", "AAA", date(2026, 10, 6), Decimal("3"), {"alpha": Decimal(2)})
+        ledger.record_dividend("d1", "AAA", date(2026, 10, 6), Decimal("3"), {"alpha": Decimal(2)}, total_shares=Decimal(2))
 
     assert janus_reader.slice_fills(ledger, "alpha") == [Fill(time=MONDAY, symbol="AAA", side="buy", qty=2.0, price=100.0)]
     assert janus_reader.slice_dividends(ledger, "alpha") == [Dividend(day=date(2026, 10, 6), amount=3.0)]
@@ -144,7 +144,9 @@ def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(janus_reader, "build_trading_client", trading_client)
     monkeypatch.setattr(janus_reader, "build_stock_data_client", lambda creds: closes(monday_close=90.0))
 
-    value, unallocated, rows = janus_reader.janus_overview("paper", root, TODAY)
+    value, unallocated, slices = janus_reader.janus_overview("paper", root, TODAY)
+    rows = [row for row, _ in slices]
+    assert slices[1][1].days == []  # each row comes with its slice's P&L: beta has no fill
 
     assert keys == ["k"] and account.paths == ["/account"]
     assert value == 2000.0

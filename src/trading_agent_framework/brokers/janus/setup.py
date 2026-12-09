@@ -5,11 +5,12 @@ Imported only by `main.py`: it imports `AlpacaBroker`, which pulls in the Alpaca
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.base import Broker
-from trading_agent_framework.brokers.janus.broker import JanusBroker, slice_values, unallocated
+from trading_agent_framework.brokers.janus.broker import JanusBroker, slice_values
 from trading_agent_framework.brokers.janus.config import config_path, ledger_path, load_budgets
 from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import TradingMode
@@ -55,9 +56,11 @@ def supervise(broker: Broker, strategy: str, mode: TradingMode, janus: bool, pro
         raise ConfigurationError(f"Strategy {strategy!r} is not in the Janus config {config}.")
     ledger = JanusLedger(ledger_path(project_root, mode))
     try:
-        if unallocated(broker, ledger, budgets) < 0:
-            slices = ", ".join(f"{name} ${value}" for name, value in slice_values(broker, ledger, budgets).items())
-            raise ConfigurationError(f"The Janus budgets do not fit in the account: account value ${broker.get_account().portfolio_value}, slices {slices}.")
+        account_value = broker.get_account().portfolio_value
+        values = slice_values(broker, ledger, budgets)
+        if account_value < sum(values.values(), Decimal(0)):  # the unallocated part would be negative
+            slices = ", ".join(f"{name} ${value}" for name, value in values.items())
+            raise ConfigurationError(f"The Janus budgets do not fit in the account: account value ${account_value}, slices {slices}.")
     except Exception:
         ledger.close()  # a refused start hands no ledger back, so nobody else could close it
         raise

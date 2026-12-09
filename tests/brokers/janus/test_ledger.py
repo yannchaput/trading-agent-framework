@@ -96,7 +96,7 @@ def test_open_orders_excludes_final_and_replaced(ledger: JanusLedger) -> None:
         ledger.replace_order("replaced", _order("new", OrderSide.BUY, "1"), NOW)
 
     assert sorted(o.identifier for o in ledger.open_orders("a")) == ["new", "open"]
-    assert sorted(o.identifier for o in ledger.open_orders()) == ["new", "open", "other"]
+    assert [o.identifier for o in ledger.open_orders("b")] == ["other"]
 
 
 def test_replace_order_keeps_strategy_and_closes_old_row(ledger: JanusLedger) -> None:
@@ -107,7 +107,7 @@ def test_replace_order_keeps_strategy_and_closes_old_row(ledger: JanusLedger) ->
     with ledger.write_lock():
         ledger.replace_order("old", new, NOW)
 
-    [row] = ledger.open_orders()
+    [row] = ledger.open_orders("b")
     assert (row.identifier, row.strategy, row.quantity, row.limit_price) == ("new", "b", Decimal(2), Decimal("9.5"))
     assert row.created_at == NOW
 
@@ -117,8 +117,8 @@ def test_record_dividend_splits_pro_rata_and_ignores_duplicates(ledger: JanusLed
     assert ledger.last_dividend_day() is None
 
     with ledger.write_lock():
-        ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)})
-        ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)})
+        ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)}, total_shares=Decimal(30))
+        ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)}, total_shares=Decimal(30))
 
     assert ledger.dividends("a") == [(day, Decimal(10))]
     assert ledger.dividends("b") == [(day, Decimal(20))]
@@ -128,7 +128,7 @@ def test_record_dividend_splits_pro_rata_and_ignores_duplicates(ledger: JanusLed
 
 def test_record_dividend_with_no_holders_inserts_nothing(ledger: JanusLedger) -> None:
     with ledger.write_lock():
-        ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(30), {})
+        ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(30), {}, total_shares=Decimal(0))
 
     assert ledger.last_dividend_day() is None
 
@@ -138,7 +138,7 @@ def test_write_lock_rolls_back_on_error(ledger: JanusLedger) -> None:
         ledger.record_order("a", _order("o1", OrderSide.BUY, "1"), NOW)
         raise RuntimeError("boom")
 
-    assert ledger.open_orders() == []
+    assert ledger.open_orders("a") == []
 
 
 def test_two_ledgers_on_one_file_serialize_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,7 +152,7 @@ def test_two_ledgers_on_one_file_serialize_writes(tmp_path: Path, monkeypatch: p
         with pytest.raises(BrokerError, match="locked"), ledger_b.write_lock():
             pass
 
-    assert [o.identifier for o in ledger_b.open_orders()] == ["o1"]
+    assert [o.identifier for o in ledger_b.open_orders("a")] == ["o1"]
     ledger_a.close()
     ledger_b.close()
 
@@ -177,7 +177,7 @@ def test_oversold_symbol_restarts_from_zero_cost(ledger: JanusLedger) -> None:
     [
         lambda ledger: ledger.update_order("o1", OrderStatus.FILL, Decimal(1), Decimal(1), NOW),
         lambda ledger: ledger.replace_order("o1", _order("o2", OrderSide.BUY, "1"), NOW),
-        lambda ledger: ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(30), {"a": Decimal(1)}),
+        lambda ledger: ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(30), {"a": Decimal(1)}, total_shares=Decimal(1)),
     ],
     ids=["update_order", "replace_order", "record_dividend"],
 )

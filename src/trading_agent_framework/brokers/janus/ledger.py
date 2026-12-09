@@ -271,15 +271,11 @@ class JanusLedger:
             self._execute("UPDATE orders SET status = 'replaced' WHERE identifier = ?", (old_identifier,))
             self.record_order(rows[0][0], new, now)
 
-    def open_orders(self, strategy: str | None = None) -> list[LedgerOrder]:
-        """Orders that can still fill, of one strategy or (None) of every strategy."""
+    def open_orders(self, strategy: str) -> list[LedgerOrder]:
+        """One strategy's orders that can still fill, oldest first."""
         placeholders = ", ".join("?" for _ in _CLOSED_STATUSES)
-        sql = f"SELECT {_ORDER_COLUMNS} FROM orders WHERE status NOT IN ({placeholders})"
-        params: tuple[Any, ...] = _CLOSED_STATUSES
-        if strategy is not None:
-            sql += " AND strategy = ?"
-            params += (strategy,)
-        return [_to_ledger_order(row) for row in self._execute(sql + " ORDER BY rowid", params)]
+        sql = f"SELECT {_ORDER_COLUMNS} FROM orders WHERE status NOT IN ({placeholders}) AND strategy = ? ORDER BY rowid"
+        return [_to_ledger_order(row) for row in self._execute(sql, (*_CLOSED_STATUSES, strategy))]
 
     def filled_orders(self, strategy: str) -> list[LedgerOrder]:
         """One strategy's orders with at least one filled share, oldest fill first."""
@@ -325,7 +321,7 @@ class JanusLedger:
         amount: Decimal,
         shares: dict[str, Decimal],
         *,
-        total_shares: Decimal | None = None,
+        total_shares: Decimal,
     ) -> None:
         """Book a dividend once and split it between strategies by the shares each held.
 
@@ -337,8 +333,8 @@ class JanusLedger:
             day: The payment day.
             amount: The whole cash amount.
             shares: Strategy -> shares held in `symbol`; nothing is booked when empty.
-            total_shares: The divisor of the split (default: the sum of `shares`). Pass the account's whole
-                position so shares no strategy owns keep their part outside every slice.
+            total_shares: The divisor of the split: the account's whole position, so shares no strategy owns
+                keep their part outside every slice.
 
         Raises:
             BrokerError: If called outside `write_lock()`: a crash between the two inserts would book the
@@ -358,7 +354,7 @@ class JanusLedger:
             for strategy, quantity in shares.items():
                 self._execute(
                     "INSERT INTO dividend_shares (activity_id, strategy, amount) VALUES (?, ?, ?)",
-                    (activity_id, strategy, str(amount * quantity / (total_shares or held))),
+                    (activity_id, strategy, str(amount * quantity / total_shares)),
                 )
 
     def dividends(self, strategy: str) -> list[tuple[date, Decimal]]:

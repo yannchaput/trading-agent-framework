@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -137,7 +137,7 @@ def test_buy_above_slice_cash_refused(broker: JanusBroker, real: FakeBroker, led
         broker.submit_order(_buy(11, limit=100))
 
     assert real.submitted == []
-    assert ledger.open_orders() == []
+    assert ledger.open_orders("bull_bear") == []
 
 
 def test_buy_counts_own_open_buys(broker: JanusBroker) -> None:
@@ -145,6 +145,24 @@ def test_buy_counts_own_open_buys(broker: JanusBroker) -> None:
 
     with pytest.raises(JanusRefusedError, match="open buys"):
         broker.submit_order(_buy(5, limit=100))
+
+
+def test_open_market_buys_are_valued_at_their_last_prices_in_one_request(broker: JanusBroker, real: FakeBroker, monkeypatch: pytest.MonkeyPatch) -> None:
+    real.last_prices.update({"AAPL": Decimal(100), "MSFT": Decimal(50)})
+    broker.submit_order(_buy(4))  # $400 at AAPL's last price
+    broker.submit_order(_buy(4, MSFT))  # $200 at MSFT's
+    requests: list[list[str]] = []
+    batched = real.get_last_prices
+
+    def record(assets: Sequence[Asset]) -> dict[Asset, Decimal | None]:
+        requests.append([asset.symbol for asset in assets])
+        return batched(assets)
+
+    monkeypatch.setattr(real, "get_last_prices", record)
+
+    with pytest.raises(JanusRefusedError, match=r"minus \$600 held by open buys"):
+        broker.submit_order(_buy(5, limit=100))
+    assert requests == [["AAPL", "MSFT"]]
 
 
 def test_buy_above_account_buying_power_refused(broker: JanusBroker, real: FakeBroker) -> None:
@@ -199,7 +217,7 @@ def test_broker_error_on_send_records_nothing(broker: JanusBroker, real: FakeBro
 
     with pytest.raises(BrokerError, match="Alpaca said no"):
         broker.submit_order(_buy(1))
-    assert ledger.open_orders() == []
+    assert ledger.open_orders("bull_bear") == []
 
 
 def test_fill_synced_from_tracker_before_reads(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
@@ -218,7 +236,7 @@ def test_sync_reads_untracked_open_rows_from_the_broker(broker: JanusBroker, rea
     real.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.FILL, filled_quantity=Decimal(2), avg_fill_price=Decimal(100))
 
     assert broker.get_account().cash == Decimal(800)
-    assert ledger.open_orders() == []
+    assert ledger.open_orders("bull_bear") == []
 
 
 def test_sync_refuses_a_fill_without_a_price(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
@@ -228,7 +246,7 @@ def test_sync_refuses_a_fill_without_a_price(broker: JanusBroker, real: FakeBrok
 
     with pytest.raises(BrokerError, match="no fill price"):
         broker.get_account()
-    assert len(ledger.open_orders()) == 1
+    assert len(ledger.open_orders("bull_bear")) == 1
 
 
 def test_modify_moves_the_ledger_row_to_the_replacement(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
