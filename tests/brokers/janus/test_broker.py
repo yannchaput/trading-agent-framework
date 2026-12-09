@@ -263,6 +263,23 @@ def test_modify_keeps_the_synced_fill_when_the_old_order_cannot_be_read(broker: 
     assert ledger.cash_flow("bull_bear") == Decimal(-200)
 
 
+def test_modify_books_the_replacement_when_the_old_order_read_fails(
+    broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    order = broker.submit_order(_buy(5, limit=100))
+
+    def fail(identifier: str) -> Order | None:
+        raise BrokerError("network down")
+
+    monkeypatch.setattr(real, "pull_order", fail)
+
+    replacement = broker.modify_order(order, limit_price=Decimal(99))
+
+    [row] = ledger.open_orders("bull_bear")
+    assert (row.identifier, row.limit_price) == (replacement.identifier, Decimal(99))
+    assert f"Janus: could not re-read replaced order {order.identifier}" in caplog.text
+
+
 def test_modify_keeps_the_synced_fill_when_the_old_order_has_no_fill_price(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, caplog: pytest.LogCaptureFixture) -> None:
     order = broker.submit_order(_buy(5, limit=100))
     real.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.PARTIAL_FILL, filled_quantity=Decimal(3))

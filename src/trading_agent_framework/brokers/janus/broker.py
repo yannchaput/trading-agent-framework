@@ -363,7 +363,12 @@ class JanusBroker(Broker):
                     raise self._refused(order, f"raising the limit to ${limit_price} costs ${extra} more but the slice has ${free} free.")
             replacement = self.real.modify_order(order, limit_price=limit_price, stop_price=stop_price)
             # The old row closes for good: book any fill that reached the broker before the replace but not yet the tracker.
-            final = self.real.pull_order(order.identifier)
+            # The modify already went through: a failed re-read must not stop the replacement's booking.
+            try:
+                final = self.real.pull_order(order.identifier)
+            except BrokerError as exc:
+                logger.warning("Janus: could not re-read replaced order %s (%s); kept its synced fills.", order.identifier, exc)
+                final = None
             if final is not None:
                 price = _fill_price(final)
                 if final.filled_quantity > 0 and price is None:
