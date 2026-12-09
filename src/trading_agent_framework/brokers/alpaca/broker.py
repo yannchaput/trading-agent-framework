@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from alpaca.common.exceptions import APIError
 
@@ -32,7 +32,7 @@ from trading_agent_framework.brokers.alpaca.symbols import to_alpaca_symbol
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.news import NewsProvider
 from trading_agent_framework.brokers.tracker import OrderTracker
-from trading_agent_framework.entities.account import AccountBalances
+from trading_agent_framework.entities.account import AccountBalances, DividendActivity
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.entities.order import Order
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from trading_agent_framework.config.env import AlpacaCredentials
 
 logger = logging.getLogger(__name__)
+_ACTIVITY_PAGE_SIZE = 100  # Alpaca's largest activities page
 
 
 class AlpacaBroker(Broker):
@@ -200,6 +201,28 @@ class AlpacaBroker(Broker):
         except Exception as exc:
             raise BrokerError(f"Failed to fetch the Alpaca account: {exc}") from exc
         return account.parse_account(response)
+
+    def pull_dividends(self, after: date | None) -> list[DividendActivity]:
+        """Every dividend credit and withholding strictly after `after` (all of them if `None`), oldest first.
+
+        Follows `page_token` (the last item's id) until a short page, like the dashboard's activity reader.
+
+        Raises:
+            BrokerError: the activities request failed.
+        """
+        params: dict[str, Any] = {"activity_types": "DIV,DIVNRA", "direction": "asc", "page_size": _ACTIVITY_PAGE_SIZE}
+        if after is not None:
+            params["after"] = after.isoformat()
+        items: list[dict[str, Any]] = []
+        try:
+            while True:
+                page = cast(list[dict[str, Any]], self._client.get("/account/activities", params))
+                items.extend(page)
+                if len(page) < _ACTIVITY_PAGE_SIZE:
+                    return account.parse_dividend_activities(items)
+                params = {**params, "page_token": page[-1]["id"]}
+        except Exception as exc:
+            raise BrokerError(f"Failed to fetch the Alpaca dividend activities: {exc}") from exc
 
     def configure_account(
         self,

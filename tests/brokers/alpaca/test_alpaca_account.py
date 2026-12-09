@@ -14,7 +14,7 @@ from tests.fakes import (
 )
 
 from trading_agent_framework.brokers.alpaca import account
-from trading_agent_framework.entities.account import AccountBalances
+from trading_agent_framework.entities.account import AccountBalances, DividendActivity
 from trading_agent_framework.utils.errors import BrokerError
 
 
@@ -76,3 +76,15 @@ def test_apply_account_restrictions_sets_the_three_fields_only() -> None:
     # untouched fields survive the round-trip
     assert updated.pdt_check == configuration.pdt_check
     assert updated.suspend_trade == configuration.suspend_trade
+
+
+def test_parse_dividend_activities_keeps_div_and_divnra() -> None:
+    items = [
+        {"id": "a1", "activity_type": "FILL", "symbol": "AAPL", "date": "2026-03-02", "net_amount": "0"},
+        {"id": "a2", "activity_type": "DIV", "symbol": "AAPL", "date": "2026-03-03", "net_amount": "12.34"},
+        {"id": "a3", "activity_type": "DIVNRA", "symbol": "AAPL", "date": "2026-03-03", "net_amount": "-1.85"},
+    ]
+    assert account.parse_dividend_activities(items) == [
+        DividendActivity(activity_id="a2", symbol="AAPL", day=date(2026, 3, 3), amount=Decimal("12.34")),
+        DividendActivity(activity_id="a3", symbol="AAPL", day=date(2026, 3, 3), amount=Decimal("-1.85")),
+    ]

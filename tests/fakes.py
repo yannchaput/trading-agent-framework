@@ -273,6 +273,9 @@ class FakeTradingClient:
         self.account_configuration_response: alpaca_models.AccountConfiguration | None = None
         self.set_account_configuration_calls: list[alpaca_models.AccountConfiguration] = []
 
+        self.activities: list[dict[str, Any]] = []
+        self.get_calls: list[tuple[str, dict[str, Any]]] = []
+
     def submit_order(self, order_data: OrderRequest) -> alpaca_models.Order:
         self.submitted.append(order_data)
         if self.on_submit_order is not None:
@@ -352,6 +355,16 @@ class FakeTradingClient:
         self.set_account_configuration_calls.append(account_configurations)
         self._maybe_raise("set_account_configurations")
         return account_configurations
+
+    def get(self, path: str, data: dict[str, Any] | str | None = None, **kwargs: Any) -> Any:
+        """Serve `activities` one page at a time, resuming after `page_token`'s id like Alpaca."""
+        params = dict(data) if isinstance(data, dict) else {}
+        self.get_calls.append((path, params))
+        self._maybe_raise("get")
+        start = 0
+        if "page_token" in params:
+            start = next(i for i, item in enumerate(self.activities) if item["id"] == params["page_token"]) + 1
+        return self.activities[start : start + int(params["page_size"])]
 
 
 def _requested_symbols(

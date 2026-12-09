@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import cast
 
@@ -245,3 +246,36 @@ def test_sync_open_orders_wraps_client_errors() -> None:
     client.raises["get_orders"] = make_api_error(500)
     with pytest.raises(BrokerError, match="open orders"):
         _broker(client).sync_open_orders()
+
+
+def _dividend(index: int) -> dict[str, str]:
+    return {"id": f"d{index:03}", "activity_type": "DIV", "symbol": "SPY", "date": "2026-03-03", "net_amount": "1.5"}
+
+
+def test_pull_dividends_pages_and_passes_after() -> None:
+    client = FakeTradingClient()
+    client.activities = [_dividend(i) for i in range(101)]
+
+    dividends = _broker(client).pull_dividends(date(2026, 3, 1))
+
+    assert [d.activity_id for d in dividends] == [f"d{i:03}" for i in range(101)]
+    assert dividends[0].amount == Decimal("1.5")
+    base = {"activity_types": "DIV,DIVNRA", "direction": "asc", "page_size": 100, "after": "2026-03-01"}
+    assert client.get_calls == [
+        ("/account/activities", base),
+        ("/account/activities", {**base, "page_token": "d099"}),
+    ]
+
+
+def test_pull_dividends_without_after_asks_for_all() -> None:
+    client = FakeTradingClient()
+
+    assert _broker(client).pull_dividends(None) == []
+    assert "after" not in client.get_calls[0][1]
+
+
+def test_pull_dividends_wraps_errors() -> None:
+    client = FakeTradingClient()
+    client.raises["get"] = make_api_error(500)
+    with pytest.raises(BrokerError, match="dividend"):
+        _broker(client).pull_dividends(None)
