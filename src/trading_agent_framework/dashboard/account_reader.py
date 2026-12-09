@@ -22,7 +22,7 @@ from trading_agent_framework.backtesting.data.yahoo_daily_bars import HISTORY_BA
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
 from trading_agent_framework.brokers.tastytrade.client import TastytradeSession
 from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, TastytradeSettings, find_project_root
-from trading_agent_framework.dashboard import tastytrade_reader
+from trading_agent_framework.dashboard import janus_reader, tastytrade_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fee, Fill, ReturnBases, daily_account_pnl, market_day
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError
@@ -53,9 +53,11 @@ def strategies_for_mode(mode: str, env_dir: Path) -> list[str]:
 
     A strategy qualifies when it has an `env_dir/.env.<strategy>.<mode>` file trading on one of them (no `BROKER` means
     alpaca) and opted in with `DASHBOARD_DISPLAY=true` (missing means hidden: a retired strategy keeps its file off the picker).
+    Every strategy of the mode's Janus config is listed too.
     """
     if not env_dir.is_dir():
         return []
+    janus = janus_reader.janus_budgets(mode, env_dir.parent)
     prefix, suffix = ".env.", f".{mode}"
     names = []
     for path in env_dir.glob(f"{prefix}*{suffix}"):
@@ -64,7 +66,7 @@ def strategies_for_mode(mode: str, env_dir: Path) -> list[str]:
         displayed = values.get("DASHBOARD_DISPLAY", "").strip().lower() in _DISPLAY_VALUES
         if broker in _DASHBOARD_BROKERS and displayed:
             names.append(path.name[len(prefix) : -len(suffix)])
-    return sorted(names)
+    return sorted(set(names) | set(janus))
 
 
 def _strategy_env(strategy: str, mode: str, env_dir: Path) -> dict[str, str]:
@@ -259,7 +261,14 @@ def load_return_bases(trading: AccountTradingClient, benchmark: BenchmarkBars, f
 
 
 def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> AccountPnl:
-    """The daily P&L of the strategy's broker account, fetched now. The daily closes are Alpaca's for every broker."""
+    """The daily P&L of the strategy's broker account, fetched now. The daily closes are Alpaca's for every broker.
+
+    A strategy of the mode's Janus config gets its own slice, from the Janus ledger, not the whole account.
+    """
+    if strategy in janus_reader.janus_budgets(mode, env_dir.parent):
+        _, data_creds = load_account_credentials(strategy, mode, env_dir)
+        data = cast(AccountDataClient, build_stock_data_client(data_creds))
+        return janus_reader.load_slice_pnl(strategy, mode, env_dir.parent, data, today)
     values = _strategy_env(strategy, mode, env_dir)
     if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:
         data = cast(AccountDataClient, build_stock_data_client(AlpacaCredentials.for_data(env=values)))
@@ -278,6 +287,10 @@ def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_da
     """The equity and benchmark closes the strategy's daily % are measured against, fetched now."""
     # One Yahoo bar per session: enough of them to reach back a week before the first day.
     benchmark = YahooDailyBars(history=max(HISTORY_BARS, (today - first_day).days + _BASE_DAYS))
+    budgets = janus_reader.janus_budgets(mode, env_dir.parent)
+    if strategy in budgets:  # a Janus slice: its own equity, the budget plus its P&L
+        equity = janus_reader.slice_equity_closes(budgets[strategy], load_strategy_pnl(strategy, mode, env_dir, today))
+        return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, first_day, today))
     values = _strategy_env(strategy, mode, env_dir)
     if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:
         settings = _tastytrade_settings(values)

@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from tests.fakes import FakeStockHistoricalDataClient, bar_payload
+
+from trading_agent_framework.brokers.janus.ledger import JanusLedger
+from trading_agent_framework.config.env import AlpacaCredentials
+from trading_agent_framework.dashboard import janus_reader
+from trading_agent_framework.dashboard.janus_reader import JanusRow
+from trading_agent_framework.dashboard.pnl import AccountPnl, Dividend, Fill
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.enums import OrderSide, OrderStatus
+from trading_agent_framework.entities.order import Order
+
+KEYS = "ALPACA_API_KEY=k\nALPACA_API_SECRET=s\nALPACA_DATA_API_KEY=dk\nALPACA_DATA_API_SECRET=ds\n"
+MONDAY = datetime(2026, 10, 5, 15, 0, tzinfo=UTC)
+TUESDAY = datetime(2026, 10, 6, 15, 0, tzinfo=UTC)
+TODAY = date(2026, 10, 7)
+
+
+def filled(ledger: JanusLedger, strategy: str, identifier: str, side: OrderSide, quantity: str, price: str, when: datetime) -> None:
+    """Book one order filled at `when`."""
+    order = Order(strategy_name=strategy, asset=Asset("AAA"), side=side, quantity=Decimal(quantity), identifier=identifier)
+    ledger.record_order(strategy, order, when)
+    with ledger.write_lock():
+        ledger.update_order(identifier, OrderStatus.FILL, Decimal(quantity), Decimal(price), when)
+
+
+def janus_project(root: Path, budgets: dict[str, int], mode: str = "paper") -> Path:
+    """A project root with a Janus config, an env file per strategy, and alpha's buy 2 @ 100 then sell 1 @ 120."""
+    janus = root / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / f"janus_config-{mode}.json").write_text(json.dumps({"strategies": [{"name": n, "budget": b} for n, b in budgets.items()]}))
+    (root / "env").mkdir()
+    for name in budgets:
+        (root / "env" / f".env.{name}.{mode}").write_text(KEYS)
+    ledger = JanusLedger(janus / f"janus_ledger-{mode}.db")
+    filled(ledger, "alpha", "o1", OrderSide.BUY, "2", "100", MONDAY)
+    filled(ledger, "alpha", "o2", OrderSide.SELL, "1", "120", TUESDAY)
+    ledger.close()
+    return root
+
+
+def closes(monday_close: float = 110.0) -> FakeStockHistoricalDataClient:
+    """AAA's daily bars: Monday at `monday_close`, Tuesday at 130."""
+    data = FakeStockHistoricalDataClient()
+    data.bars = {"AAA": [bar_payload("2026-10-05T04:00:00Z", monday_close), bar_payload("2026-10-06T04:00:00Z", 130.0)]}
+    return data
+
+
+def test_janus_budgets_are_floats_and_empty_without_config(tmp_path: Path) -> None:
+    assert janus_reader.janus_budgets("paper", tmp_path) == {}
+    janus_project(tmp_path, {"alpha": 1000})
+    assert janus_reader.janus_budgets("paper", tmp_path) == {"alpha": 1000.0}
+    assert janus_reader.janus_budgets("live", tmp_path) == {}
+
+
+def test_slice_fills_and_dividends_from_ledger(tmp_path: Path) -> None:
+    ledger = JanusLedger(tmp_path / "ledger.db")
+    filled(ledger, "alpha", "o1", OrderSide.BUY, "2", "100", MONDAY)
+    filled(ledger, "beta", "o2", OrderSide.BUY, "5", "50", MONDAY)
+    with ledger.write_lock():
+        ledger.record_dividend("d1", "AAA", date(2026, 10, 6), Decimal("3"), {"alpha": Decimal(2)})
+
+    assert janus_reader.slice_fills(ledger, "alpha") == [Fill(time=MONDAY, symbol="AAA", side="buy", qty=2.0, price=100.0)]
+    assert janus_reader.slice_dividends(ledger, "alpha") == [Dividend(day=date(2026, 10, 6), amount=3.0)]
+    assert janus_reader.slice_dividends(ledger, "beta") == []
+    ledger.close()
+
+
+def test_load_slice_pnl_matches_hand_replay(tmp_path: Path) -> None:
+    root = janus_project(tmp_path, {"alpha": 1000})
+
+    pnl = janus_reader.load_slice_pnl("alpha", "paper", root, closes(), TODAY)
+
+    assert pnl.realized_total == 20.0
+    assert pnl.unrealized_now == 30.0
+    (position,) = pnl.positions
+    assert (position.symbol, position.qty, position.avg_entry_price, position.current_price, position.unrealized_pl) == ("AAA", 1.0, 100.0, 130.0, 30.0)
+    assert pnl.mismatches == []
+
+
+def test_load_slice_pnl_without_ledger_is_empty_and_creates_nothing(tmp_path: Path) -> None:
+    pnl = janus_reader.load_slice_pnl("alpha", "paper", tmp_path, closes(), TODAY)
+
+    assert (pnl.days, pnl.positions, pnl.realized_total) == ([], [], 0.0)
+    assert not (tmp_path / "data").exists()
+
+
+def test_slice_equity_closes_adds_budget() -> None:
+    pnl = AccountPnl(
+        days=[
+            {"date": "2026-10-05", "realized": 0.0, "unrealized": -20.0, "change": -20.0},
+            {"date": "2026-10-06", "realized": 20.0, "unrealized": 30.0, "change": 70.0},
+            {"date": "2026-10-07", "realized": 5.0, "unrealized": 30.0, "change": 5.0},
+        ],
+        realized_total=25.0,
+        unrealized_now=30.0,
+        broker_unrealized=30.0,
+        positions=[],
+        mismatches=[],
+        unmatched_sales={},
+        unpriced=[],
+    )
+
+    assert janus_reader.slice_equity_closes(1000.0, pnl) == {date(2026, 10, 5): 980.0, date(2026, 10, 6): 1050.0, date(2026, 10, 7): 1055.0}
+
+
+class FakeAccount:
+    """Answers `GET /account` with a canned portfolio value."""
+
+    def __init__(self, value: str) -> None:
+        self.value = value
+        self.paths: list[str] = []
+
+    def get(self, path: str, data: object = None) -> dict[str, str]:
+        self.paths.append(path)
+        return {"portfolio_value": self.value}
+
+
+def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = janus_project(tmp_path, {"alpha": 1000, "beta": 500})
+    account = FakeAccount("2000")
+    keys: list[str] = []
+
+    def trading_client(creds: AlpacaCredentials) -> FakeAccount:
+        keys.append(creds.api_key)
+        return account
+
+    monkeypatch.setattr(janus_reader, "build_trading_client", trading_client)
+    monkeypatch.setattr(janus_reader, "build_stock_data_client", lambda creds: closes(monday_close=90.0))
+
+    value, unallocated, rows = janus_reader.janus_overview("paper", root, TODAY)
+
+    assert keys == ["k"] and account.paths == ["/account"]
+    assert value == 2000.0
+    assert rows == [
+        # alpha: 1000 - 20 on Monday's close of 90 (-2%), then 1000 + 20 realized + 30 unrealized.
+        JanusRow(strategy="alpha", budget=1000.0, value=1050.0, cash=920.0, return_pct=5.0, max_drawdown_pct=-2.0),
+        JanusRow(strategy="beta", budget=500.0, value=500.0, cash=500.0, return_pct=0.0, max_drawdown_pct=0.0),
+    ]
+    assert unallocated == 450.0

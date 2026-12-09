@@ -26,13 +26,15 @@ _BROKER_COST_BASIS = {
 
 
 @st.cache_data(show_spinner="Fetching the account from the broker...", ttl="5m", max_entries=32)
-def _account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
+def account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
+    """The strategy's daily P&L, cached for 5 minutes (shared with the Janus tab)."""
     # Keyed by name, mode and day only: the keys are re-read from the env file inside, never cached or shown.
     return account_reader.load_strategy_pnl(strategy, mode, account_reader.default_env_dir(), today)
 
 
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=32)
-def _return_bases(strategy: str, mode: str, first_day: date, today: date) -> ReturnBases:
+def return_bases(strategy: str, mode: str, first_day: date, today: date) -> ReturnBases:
+    """The strategy's equity and SPY closes behind its daily %, cached for 5 minutes (shared with the Janus tab)."""
     return account_reader.load_strategy_return_bases(strategy, mode, account_reader.default_env_dir(), first_day, today)
 
 
@@ -77,7 +79,7 @@ def _render_returns(strategy: str, mode: str, pnl: AccountPnl, start: date, end:
     then cut to the window, so the window's first day still has its base. A failed fetch costs this plot only.
     """
     try:
-        bases = _return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date())
+        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date())
     except (APIError, RequestException, BrokerError, YahooDataError) as exc:
         st.warning(f"Could not load the daily returns: {exc}")
         return
@@ -132,8 +134,8 @@ def page_account(mode: str) -> None:
     )
     st.session_state[remembered] = strategy
     if st.sidebar.button("Refresh", icon=":material/refresh:", width="stretch", key=f"account_refresh_{mode}"):
-        _account_pnl.clear()
-        _return_bases.clear()
+        account_pnl.clear()
+        return_bases.clear()
 
     try:
         # The account the keys really hit, which the env file's name may not say (BROKER_API_IS_PAPER).
@@ -142,7 +144,7 @@ def page_account(mode: str) -> None:
         st.caption(f"{strategy} · {'paper' if is_paper else 'live'} {name} account")
         if is_paper != (mode == "paper"):
             st.warning(f"env/.env.{strategy}.{mode} points at the {'PAPER' if is_paper else 'LIVE'} {name} account (BROKER_API_IS_PAPER={'true' if is_paper else 'false'}), not a {mode} one.")
-        pnl = _account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
+        pnl = account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
     except ConfigurationError as exc:
         st.error(f"env/.env.{strategy}.{mode}: {exc}")
         return

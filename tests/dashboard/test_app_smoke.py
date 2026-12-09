@@ -201,12 +201,13 @@ def test_run_detail_header_shows_the_agents_model(run_dir: Path) -> None:
 # --- Top navigation --------------------------------------------------------------------------------
 
 
-def test_the_tabs_are_live_paper_backtesting_then_models_with_backtesting_the_default() -> None:
+def test_nav_has_janus_tab() -> None:
     from trading_agent_framework.dashboard import app
 
     assert [(title, url_path) for title, url_path, _ in app.NAV_PAGES] == [
         ("Live", "live"),
         ("Paper", "paper"),
+        ("Janus", "janus"),
         ("Backtesting", "backtesting"),
         ("Models", "models"),
     ]
