@@ -291,13 +291,16 @@ def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> A
     return load_account_pnl(trading, data, today)
 
 
-def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date) -> ReturnBases:
-    """The equity and benchmark closes the strategy's daily % are measured against, fetched now."""
+def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date, pnl: AccountPnl) -> ReturnBases:
+    """The equity and benchmark closes the strategy's daily % are measured against, fetched now.
+
+    A Janus slice's equity is its budget plus `pnl` (the P&L the caller already loaded), so its closes are not fetched again.
+    """
     # One Yahoo bar per session: enough of them to reach back a week before the first day.
     benchmark = YahooDailyBars(history=max(HISTORY_BARS, (today - first_day).days + _BASE_DAYS))
     budgets = _janus_budgets(mode, env_dir)
     if strategy in budgets:  # a Janus slice: its own equity, the budget plus its P&L
-        equity = janus_reader.slice_equity_closes(budgets[strategy], load_strategy_pnl(strategy, mode, env_dir, today))
+        equity = janus_reader.slice_equity_closes(budgets[strategy], pnl)
         return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, first_day, today))
     values = _strategy_env(strategy, mode, env_dir)
     if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:

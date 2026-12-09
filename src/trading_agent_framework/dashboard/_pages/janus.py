@@ -11,28 +11,27 @@ from alpaca.common.exceptions import APIError
 from requests import RequestException
 
 from trading_agent_framework.dashboard import account_reader, janus_reader
-from trading_agent_framework.dashboard._pages.account import account_pnl, return_bases
+from trading_agent_framework.dashboard._pages.account import return_bases
 from trading_agent_framework.dashboard.components.charts import account_returns_chart
 from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
 from trading_agent_framework.dashboard.janus_reader import JanusRow
-from trading_agent_framework.dashboard.pnl import daily_returns_pct
+from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, YahooDataError
 
 
 @st.cache_data(show_spinner="Reading the Janus slices...", ttl="5m", max_entries=8)
-def _overview(mode: str, today: date) -> tuple[float, float, list[JanusRow]]:
+def _overview(mode: str, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
     return janus_reader.janus_overview(mode, account_reader.default_env_dir().parent, today)
 
 
-def _render_returns(strategy: str, mode: str, today: date) -> None:
-    """The slice's daily % against SPY's; a failed fetch costs this plot only."""
+def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl) -> None:
+    """The slice's daily % against SPY's, from the P&L the overview loaded; a failed fetch costs this plot only."""
+    if not pnl.days:
+        st.caption(f"{strategy}: no fill yet.")
+        return
     try:
-        pnl = account_pnl(strategy, mode, today)
-        if not pnl.days:
-            st.caption(f"{strategy}: no fill yet.")
-            return
-        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), today)
+        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), today, pnl)
     except (APIError, RequestException, BrokerError, ConfigurationError, YahooDataError) as exc:
         st.warning(f"{strategy}: could not load the daily returns: {exc}")
         return
@@ -49,7 +48,7 @@ def page_janus() -> None:
             st.info(f"No Janus config for {mode}")
             return
         today = datetime.now(MARKET_TZ).date()
-        account_value, unallocated, rows = _overview(mode, today)
+        account_value, unallocated, slices = _overview(mode, today)
     except ConfigurationError as exc:
         st.error(str(exc))
         return
@@ -61,7 +60,7 @@ def page_janus() -> None:
         with column:
             render_metric_card(label, f"${value:,.2f}")
     st.dataframe(
-        pd.DataFrame([asdict(row) for row in rows]),
+        pd.DataFrame([asdict(row) for row, _ in slices]),
         hide_index=True,
         width="stretch",
         column_config={
@@ -73,5 +72,5 @@ def page_janus() -> None:
             "max_drawdown_pct": st.column_config.NumberColumn("Max drawdown", format="%.2f%%"),
         },
     )
-    for row in rows:
-        _render_returns(row.strategy, mode, today)
+    for row, pnl in slices:
+        _render_returns(row.strategy, mode, today, pnl)

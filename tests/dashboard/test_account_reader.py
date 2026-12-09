@@ -402,7 +402,7 @@ def test_load_strategy_return_bases_reads_tastytrades_equity(tmp_path: Path, mon
     built = _tasty_sessions(monkeypatch)
     monkeypatch.setattr(account_reader, "YahooDailyBars", lambda history: FakeBenchmarkBars({}))
 
-    bases = account_reader.load_strategy_return_bases("alpha", "live", tmp_path, date(2026, 11, 27), date(2026, 11, 27))
+    bases = account_reader.load_strategy_return_bases("alpha", "live", tmp_path, date(2026, 11, 27), date(2026, 11, 27), SLICE_PNL)
 
     assert bases.equity == {date(2026, 11, 25): 100.0}
     assert built[0].closed
@@ -455,11 +455,10 @@ def test_janus_return_bases_are_the_slice_equity_and_spy(tmp_path: Path, monkeyp
     _janus_config(tmp_path, "alpha")
     env_dir = tmp_path / "env"
     _env(env_dir, ".env.alpha.paper", KEYS)
-    monkeypatch.setattr(account_reader, "build_stock_data_client", lambda creds: object())
-    monkeypatch.setattr(janus_reader, "load_slice_pnl", lambda *args: SLICE_PNL)
+    monkeypatch.setattr(janus_reader, "load_slice_pnl", lambda *args: pytest.fail("the slice's P&L is passed in, never replayed again"))
     monkeypatch.setattr(account_reader, "fetch_benchmark_closes", lambda source, first_day, today: {date(2026, 10, 12): 100.0})
 
-    bases = account_reader.load_strategy_return_bases("alpha", "paper", env_dir, date(2026, 10, 12), date(2026, 10, 13))
+    bases = account_reader.load_strategy_return_bases("alpha", "paper", env_dir, date(2026, 10, 12), date(2026, 10, 13), SLICE_PNL)
 
     assert bases.equity == {date(2026, 10, 11): 1000.0, date(2026, 10, 12): 1020.0, date(2026, 10, 13): 1035.0}
     assert bases.benchmark == {date(2026, 10, 12): 100.0}

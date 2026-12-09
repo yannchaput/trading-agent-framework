@@ -46,8 +46,8 @@ def _janus_script() -> None:
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "env").mkdir()
     monkeypatch.setattr(account_reader, "default_env_dir", lambda: tmp_path / "env")
-    monkeypatch.setattr(account_reader, "load_strategy_pnl", lambda strategy, mode, env_dir, today: PNL)
-    monkeypatch.setattr(account_reader, "load_strategy_return_bases", lambda strategy, mode, env_dir, first_day, today: BASES)
+    monkeypatch.setattr(account_reader, "load_strategy_pnl", lambda *args: pytest.fail("the Janus tab draws the returns from the overview's P&L"))
+    monkeypatch.setattr(account_reader, "load_strategy_return_bases", lambda strategy, mode, env_dir, first_day, today, pnl: BASES)
     st.cache_data.clear()
     return tmp_path
 
@@ -58,9 +58,9 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     (janus / "janus_config-paper.json").write_text(json.dumps({"strategies": [{"name": "alpha", "budget": 1000}, {"name": "beta", "budget": 500}]}))
     calls: list[tuple[str, Path]] = []
 
-    def overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[JanusRow]]:
+    def overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
         calls.append((mode, project_root))
-        return 2000.0, 465.0, ROWS
+        return 2000.0, 465.0, [(row, PNL) for row in ROWS]
 
     monkeypatch.setattr(janus_reader, "janus_overview", overview)
 

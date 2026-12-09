@@ -71,7 +71,7 @@ def env_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _run(script: Callable[[], None], monkeypatch: pytest.MonkeyPatch, result: object, bases: object = BASES) -> tuple[AppTest, list[tuple[str, str]]]:
     calls: list[tuple[str, str]] = []
 
-    def fake_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date) -> ReturnBases:
+    def fake_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date, pnl: AccountPnl) -> ReturnBases:
         if isinstance(bases, BaseException):
             raise bases
         return bases  # ty: ignore[invalid-return-type]

@@ -33,9 +33,13 @@ def account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
 
 
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=32)
-def return_bases(strategy: str, mode: str, first_day: date, today: date) -> ReturnBases:
-    """The strategy's equity and SPY closes behind its daily %, cached for 5 minutes (shared with the Janus tab)."""
-    return account_reader.load_strategy_return_bases(strategy, mode, account_reader.default_env_dir(), first_day, today)
+def return_bases(strategy: str, mode: str, first_day: date, today: date, _pnl: AccountPnl) -> ReturnBases:
+    """The strategy's equity and SPY closes behind its daily %, cached for 5 minutes (shared with the Janus tab).
+
+    `_pnl` is the strategy's P&L already loaded (a Janus slice's equity is built from it); the leading underscore keeps
+    it out of the cache key, which the strategy, mode and day already fix.
+    """
+    return account_reader.load_strategy_return_bases(strategy, mode, account_reader.default_env_dir(), first_day, today, _pnl)
 
 
 def _problems(pnl: AccountPnl) -> list[str]:
@@ -79,7 +83,7 @@ def _render_returns(strategy: str, mode: str, pnl: AccountPnl, start: date, end:
     then cut to the window, so the window's first day still has its base. A failed fetch costs this plot only.
     """
     try:
-        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date())
+        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date(), pnl)
     except (APIError, RequestException, BrokerError, YahooDataError) as exc:
         st.warning(f"Could not load the daily returns: {exc}")
         return

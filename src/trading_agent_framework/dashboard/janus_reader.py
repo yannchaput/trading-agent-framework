@@ -17,7 +17,6 @@ from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.dashboard import account_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fill, daily_account_pnl, market_day
-from trading_agent_framework.utils.errors import ConfigurationError
 
 
 def janus_budgets(mode: str, project_root: Path) -> dict[str, float]:
@@ -120,25 +119,26 @@ class JanusRow:
     max_drawdown_pct: float  # over the daily equity closes, 0 or negative
 
 
-def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[JanusRow]]:
-    """The shared account's value, its unallocated part (owned by no slice) and one row per configured slice.
+def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
+    """The shared account's value, its unallocated part (owned by no slice) and one row per configured slice with its P&L.
 
-    The keys come from the first configured strategy's env file: every slice trades the same account.
+    The keys come from the first configured strategy's env file: every slice trades the same account. The caller
+    checks that the mode's Janus config lists a strategy. Each slice's P&L comes back with its row, so the page draws
+    its daily returns without fetching its closes again.
 
     Raises:
-        ConfigurationError: When the mode has no strategy in its Janus config, or that env file is missing.
+        ConfigurationError: When that env file is missing.
     """
     budgets = janus_budgets(mode, project_root)
-    if not budgets:
-        raise ConfigurationError(f"No Janus config for {mode}")
     trading_creds, data_creds = account_reader.load_account_credentials(next(iter(budgets)), mode, project_root / "env")
     trading = cast(account_reader.AccountTradingClient, build_trading_client(trading_creds))
     data = cast(account_reader.AccountDataClient, build_stock_data_client(data_creds))
     account_value = float(cast(dict[str, Any], trading.get("/account"))["portfolio_value"])
-    rows = []
+    slices = []
     for strategy, budget in budgets.items():
         pnl, cash_flow = _slice_pnl(strategy, mode, project_root, data, today)
         value = budget + pnl.realized_total + pnl.unrealized_now
         drawdown = _max_drawdown_pct(budget, list(slice_equity_closes(budget, pnl).values()))
-        rows.append(JanusRow(strategy, budget, round(value, 2), round(budget + cash_flow, 2), round((value / budget - 1) * 100, 2), drawdown))
-    return account_value, round(account_value - sum(row.value for row in rows), 2), rows
+        row = JanusRow(strategy, budget, round(value, 2), round(budget + cash_flow, 2), round((value / budget - 1) * 100, 2), drawdown)
+        slices.append((row, pnl))
+    return account_value, round(account_value - sum(row.value for row, _ in slices), 2), slices
