@@ -342,6 +342,14 @@ class JanusBroker(Broker):
                 if extra > free:
                     raise self._refused(order, f"raising the limit to ${limit_price} costs ${extra} more but the slice has ${free} free.")
             replacement = self.real.modify_order(order, limit_price=limit_price, stop_price=stop_price)
+            # The old row closes for good: book any fill that reached the broker before the replace but not yet the tracker.
+            final = self.real.pull_order(order.identifier)
+            if final is not None:
+                price = _fill_price(final)
+                if final.filled_quantity > 0 and price is None:
+                    logger.warning("Janus: replaced order %s shows %s filled shares but no fill price; kept its synced fill.", final.identifier, final.filled_quantity)
+                else:
+                    self.ledger.update_order(order.identifier, final.status, final.filled_quantity, price, self.clock.now())
             self.ledger.replace_order(order.identifier, replacement, self.clock.now())
         return replacement
 

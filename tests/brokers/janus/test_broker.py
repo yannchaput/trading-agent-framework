@@ -241,6 +241,38 @@ def test_modify_moves_the_ledger_row_to_the_replacement(broker: JanusBroker, rea
     assert (row.identifier, row.limit_price) == (replacement.identifier, Decimal(99))
 
 
+def test_modify_books_a_fill_that_landed_just_before_the_replace(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, config: Path) -> None:
+    _write_config(config, {"bull_bear": 10000, "other": 1000})
+    order = broker.submit_order(_buy(100, limit=50))
+    real.tracker.process_trade_event(order, OrderEvent.PARTIALLY_FILLED, price=Decimal(50), filled_quantity=Decimal(40))
+    assert broker.get_account().cash == Decimal(8000)
+    # 20 more shares filled at the broker before the replace; their event has not reached the tracker.
+    real.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.PARTIAL_FILL, filled_quantity=Decimal(60), avg_fill_price=Decimal(50))
+
+    broker.modify_order(order, limit_price=Decimal(49))
+
+    assert ledger.cash_flow("bull_bear") == Decimal(-3000)
+
+
+def test_modify_keeps_the_synced_fill_when_the_old_order_cannot_be_read(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
+    order = broker.submit_order(_buy(5, limit=100))
+    real.tracker.process_trade_event(order, OrderEvent.PARTIALLY_FILLED, price=Decimal(100), filled_quantity=Decimal(2))
+
+    broker.modify_order(order, limit_price=Decimal(99))
+
+    assert ledger.cash_flow("bull_bear") == Decimal(-200)
+
+
+def test_modify_keeps_the_synced_fill_when_the_old_order_has_no_fill_price(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, caplog: pytest.LogCaptureFixture) -> None:
+    order = broker.submit_order(_buy(5, limit=100))
+    real.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.PARTIAL_FILL, filled_quantity=Decimal(3))
+
+    broker.modify_order(order, limit_price=Decimal(99))
+
+    assert ledger.cash_flow("bull_bear") == Decimal(0)
+    assert "no fill price" in caplog.text
+
+
 def test_close_position_sells_only_the_slice_shares(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger) -> None:
     real.positions = [Position("bull_bear", AAPL, Decimal(50), PositionSide.LONG)]
     _hold(ledger, "bull_bear", "AAPL", 2)
