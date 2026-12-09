@@ -127,8 +127,20 @@ class JanusBroker(Broker):
         self.config = config
         self.fetch_dividends = fetch_dividends
         self._dividend_day: date | None = None
+        self._verified_budget = self._budget()  # `supervise` checked that the budgets fit the account
 
     # --- the slice ---------------------------------------------------------------------
+
+    def _budgets(self) -> dict[str, Decimal]:
+        """Every strategy's budget, read from the config now.
+
+        Raises:
+            JanusRefusedError: The config is unreadable.
+        """
+        try:
+            return load_budgets(self.config)
+        except ConfigurationError as exc:
+            raise JanusRefusedError(f"Janus refused: {exc}") from exc
 
     def _budget(self) -> Decimal:
         """This strategy's budget, read from the config now.
@@ -137,9 +149,7 @@ class JanusBroker(Broker):
             JanusRefusedError: The config is unreadable or no longer lists this strategy.
         """
         try:
-            return load_budgets(self.config)[self.strategy_name]
-        except ConfigurationError as exc:
-            raise JanusRefusedError(f"Janus refused: {exc}") from exc
+            return self._budgets()[self.strategy_name]
         except KeyError as exc:
             raise JanusRefusedError(f"Janus refused: strategy {self.strategy_name!r} is not in the Janus config {self.config}.") from exc
 
@@ -284,9 +294,19 @@ class JanusBroker(Broker):
             raise self._refused(order, f"the slice holds {held} shares, {open_sells} of them already in open sells.")
 
     def _check_buy(self, order: Order) -> None:
-        """Refuse a buy above the slice's cash after its open buys, then above the account's buying power."""
+        """Refuse a buy above the slice's cash after its open buys, then above the account's buying power.
+
+        A budget changed since it was last verified is first checked to fit in the account with the others.
+        """
         cost = self._buy_cost(order)
-        cash = self._budget() + self.ledger.cash_flow(self.strategy_name)
+        budget = self._budget()
+        if budget != self._verified_budget:
+            # A budget edited at runtime must still fit in the account, as `supervise` checks at startup.
+            short = -unallocated(self.real, self.ledger, self._budgets())
+            if short > 0:
+                raise self._refused(order, f"its budget in the Janus config {self.config} is now ${budget} and the budgets exceed the account by ${short}.")
+            self._verified_budget = budget
+        cash = budget + self.ledger.cash_flow(self.strategy_name)
         open_buys = self._open_buys_value()
         if cost > cash - open_buys:
             raise self._refused(order, f"it costs ${cost} but the slice has ${cash - open_buys} (cash ${cash} minus ${open_buys} held by open buys).")

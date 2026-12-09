@@ -365,6 +365,21 @@ def test_budget_raise_takes_effect_without_restart(broker: JanusBroker, config: 
     broker.submit_order(_buy(11, limit=100))
 
 
+def test_budget_raised_beyond_the_account_is_refused(real: FakeBroker, ledger: JanusLedger, config: Path, dividends: Dividends) -> None:
+    real.account = AccountBalances(cash=Decimal(10000), portfolio_value=Decimal(10000), buying_power=Decimal(10000))
+    _write_config(config, {"bull_bear": 5000, "other": 3000})
+    broker = JanusBroker(real, ledger, config, dividends)
+
+    _write_config(config, {"bull_bear": 50000, "other": 3000})
+    with pytest.raises(JanusRefusedError, match=str(config)):
+        broker.submit_order(_buy(1, limit=100))
+    assert real.submitted == []
+
+    _write_config(config, {"bull_bear": 6000, "other": 3000})
+    broker.submit_order(_buy(1, limit=100))
+    assert len(real.submitted) == 1
+
+
 def test_dividends_booked_once_per_session_by_shares(broker: JanusBroker, ledger: JanusLedger, clock: FakeClock, dividends: Dividends) -> None:
     _hold(ledger, "bull_bear", "AAPL", 2)
     _hold(ledger, "other", "AAPL", 1)
