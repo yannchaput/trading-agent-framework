@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from trading_agent_framework.brokers.janus import ledger as ledger_module
+from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.enums import OrderSide, OrderStatus
+from trading_agent_framework.entities.order import Order
+from trading_agent_framework.utils.errors import BrokerError
+
+NOW = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+
+
+def _order(identifier: str, side: OrderSide, quantity: str) -> Order:
+    return Order(strategy_name="a", asset=Asset("AAPL"), side=side, quantity=Decimal(quantity), identifier=identifier)
+
+
+def _filled(ledger: JanusLedger, identifier: str, side: OrderSide, quantity: str, price: str) -> None:
+    ledger.record_order("a", _order(identifier, side, quantity), NOW)
+    ledger.update_order(identifier, OrderStatus.FILL, Decimal(quantity), Decimal(price), NOW)
+
+
+@pytest.fixture
+def ledger(tmp_path: Path) -> Iterator[JanusLedger]:
+    ledger = JanusLedger(tmp_path / "sub" / "ledger.db")
+    yield ledger
+    ledger.close()
+
+
+def test_holdings_and_cash_flow_replay_fills(ledger: JanusLedger) -> None:
+    _filled(ledger, "o1", OrderSide.BUY, "10", "100")
+    _filled(ledger, "o2", OrderSide.BUY, "10", "110")
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(20), Decimal("105"))}
+
+    _filled(ledger, "o3", OrderSide.SELL, "5", "120")
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(15), Decimal("105"))}
+    assert ledger.cash_flow("a") == Decimal("-1500")
+    assert [o.identifier for o in ledger.filled_orders("a")] == ["o1", "o2", "o3"]
+    assert ledger.strategies() == ["a"]
+
+
+def test_sold_out_symbol_is_dropped(ledger: JanusLedger) -> None:
+    _filled(ledger, "o1", OrderSide.BUY, "10", "100")
+    _filled(ledger, "o2", OrderSide.SELL, "10", "90")
+
+    assert ledger.holdings("a") == {}
+    assert ledger.cash_flow("a") == Decimal("-100")
+
+
+def test_partial_fill_counts_only_the_filled_part(ledger: JanusLedger) -> None:
+    ledger.record_order("a", _order("o1", OrderSide.BUY, "10"), NOW)
+    ledger.update_order("o1", OrderStatus.PARTIAL_FILL, Decimal(4), Decimal(50), NOW)
+
+    assert ledger.cash_flow("a") == Decimal("-200")
+    [row] = ledger.open_orders("a")
+    assert row.filled_quantity == Decimal(4)
+    assert row.filled_at == NOW
+
+
+def test_update_without_new_fill_keeps_filled_at(ledger: JanusLedger) -> None:
+    later = datetime(2026, 12, 10, tzinfo=UTC)
+    ledger.record_order("a", _order("o1", OrderSide.BUY, "10"), NOW)
+    ledger.update_order("o1", OrderStatus.PARTIAL_FILL, Decimal(4), Decimal(50), NOW)
+    ledger.update_order("o1", OrderStatus.CANCELED, Decimal(4), Decimal(50), later)
+
+    [row] = ledger.filled_orders("a")
+    assert row.status == "canceled"
+    assert row.filled_at == NOW
+
+
+def test_open_orders_excludes_final_and_replaced(ledger: JanusLedger) -> None:
+    for identifier in ("open", "fill", "canceled", "expired", "error", "replaced"):
+        ledger.record_order("a", _order(identifier, OrderSide.BUY, "1"), NOW)
+    ledger.record_order("b", _order("other", OrderSide.BUY, "1"), NOW)
+    ledger.update_order("fill", OrderStatus.FILL, Decimal(1), Decimal(1), NOW)
+    ledger.update_order("canceled", OrderStatus.CANCELED, Decimal(0), None, NOW)
+    ledger.update_order("expired", OrderStatus.EXPIRED, Decimal(0), None, NOW)
+    ledger.update_order("error", OrderStatus.ERROR, Decimal(0), None, NOW)
+    ledger.replace_order("replaced", _order("new", OrderSide.BUY, "1"), NOW)
+
+    assert sorted(o.identifier for o in ledger.open_orders("a")) == ["new", "open"]
+    assert sorted(o.identifier for o in ledger.open_orders()) == ["new", "open", "other"]
+
+
+def test_replace_order_keeps_strategy_and_closes_old_row(ledger: JanusLedger) -> None:
+    ledger.record_order("b", _order("old", OrderSide.BUY, "1"), NOW)
+    new = _order("new", OrderSide.BUY, "2")
+    new.limit_price = Decimal("9.5")
+
+    ledger.replace_order("old", new, NOW)
+
+    [row] = ledger.open_orders()
+    assert (row.identifier, row.strategy, row.quantity, row.limit_price) == ("new", "b", Decimal(2), Decimal("9.5"))
+    assert row.created_at == NOW
+
+
+def test_record_dividend_splits_pro_rata_and_ignores_duplicates(ledger: JanusLedger) -> None:
+    day = date(2026, 12, 1)
+    assert ledger.last_dividend_day() is None
+
+    ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)})
+    ledger.record_dividend("div1", "AAPL", day, Decimal(30), {"a": Decimal(10), "b": Decimal(20)})
+
+    assert ledger.dividends("a") == [(day, Decimal(10))]
+    assert ledger.dividends("b") == [(day, Decimal(20))]
+    assert ledger.cash_flow("a") == Decimal(10)
+    assert ledger.last_dividend_day() == day
+
+
+def test_record_dividend_with_no_holders_inserts_nothing(ledger: JanusLedger) -> None:
+    ledger.record_dividend("div1", "AAPL", date(2026, 12, 1), Decimal(30), {})
+
+    assert ledger.last_dividend_day() is None
+
+
+def test_write_lock_rolls_back_on_error(ledger: JanusLedger) -> None:
+    with pytest.raises(RuntimeError), ledger.write_lock():
+        ledger.record_order("a", _order("o1", OrderSide.BUY, "1"), NOW)
+        raise RuntimeError("boom")
+
+    assert ledger.open_orders() == []
+
+
+def test_two_ledgers_on_one_file_serialize_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "ledger.db"
+    ledger_a = JanusLedger(path)
+    monkeypatch.setattr(ledger_module, "BUSY_TIMEOUT_MS", 100)
+    ledger_b = JanusLedger(path)
+
+    with ledger_a.write_lock():
+        ledger_a.record_order("a", _order("o1", OrderSide.BUY, "1"), NOW)
+        with pytest.raises(BrokerError, match="locked"), ledger_b.write_lock():
+            pass
+
+    assert [o.identifier for o in ledger_b.open_orders()] == ["o1"]
+    ledger_a.close()
+    ledger_b.close()
+
+
+def test_sqlite_errors_become_broker_errors(ledger: JanusLedger) -> None:
+    ledger.record_order("a", _order("o1", OrderSide.BUY, "1"), NOW)
+
+    with pytest.raises(BrokerError):
+        ledger.record_order("a", _order("o1", OrderSide.BUY, "1"), NOW)
