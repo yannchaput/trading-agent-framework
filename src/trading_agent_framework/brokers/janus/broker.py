@@ -144,7 +144,7 @@ class JanusBroker(Broker):
             raise JanusRefusedError(f"Janus refused: strategy {self.strategy_name!r} is not in the Janus config {self.config}.") from exc
 
     def _sync_fills_locked(self) -> None:
-        """Copy this strategy's fills into the ledger and book new dividends; the caller holds `write_lock()`.
+        """Copy this strategy's fills into the ledger; the caller holds `write_lock()`.
 
         Raises:
             BrokerError: An order is filled but carries no fill price (booking it would corrupt the slice).
@@ -159,18 +159,41 @@ class JanusBroker(Broker):
             if (order.status.value, order.filled_quantity, price) != (row.status, row.filled_quantity, row.avg_fill_price):
                 self.ledger.update_order(row.identifier, order.status, order.filled_quantity, price, self.clock.now())
 
+    def _sync(self) -> None:
+        """Sync fills and, once a day, book new dividends; the dividend reads run before the write lock.
+
+        Network calls stay outside the lock, which every process's orders wait on. A failed read is logged
+        and retried at the next call: a dividend must never block an order.
+
+        Raises:
+            BrokerError: See `_sync_fills_locked`.
+        """
         today = self.clock.now().date()
-        if self._dividend_day == today:
-            return
+        fetched = self._fetch_dividends() if self._dividend_day != today else None
+        with self.ledger.write_lock():
+            self._sync_fills_locked()
+            if fetched is not None:
+                self._book_dividends_locked(*fetched)
+        if fetched is not None:
+            self._dividend_day = today
+
+    def _fetch_dividends(self) -> tuple[list[DividendActivity], dict[str, Decimal]] | None:
+        """New dividend activities and the account's shares per symbol; None when there is nothing to read or the read failed."""
         # From the day before the last booked one: a dividend posted after that day was booked is still read
         # (INSERT OR IGNORE dedupes). Before any, from the ledger's first order: older ones belong to no slice.
         start = self.ledger.last_dividend_day() or self.ledger.first_order_day()
         if start is None:
-            return
-        activities = self.fetch_dividends(start - timedelta(days=1))
-        account_shares = {}
-        if activities:
-            account_shares = {position.asset.symbol: position.quantity for position in self.real.pull_positions()}
+            return None
+        try:
+            activities = self.fetch_dividends(start - timedelta(days=1))
+            account_shares = {position.asset.symbol: position.quantity for position in self.real.pull_positions()} if activities else {}
+        except BrokerError as exc:
+            logger.warning("Janus: dividends not booked, retried at the next call: %s", exc)
+            return None
+        return activities, account_shares
+
+    def _book_dividends_locked(self, activities: list[DividendActivity], account_shares: dict[str, Decimal]) -> None:
+        """Split each dividend between the slices by their shares; the caller holds `write_lock()`."""
         for activity in activities:
             shares = {}
             for strategy in self.ledger.strategies():
@@ -182,12 +205,10 @@ class JanusBroker(Broker):
             # Split over the account's whole position: shares no slice owns keep their part unallocated.
             total = max(account_shares.get(activity.symbol, Decimal(0)), sum(shares.values(), Decimal(0)))
             self.ledger.record_dividend(activity.activity_id, activity.symbol, activity.day, activity.amount, shares, total_shares=total)
-        self._dividend_day = today
 
     def _synced_holdings(self) -> dict[str, Holding]:
-        """Sync fills (in their own write lock), then return this slice's holdings."""
-        with self.ledger.write_lock():
-            self._sync_fills_locked()
+        """Sync fills and dividends, then return this slice's holdings."""
+        self._sync()
         return self.ledger.holdings(self.strategy_name)
 
     def get_account(self) -> AccountBalances:
@@ -233,8 +254,9 @@ class JanusBroker(Broker):
                 or it is a notional sell, or the config no longer lists this strategy.
             BrokerError: The real broker failed to send it.
         """
+        self._sync()
         with self.ledger.write_lock():
-            self._sync_fills_locked()
+            self._sync_fills_locked()  # again: a fill may have landed since
             if order.side == OrderSide.SELL:
                 self._check_sell(order)
             else:
@@ -310,8 +332,9 @@ class JanusBroker(Broker):
         Raises:
             JanusRefusedError: A buy's higher limit costs more than the slice's free cash (cash minus open buys).
         """
+        self._sync()
         with self.ledger.write_lock():
-            self._sync_fills_locked()
+            self._sync_fills_locked()  # again: a fill may have landed since
             old_limit = order.limit_price
             if order.side == OrderSide.BUY and limit_price is not None and old_limit is not None and limit_price > old_limit:
                 extra = ((order.quantity or Decimal(0)) - order.filled_quantity) * (limit_price - old_limit)

@@ -414,6 +414,34 @@ def test_no_dividend_fetch_before_the_first_order(broker: JanusBroker, dividends
     assert dividends.calls == []
 
 
+def test_a_failed_dividend_fetch_blocks_no_order_and_is_retried(real: FakeBroker, ledger: JanusLedger, config: Path) -> None:
+    calls = []
+
+    def failing(after: date) -> list[DividendActivity]:
+        calls.append(after)
+        raise BrokerError("activities timed out")
+
+    broker = JanusBroker(real, ledger, config, failing)
+    _hold(ledger, "bull_bear", "AAPL", 2)
+
+    assert broker.submit_order(_sell(1)) in real.submitted
+    assert broker.get_account().cash == Decimal(800)
+    assert len(calls) == 2  # not marked done: every call tries again
+
+
+def test_dividends_are_fetched_outside_the_ledger_lock(real: FakeBroker, ledger: JanusLedger, config: Path) -> None:
+    in_transaction = []
+
+    def fetch(after: date) -> list[DividendActivity]:
+        in_transaction.append(ledger._conn.in_transaction)
+        return []
+
+    _hold(ledger, "bull_bear", "AAPL", 2)
+    JanusBroker(real, ledger, config, fetch).submit_order(_sell(1))
+
+    assert in_transaction == [False]
+
+
 def test_unallocated(real: FakeBroker, ledger: JanusLedger) -> None:
     real.account = AccountBalances(cash=Decimal(2500), portfolio_value=Decimal(2500), buying_power=Decimal(2500))
 
