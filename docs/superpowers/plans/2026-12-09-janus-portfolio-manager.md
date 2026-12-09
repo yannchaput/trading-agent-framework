@@ -73,13 +73,13 @@
   - `test_replace_order_keeps_strategy_and_closes_old_row`.
   - `test_record_dividend_splits_pro_rata_and_ignores_duplicates`: `$30` over `{"a": 10, "b": 20}` gives `a: 10`, `b: 20`. Recording the same id again changes nothing. `last_dividend_day()` returns the day.
   - `test_write_lock_rolls_back_on_error`: an order recorded inside a `write_lock()` that then raises leaves no row.
-  - `test_two_ledgers_on_one_file_serialize_writes`: ledger A takes `write_lock()` and records an order without committing yet. Ledger B, with `busy_timeout` patched to 100 ms, raises `sqlite3.OperationalError` ("locked") on its own `write_lock()`. After A commits, B's `open_orders()` sees A's row.
+  - `test_two_ledgers_on_one_file_serialize_writes`: ledger A takes `write_lock()` and records an order without committing yet. Ledger B, with `BUSY_TIMEOUT_MS` patched to 100, raises `BrokerError` ("locked") on its own `write_lock()`. After A commits, B's `open_orders()` sees A's row.
 - [ ] **Step 2: Run the tests to make sure they fail.** Run `uv run pytest tests/brokers/janus -q`. Expected: FAIL with an `ImportError`.
 - [ ] **Step 3: Implement `config.py`, `ledger.py`, `JanusRefusedError`.**
   - Tables: `orders` (PK `identifier`), `dividends` (PK `activity_id`, `symbol`, `day`, `amount`), `dividend_shares` (`activity_id`, `strategy`, `amount`).
   - Statuses are stored as `OrderStatus.value`.
   - `busy_timeout` is a module constant `BUSY_TIMEOUT_MS = 60_000` so the test can patch it.
-  - Wrap `sqlite3.Error` in `BrokerError`, except inside `write_lock` where the lock wait error is re-raised as `BrokerError("Janus ledger is locked: ...")`. Adjust that test to expect `BrokerError`.
+  - Wrap `sqlite3.Error` in `BrokerError`; a lock wait that times out becomes `BrokerError("Janus ledger is locked: ...")`.
 - [ ] **Step 4: Run the tests to make sure they pass.** Run `uv run pytest tests/brokers/janus -q`. Expected: all pass.
 - [ ] **Step 5: Commit.** `feat(janus): budget config and SQLite ledger`.
 
