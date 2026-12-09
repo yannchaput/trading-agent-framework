@@ -1,0 +1,389 @@
+"""`JanusBroker`: one strategy's slice of an account shared with other strategy processes.
+
+It wraps the real broker. Reads (`get_account`, `pull_positions`) return only the slice the Janus ledger books
+for this strategy; every order is checked against that slice and the real account inside the ledger's write
+lock, then sent through the real broker and booked. Fills are copied from the shared tracker into the ledger
+before each read and order (pull model, strategy thread only).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import ClassVar
+
+from trading_agent_framework.brokers.base import Broker
+from trading_agent_framework.brokers.janus.config import load_budgets
+from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
+from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.entities.account import AccountBalances, DividendActivity
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.bars import Bars
+from trading_agent_framework.entities.enums import OrderSide, PositionSide
+from trading_agent_framework.entities.order import Order
+from trading_agent_framework.entities.position import Position
+from trading_agent_framework.entities.quote import Quote
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, JanusRefusedError
+
+logger = logging.getLogger(__name__)
+
+DividendFetcher = Callable[[date | None], list[DividendActivity]]
+"""Returns the account's dividend activities paid strictly after the given day; `None` means all of them."""
+
+
+def slice_balances(
+    cash_flow: Decimal,
+    budget: Decimal,
+    holdings: dict[str, Holding],
+    prices: Mapping[str, Decimal | None],
+) -> AccountBalances:
+    """A slice as an account: its budget plus its cash flow, and its shares at the last price.
+
+    Args:
+        cash_flow: The slice's sell proceeds and dividends minus its buy costs (`JanusLedger.cash_flow`).
+        budget: The slice's budget from the Janus config.
+        holdings: The slice's shares per symbol (`JanusLedger.holdings`).
+        prices: Last price per symbol; a missing or None price values the shares at their average cost.
+
+    Returns:
+        The slice's balances; `buying_power` is its cash (no margin per slice).
+    """
+    cash = budget + cash_flow
+    shares = sum((h.quantity * (prices.get(symbol) or h.average_cost) for symbol, h in holdings.items()), Decimal(0))
+    return AccountBalances(cash=cash, portfolio_value=cash + shares, buying_power=cash)
+
+
+def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> Decimal:
+    """The real account's value that no configured slice owns; negative means the budgets do not fit.
+
+    Args:
+        real: The real broker of the shared account.
+        ledger: The Janus ledger.
+        budgets: Strategy -> budget, from the Janus config.
+
+    Returns:
+        `real.get_account().portfolio_value` minus every configured slice's `portfolio_value`.
+    """
+    account_value = real.get_account().portfolio_value
+    holdings = {name: ledger.holdings(name) for name in budgets}
+    prices = _last_prices(real, {symbol for held in holdings.values() for symbol in held})
+    slices = sum(
+        (slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()),
+        Decimal(0),
+    )
+    return account_value - slices
+
+
+def _last_prices(real: Broker, symbols: Iterable[str]) -> dict[str, Decimal | None]:
+    """Last price per symbol from the real broker; no request when there is no symbol."""
+    assets = [Asset(symbol) for symbol in sorted(symbols)]
+    if not assets:
+        return {}
+    return {asset.symbol: price for asset, price in real.get_last_prices(assets).items()}
+
+
+def _fill_price(order: Order) -> Decimal | None:
+    """The broker's average fill price, else the average of the fills the tracker recorded."""
+    if order.avg_fill_price is not None or not order.transactions:
+        return order.avg_fill_price
+    filled = sum((t.quantity for t in order.transactions), Decimal(0))
+    return sum((t.quantity * t.price for t in order.transactions), Decimal(0)) / filled
+
+
+class JanusBroker(Broker):
+    """The real broker seen through one strategy's slice of a shared account.
+
+    It shares the real broker's tracker, so the executor's listener and `Strategy.spendable_cash` see the real
+    orders. It owns no connection: the caller closes the ledger.
+    """
+
+    name: ClassVar[str] = "janus"
+
+    def __init__(self, real: Broker, ledger: JanusLedger, config: Path, fetch_dividends: DividendFetcher) -> None:
+        """Wrap `real` for its strategy.
+
+        Args:
+            real: The real broker (its `strategy_name` names the slice).
+            ledger: The Janus ledger shared by every strategy process of the account.
+            config: The Janus config file, re-read at each order so a budget change needs no restart.
+            fetch_dividends: Reads the account's dividend activities (see `DividendFetcher`).
+        """
+        super().__init__(real.strategy_name, real.tracker, clock=real.clock, is_paper=real.is_paper)
+        self.real = real
+        self.ledger = ledger
+        self.config = config
+        self.fetch_dividends = fetch_dividends
+        self._dividend_day: date | None = None
+
+    # --- the slice ---------------------------------------------------------------------
+
+    def _budget(self) -> Decimal:
+        """This strategy's budget, read from the config now.
+
+        Raises:
+            JanusRefusedError: The config is unreadable or no longer lists this strategy.
+        """
+        try:
+            return load_budgets(self.config)[self.strategy_name]
+        except ConfigurationError as exc:
+            raise JanusRefusedError(f"Janus refused: {exc}") from exc
+        except KeyError as exc:
+            raise JanusRefusedError(f"Janus refused: strategy {self.strategy_name!r} is not in the Janus config {self.config}.") from exc
+
+    def _sync_fills_locked(self) -> None:
+        """Copy this strategy's fills into the ledger and book new dividends; the caller holds `write_lock()`.
+
+        Raises:
+            BrokerError: An order is filled but carries no fill price (booking it would corrupt the slice).
+        """
+        for row in self.ledger.open_orders(self.strategy_name):
+            order = self.tracker.get_tracked_order(row.identifier) or self.real.pull_order(row.identifier)
+            if order is None:
+                continue
+            price = _fill_price(order)
+            if order.filled_quantity > 0 and price is None:
+                raise BrokerError(f"Janus: order {order.identifier} ({order.asset.symbol}) has filled shares but no fill price.")
+            if (order.status.value, order.filled_quantity, price) != (row.status, row.filled_quantity, row.avg_fill_price):
+                self.ledger.update_order(row.identifier, order.status, order.filled_quantity, price, self.clock.now())
+
+        today = self.clock.now().date()
+        if self._dividend_day == today:
+            return
+        for activity in self.fetch_dividends(self.ledger.last_dividend_day()):
+            shares = {}
+            for strategy in self.ledger.strategies():
+                holding = self.ledger.holdings(strategy).get(activity.symbol)
+                if holding is not None:
+                    shares[strategy] = holding.quantity
+            self.ledger.record_dividend(activity.activity_id, activity.symbol, activity.day, activity.amount, shares)
+        self._dividend_day = today
+
+    def _synced_holdings(self) -> dict[str, Holding]:
+        """Sync fills (in their own write lock), then return this slice's holdings."""
+        with self.ledger.write_lock():
+            self._sync_fills_locked()
+        return self.ledger.holdings(self.strategy_name)
+
+    def get_account(self) -> AccountBalances:
+        """This strategy's slice as an account (see `slice_balances`), after syncing fills.
+
+        Raises:
+            JanusRefusedError: The config no longer gives this strategy a budget.
+        """
+        holdings = self._synced_holdings()
+        cash_flow = self.ledger.cash_flow(self.strategy_name)
+        return slice_balances(cash_flow, self._budget(), holdings, _last_prices(self.real, holdings))
+
+    def pull_positions(self) -> list[Position]:
+        """This slice's shares only (never the account's), priced at the last price when known."""
+        holdings = self._synced_holdings()
+        prices = _last_prices(self.real, holdings)
+        positions = []
+        for symbol, holding in holdings.items():
+            price = prices.get(symbol)
+            positions.append(
+                Position(
+                    strategy_name=self.strategy_name,
+                    asset=Asset(symbol),
+                    quantity=holding.quantity,
+                    side=PositionSide.LONG,
+                    avg_fill_price=holding.average_cost,
+                    current_price=price,
+                    market_value=None if price is None else holding.quantity * price,
+                )
+            )
+        return positions
+
+    # --- orders ------------------------------------------------------------------------
+
+    def submit_order(self, order: Order) -> Order:
+        """Check `order` against the slice and the account, send it through the real broker, book it.
+
+        The check, the send and the booking run inside one ledger write lock, so two strategy processes
+        cannot both spend the same money. A broker error books nothing.
+
+        Raises:
+            JanusRefusedError: The order does not fit the slice (cash or shares) or the account's buying power,
+                or it is a notional sell, or the config no longer lists this strategy.
+            BrokerError: The real broker failed to send it.
+        """
+        with self.ledger.write_lock():
+            self._sync_fills_locked()
+            if order.side == OrderSide.SELL:
+                self._check_sell(order)
+            else:
+                self._check_buy(order)
+            sent = self.real.submit_order(order)
+            self.ledger.record_order(self.strategy_name, sent, self.clock.now())
+        return sent
+
+    def _refused(self, order: Order, reason: str) -> JanusRefusedError:
+        """A refusal naming the order and the slice."""
+        size = f"${order.notional}" if order.quantity is None else str(order.quantity)
+        return JanusRefusedError(f"Janus refused {order.side.value.upper()} {size} {order.asset.symbol} for {self.strategy_name}: {reason}")
+
+    def _check_sell(self, order: Order) -> None:
+        """Refuse a sell above the slice's shares minus its open sells (stops included); no short sale."""
+        if order.quantity is None:
+            raise self._refused(order, "notional sells are not supported, sell a share quantity.")
+        holding = self.ledger.holdings(self.strategy_name).get(order.asset.symbol)
+        held = Decimal(0) if holding is None else holding.quantity
+        open_sells = sum(
+            ((row.quantity or Decimal(0)) - row.filled_quantity for row in self.ledger.open_orders(self.strategy_name) if row.side == OrderSide.SELL and row.symbol == order.asset.symbol),
+            Decimal(0),
+        )
+        if order.quantity > held - open_sells:
+            raise self._refused(order, f"the slice holds {held} shares, {open_sells} of them already in open sells.")
+
+    def _check_buy(self, order: Order) -> None:
+        """Refuse a buy above the slice's cash after its open buys, then above the account's buying power."""
+        cost = self._buy_cost(order)
+        cash = self._budget() + self.ledger.cash_flow(self.strategy_name)
+        open_buys = self._open_buys_value()
+        if cost > cash - open_buys:
+            raise self._refused(order, f"it costs ${cost} but the slice has ${cash - open_buys} (cash ${cash} minus ${open_buys} held by open buys).")
+        buying_power = self.real.get_account().buying_power
+        if cost > buying_power:
+            raise self._refused(order, f"it costs ${cost} but the shared account's buying power is ${buying_power}.")
+
+    def _buy_cost(self, order: Order) -> Decimal:
+        """A buy's cost: its notional, else its quantity at the limit, the stop limit or the last price."""
+        if order.quantity is None:
+            assert order.notional is not None  # an Order has exactly one of quantity and notional
+            return order.notional
+        price = order.limit_price or order.stop_limit_price or self.real.get_last_price(order.asset)
+        if price is None:
+            raise self._refused(order, "it has no limit price and the broker has no last price to cost it.")
+        return order.quantity * price
+
+    def _open_buys_value(self) -> Decimal:
+        """The unfilled value of this slice's open buys, at their limit price else the last price."""
+        total = Decimal(0)
+        for row in self.ledger.open_orders(self.strategy_name):
+            if row.side != OrderSide.BUY:
+                continue
+            if row.quantity is None:
+                assert row.notional is not None
+                total += row.notional - row.filled_quantity * (row.avg_fill_price or Decimal(0))
+                continue
+            price = row.limit_price or self.real.get_last_price(Asset(row.symbol))
+            if price is None:
+                raise JanusRefusedError(f"Janus refused a buy for {self.strategy_name}: no price to value its open buy {row.identifier} ({row.symbol}).")
+            total += (row.quantity - row.filled_quantity) * price
+        return total
+
+    def modify_order(
+        self,
+        order: Order,
+        *,
+        limit_price: Decimal | None = None,
+        stop_price: Decimal | None = None,
+    ) -> Order:
+        """Replace `order`'s prices at the real broker and move its ledger row to the replacement."""
+        with self.ledger.write_lock():
+            self._sync_fills_locked()
+            replacement = self.real.modify_order(order, limit_price=limit_price, stop_price=stop_price)
+            self.ledger.replace_order(order.identifier, replacement, self.clock.now())
+        return replacement
+
+    def close_position(self, asset: Asset, fraction: Decimal = Decimal(1)) -> Order | None:
+        """Sell `fraction` of the slice's shares of `asset` through `submit_order`; `None` when it holds none."""
+        holding = self._synced_holdings().get(asset.symbol)
+        if holding is None:
+            return None
+        sell = Order(strategy_name=self.strategy_name, asset=asset, side=OrderSide.SELL, quantity=holding.quantity * fraction)
+        return self.submit_order(sell)
+
+    def close_all_positions(self, cancel_orders: bool = True) -> list[Order]:
+        """Cancel this slice's open orders (by default), then sell each of its holdings.
+
+        A symbol whose shares are still reserved by an open sell (a cancel not yet confirmed) is skipped with a
+        warning: its sell is refused, and the next call sells it.
+        """
+        if cancel_orders:
+            for row in self.ledger.open_orders(self.strategy_name):
+                order = self.tracker.get_tracked_order(row.identifier) or self.real.pull_order(row.identifier)
+                if order is not None:
+                    self.real.cancel_order(order)
+        closed = []
+        for symbol in self._synced_holdings():
+            try:
+                sold = self.close_position(Asset(symbol))
+            except JanusRefusedError as exc:
+                logger.warning("close_all_positions skipped %s: %s", symbol, exc)
+                continue
+            if sold is not None:
+                closed.append(sold)
+        return closed
+
+    def _conform_order(self, order: Order) -> Order:
+        """Unreachable: `submit_order` is overridden."""
+        raise NotImplementedError("JanusBroker.submit_order sends through the real broker")
+
+    def _submit_order(self, order: Order) -> Order:
+        """Unreachable: `submit_order` is overridden."""
+        raise NotImplementedError("JanusBroker.submit_order sends through the real broker")
+
+    # --- forwarded to the real broker --------------------------------------------------
+
+    def cancel_order(self, order: Order) -> None:
+        """Cancel through the real broker; the ledger row closes when the cancel is synced."""
+        self.real.cancel_order(order)
+
+    def pull_order(self, identifier: str) -> Order | None:
+        """The real broker's order."""
+        return self.real.pull_order(identifier)
+
+    def pull_orders(self, limit: int = 100) -> list[Order]:
+        """The real broker's recent orders."""
+        return self.real.pull_orders(limit)
+
+    def sync_open_orders(self) -> list[Order]:
+        """The real broker adopts this strategy's open orders into the shared tracker."""
+        return self.real.sync_open_orders()
+
+    def refresh_order(self, order: Order) -> None:
+        """The real broker re-reads a tracked order's status."""
+        self.real.refresh_order(order)
+
+    def settle_unknown_orders(self) -> None:
+        """The real broker settles its uncertain submits."""
+        self.real.settle_unknown_orders()
+
+    def news_provider(self) -> NewsProvider | None:
+        """The real broker's news source."""
+        return self.real.news_provider()
+
+    def start_stream(self) -> None:
+        """Start the real broker's order stream."""
+        self.real.start_stream()
+
+    def stop_stream(self, timeout: float = 5.0) -> None:
+        """Stop the real broker's order stream."""
+        self.real.stop_stream(timeout)
+
+    def get_last_price(self, asset: Asset) -> Decimal | None:
+        """The real broker's last price."""
+        return self.real.get_last_price(asset)
+
+    def get_last_prices(self, assets: Sequence[Asset]) -> dict[Asset, Decimal | None]:
+        """The real broker's last prices."""
+        return self.real.get_last_prices(assets)
+
+    def get_quote(self, asset: Asset) -> Quote | None:
+        """The real broker's quote."""
+        return self.real.get_quote(asset)
+
+    def get_bars(
+        self,
+        assets: Sequence[Asset],
+        length: int,
+        timestep: str = "day",
+        *,
+        include_after_hours: bool = True,
+    ) -> dict[Asset, Bars]:
+        """The real broker's bars."""
+        return self.real.get_bars(assets, length, timestep, include_after_hours=include_after_hours)
