@@ -56,6 +56,22 @@ def slice_balances(
     return AccountBalances(cash=cash, portfolio_value=cash + shares, buying_power=cash)
 
 
+def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> dict[str, Decimal]:
+    """Every configured slice's `portfolio_value`, its shares at the real broker's last price.
+
+    Args:
+        real: The real broker of the shared account.
+        ledger: The Janus ledger.
+        budgets: Strategy -> budget, from the Janus config.
+
+    Returns:
+        Strategy -> slice value, in the order of `budgets`.
+    """
+    holdings = {name: ledger.holdings(name) for name in budgets}
+    prices = _last_prices(real, {symbol for held in holdings.values() for symbol in held})
+    return {name: slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()}
+
+
 def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> Decimal:
     """The real account's value that no configured slice owns; negative means the budgets do not fit.
 
@@ -68,13 +84,7 @@ def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) 
         `real.get_account().portfolio_value` minus every configured slice's `portfolio_value`.
     """
     account_value = real.get_account().portfolio_value
-    holdings = {name: ledger.holdings(name) for name in budgets}
-    prices = _last_prices(real, {symbol for held in holdings.values() for symbol in held})
-    slices = sum(
-        (slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()),
-        Decimal(0),
-    )
-    return account_value - slices
+    return account_value - sum(slice_values(real, ledger, budgets).values(), Decimal(0))
 
 
 def _last_prices(real: Broker, symbols: Iterable[str]) -> dict[str, Decimal | None]:

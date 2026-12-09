@@ -6,7 +6,7 @@ set -euo pipefail
 set -m
 
 SUBSCRIPT="run_trading_agent.sh"
-# One "<strategy> <mode>" pair per agent; read back with `read -r` below.
+# One "<strategy> <mode> [janus|standalone]" entry per agent (default standalone); read back with `read -r` below.
 STRATEGIES=("bull_bear live" "sector_pods live" "fallout_defensive_swing_leveraged paper" "sector_pods paper" "cross_momentum paper")
 
 # Timestamped line on stdout, so the interleaved output of parallel agents stays readable.
@@ -18,11 +18,11 @@ log() {
 # the launcher when an agent fails, so the other agents keep running.
 run_strategy() {
     local status=0
-    log "START $1 $2"
-    # Run the agent in a child bash, passing strategy ($1) and mode ($2). On failure, keep its
-    # exit code in `status` instead of letting `set -e` stop the launcher.
-    bash "./scripts/$SUBSCRIPT" "$1" "$2" || status=$?
-    log "END $1 $2 (exit code $status)"
+    log "START $1 $2 $3"
+    # Run the agent in a child bash, passing strategy ($1), mode ($2) and run mode ($3, as --janus or
+    # --standalone). On failure, keep its exit code in `status` instead of letting `set -e` stop the launcher.
+    bash "./scripts/$SUBSCRIPT" "$1" "$2" "--$3" || status=$?
+    log "END $1 $2 $3 (exit code $status)"
     return "$status"
 }
 
@@ -54,8 +54,9 @@ trap stop_all INT TERM
 # Start every strategy in the background. `< /dev/null` stops each agent from reading the
 # launcher's terminal input.
 for strategy in "${STRATEGIES[@]}"; do
-    read -r STRATEGY_NAME MODE <<< "$strategy"
-    run_strategy "$STRATEGY_NAME" "$MODE" < /dev/null &
+    read -r STRATEGY_NAME MODE RUN_MODE <<< "$strategy"
+    RUN_MODE=${RUN_MODE:-standalone}
+    run_strategy "$STRATEGY_NAME" "$MODE" "$RUN_MODE" < /dev/null &
     pids+=("$!")
 done
 

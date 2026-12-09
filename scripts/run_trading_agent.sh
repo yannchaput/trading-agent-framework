@@ -15,7 +15,7 @@ fi
 
 if [ $# -lt 2 ]; then
     echo "illegal number of parameters"
-    echo "Usage: <command> [strategy_name] [backtest|paper|live] [extra_args...]"
+    echo "Usage: <command> [strategy_name] [backtest|paper|live] [--janus|--standalone] [extra_args...]"
     exit 1
 
 fi
