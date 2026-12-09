@@ -114,6 +114,8 @@ def test_a_broken_janus_config_shows_its_error_and_keeps_the_standalone_strategi
     assert at.sidebar.selectbox[0].options == ["alpha", "beta"]
     assert calls == [("alpha", "paper")]
     assert len(at.error) == 1 and "Janus config" in at.error[0].value
+    assert ". Until it is fixed" in at.error[0].value
+    assert "a strategy run under Janus shows its whole account" in at.error[0].value
 
 
 def test_choosing_another_strategy_fetches_its_account(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

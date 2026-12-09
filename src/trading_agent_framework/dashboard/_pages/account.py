@@ -120,7 +120,7 @@ def page_account(mode: str) -> None:
     try:
         janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent)
     except ConfigurationError as exc:
-        st.error(f"{exc} Until it is fixed, every strategy here is read from its whole account.")
+        st.error(f"{str(exc).rstrip('.')}. Until it is fixed, only the DASHBOARD_DISPLAY strategies are listed, and a strategy run under Janus shows its whole account's P&L, not its slice.")
     strategies = account_reader.strategies_for_mode(mode, account_reader.default_env_dir())
     if not strategies:
         st.info(f"No strategy to show for {mode}: add DASHBOARD_DISPLAY=true to an env/.env.<strategy>.{mode} file with BROKER=alpaca or tastytrade.")
