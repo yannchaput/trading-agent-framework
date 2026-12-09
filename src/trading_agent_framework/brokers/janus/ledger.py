@@ -190,6 +190,11 @@ class JanusLedger:
                     self._conn.execute("ROLLBACK")
                 raise
 
+    def _require_write_lock(self, method: str) -> None:
+        """Refuse a multi-statement write outside `write_lock()`: a crash half way would leave it half booked."""
+        if not self._conn.in_transaction:
+            raise BrokerError(f"JanusLedger.{method} must run inside write_lock().")
+
     def record_order(self, strategy: str, order: Order, now: datetime) -> None:
         """Insert a newly sent order, booked to `strategy`.
 
@@ -234,8 +239,12 @@ class JanusLedger:
             filled_quantity: Total shares filled so far.
             avg_fill_price: Average price of those shares (None while nothing filled).
             now: Time of this update (from the strategy clock).
+
+        Raises:
+            BrokerError: If called outside `write_lock()` (it reads then writes).
         """
         with self._lock:
+            self._require_write_lock("update_order")
             rows = self._execute("SELECT filled_quantity FROM orders WHERE identifier = ?", (identifier,))
             grew = bool(rows) and filled_quantity > Decimal(rows[0][0])
             self._execute(
@@ -252,9 +261,10 @@ class JanusLedger:
             now: Creation time of the new row (from the strategy clock).
 
         Raises:
-            BrokerError: If the old order is not in the ledger.
+            BrokerError: If the old order is not in the ledger, or if called outside `write_lock()`.
         """
         with self._lock:
+            self._require_write_lock("replace_order")
             rows = self._execute("SELECT strategy FROM orders WHERE identifier = ?", (old_identifier,))
             if not rows:
                 raise BrokerError(f"Janus ledger has no order {old_identifier} to replace.")
@@ -298,9 +308,13 @@ class JanusLedger:
             if order.side == OrderSide.BUY:
                 quantities[order.symbol] = quantity + order.filled_quantity
                 costs[order.symbol] = cost + order.filled_quantity * _fill_price(order)
+            elif order.filled_quantity >= quantity:
+                # Fills replay by latest fill time, so a sell may come before the buy it closed: never go negative.
+                quantities[order.symbol] = Decimal(0)
+                costs[order.symbol] = Decimal(0)
             else:
                 quantities[order.symbol] = quantity - order.filled_quantity
-                costs[order.symbol] = cost - order.filled_quantity * cost / quantity if quantity else cost
+                costs[order.symbol] = cost - order.filled_quantity * cost / quantity
         return {symbol: Holding(quantity, costs[symbol] / quantity) for symbol, quantity in quantities.items() if quantity > 0}
 
     def record_dividend(self, activity_id: str, symbol: str, day: date, amount: Decimal, shares: dict[str, Decimal]) -> None:
@@ -314,11 +328,16 @@ class JanusLedger:
             day: The payment day.
             amount: The whole cash amount.
             shares: Strategy -> shares held in `symbol`; nothing is booked when empty.
+
+        Raises:
+            BrokerError: If called outside `write_lock()`: a crash between the two inserts would book the
+                dividend with no shares, and the retry would then be ignored forever.
         """
         held = sum(shares.values(), Decimal(0))
-        if held <= 0:
-            return
         with self._lock:
+            self._require_write_lock("record_dividend")
+            if held <= 0:
+                return
             self._execute(
                 "INSERT OR IGNORE INTO dividends (activity_id, symbol, day, amount) VALUES (?, ?, ?, ?)",
                 (activity_id, symbol, day.isoformat(), str(amount)),
