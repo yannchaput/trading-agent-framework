@@ -91,12 +91,12 @@ def _fill(real: FakeBroker, order: Order, price: int) -> None:
     real.tracker.process_trade_event(order, OrderEvent.FILLED, price=Decimal(price), filled_quantity=order.quantity)
 
 
-def _hold(ledger: JanusLedger, strategy: str, symbol: str, quantity: int, price: int = 100) -> None:
-    """Book a filled buy straight into the ledger."""
+def _hold(ledger: JanusLedger, strategy: str, symbol: str, quantity: int, price: int = 100, day: int = 8) -> None:
+    """Book a buy filled on 2026-12-`day` straight into the ledger."""
     order = Order(strategy_name=strategy, asset=Asset(symbol), side=OrderSide.BUY, quantity=Decimal(quantity))
-    ledger.record_order(strategy, order, et(2026, 12, 8, 10, 0))
+    ledger.record_order(strategy, order, et(2026, 12, day, 10, 0))
     with ledger.write_lock():
-        ledger.update_order(order.identifier, OrderStatus.FILL, Decimal(quantity), Decimal(price), et(2026, 12, 8, 10, 0))
+        ledger.update_order(order.identifier, OrderStatus.FILL, Decimal(quantity), Decimal(price), et(2026, 12, day, 10, 0))
 
 
 def test_get_account_is_the_slice(broker: JanusBroker, real: FakeBroker) -> None:
@@ -340,11 +340,11 @@ def test_dividends_booked_once_per_session_by_shares(broker: JanusBroker, ledger
 
     assert broker.get_account().cash == Decimal(802)
     broker.get_account()
-    assert dividends.calls == [None]
+    assert dividends.calls == [date(2026, 12, 7)]  # from the ledger's first order day (12-08)
 
     clock.advance(24 * 3600)
     broker.get_account()
-    assert dividends.calls == [None, date(2026, 12, 8)]  # the day before: a same-day dividend posted later is still read
+    assert dividends.calls == [date(2026, 12, 7), date(2026, 12, 8)]  # the day before: a same-day dividend posted later is still read
     assert ledger.dividends("other") == [(date(2026, 12, 9), Decimal(1))]
 
 
@@ -369,6 +369,49 @@ def test_dividend_posted_later_on_a_booked_day_is_booked(broker: JanusBroker, le
     broker.get_account()
 
     assert ledger.dividends("bull_bear") == [(date(2026, 12, 9), Decimal(2)), (date(2026, 12, 9), Decimal(4))]
+
+
+def test_dividends_paid_before_janus_are_not_given_to_a_later_buyer(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, clock: FakeClock, dividends: Dividends) -> None:
+    spy = Asset("SPY")
+    real.last_prices["SPY"] = Decimal(10)
+    real.positions = [Position("bull_bear", spy, Decimal(50), PositionSide.LONG)]
+    dividends.activities = [DividendActivity("div-old", "SPY", date(2025, 6, 30), Decimal(480))]
+    _fill(real, broker.submit_order(_buy(50, asset=spy)), 10)
+
+    clock.advance(24 * 3600)
+    broker.get_account()
+
+    assert ledger.dividends("bull_bear") == []
+    assert None not in dividends.calls
+    assert dividends.calls[-1] == date(2026, 12, 8)  # from the ledger's first order day (12-09)
+
+
+def test_a_dividend_dated_before_a_strategy_first_fill_gives_it_nothing(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, dividends: Dividends) -> None:
+    _hold(ledger, "other", "MSFT", 1)  # an older order: the fetch starts on 12-08
+    real.positions = [Position("bull_bear", AAPL, Decimal(2), PositionSide.LONG)]
+    dividends.activities = [DividendActivity("div-1", "AAPL", date(2026, 12, 8), Decimal(2))]
+    _hold(ledger, "bull_bear", "AAPL", 2, day=9)
+
+    broker.get_account()
+
+    assert ledger.dividends("bull_bear") == []
+
+
+def test_a_dividend_dated_after_the_first_fill_is_split(broker: JanusBroker, real: FakeBroker, ledger: JanusLedger, clock: FakeClock, dividends: Dividends) -> None:
+    real.positions = [Position("bull_bear", AAPL, Decimal(4), PositionSide.LONG)]
+    _fill(real, broker.submit_order(_buy(2)), 100)
+    dividends.activities = [DividendActivity("div-1", "AAPL", date(2026, 12, 10), Decimal(4))]
+
+    clock.advance(24 * 3600)
+    broker.get_account()
+
+    assert ledger.dividends("bull_bear") == [(date(2026, 12, 10), Decimal(2))]
+
+
+def test_no_dividend_fetch_before_the_first_order(broker: JanusBroker, dividends: Dividends) -> None:
+    broker.get_account()
+
+    assert dividends.calls == []
 
 
 def test_unallocated(real: FakeBroker, ledger: JanusLedger) -> None:

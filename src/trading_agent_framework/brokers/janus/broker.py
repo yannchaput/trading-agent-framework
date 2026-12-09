@@ -30,8 +30,8 @@ from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 
 logger = logging.getLogger(__name__)
 
-DividendFetcher = Callable[[date | None], list[DividendActivity]]
-"""Returns the account's dividend activities paid strictly after the given day; `None` means all of them."""
+DividendFetcher = Callable[[date], list[DividendActivity]]
+"""Returns the account's dividend activities paid strictly after the given day."""
 
 
 def slice_balances(
@@ -162,9 +162,12 @@ class JanusBroker(Broker):
         today = self.clock.now().date()
         if self._dividend_day == today:
             return
-        last_day = self.ledger.last_dividend_day()
-        # From the day before: a dividend posted after that day was booked is still read (INSERT OR IGNORE dedupes).
-        activities = self.fetch_dividends(None if last_day is None else last_day - timedelta(days=1))
+        # From the day before the last booked one: a dividend posted after that day was booked is still read
+        # (INSERT OR IGNORE dedupes). Before any, from the ledger's first order: older ones belong to no slice.
+        start = self.ledger.last_dividend_day() or self.ledger.first_order_day()
+        if start is None:
+            return
+        activities = self.fetch_dividends(start - timedelta(days=1))
         account_shares = {}
         if activities:
             account_shares = {position.asset.symbol: position.quantity for position in self.real.pull_positions()}
@@ -172,7 +175,9 @@ class JanusBroker(Broker):
             shares = {}
             for strategy in self.ledger.strategies():
                 holding = self.ledger.holdings(strategy).get(activity.symbol)
-                if holding is not None:
+                first_fill = self.ledger.first_fill_day(strategy, activity.symbol)
+                # A dividend paid before the strategy first bought the stock was earned by someone else.
+                if holding is not None and first_fill is not None and activity.day >= first_fill:
                     shares[strategy] = holding.quantity
             # Split over the account's whole position: shares no slice owns keep their part unallocated.
             total = max(account_shares.get(activity.symbol, Decimal(0)), sum(shares.values(), Decimal(0)))

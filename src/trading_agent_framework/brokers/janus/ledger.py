@@ -374,6 +374,16 @@ class JanusLedger:
         day = self._execute("SELECT MAX(day) FROM dividends")[0][0]
         return None if day is None else date.fromisoformat(day)
 
+    def first_order_day(self) -> date | None:
+        """The day of the ledger's oldest order, or None while it has none."""
+        rows = self._execute("SELECT created_at FROM orders ORDER BY rowid LIMIT 1")
+        return None if not rows else datetime.fromisoformat(rows[0][0]).date()
+
+    def first_fill_day(self, strategy: str, symbol: str) -> date | None:
+        """The day `strategy` first had a buy of `symbol` filled, or None if it never had."""
+        days = [(order.filled_at or order.created_at).date() for order in self.filled_orders(strategy) if order.symbol == symbol and order.side == OrderSide.BUY]
+        return min(days, default=None)
+
     def strategies(self) -> list[str]:
         """Every strategy with at least one order in the ledger, sorted."""
         return [row[0] for row in self._execute("SELECT DISTINCT strategy FROM orders ORDER BY strategy")]
