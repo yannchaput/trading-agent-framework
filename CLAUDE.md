@@ -45,7 +45,7 @@ Layered, broker-agnostic by design:
 
 Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under that directory (paths relative to `src/trading_agent_framework/`):
 
-- `brokers/CLAUDE.md` -- `Broker` template, `OrderTracker`, fees, Alpaca, IBKR and Tastytrade brokers, market-data, IBKR and Tastytrade gotchas.
+- `brokers/CLAUDE.md` -- `Broker` template, `OrderTracker`, fees, Alpaca, IBKR and Tastytrade brokers, market-data, IBKR and Tastytrade gotchas, Janus contracts.
 - `backtesting/CLAUDE.md` -- `BacktestBroker`, data sources, fills, ledger, report, and every backtest-fidelity rule.
 - `core/CLAUDE.md` -- `Strategy`, `StrategyExecutor`, timing, the market regime.
 - `agents/CLAUDE.md` -- `AgentManager`, telemetry, tool-call repair, and the research-tool clock gate (`agents/tools/`).

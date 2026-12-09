@@ -33,7 +33,7 @@ case "$MODE_INPUT" in
     live|live_trading)      
         MODE="live" ;;
     *)
-        echo "Usage: <command> [strategy_name] [backtest|paper|live]"
+        echo "Usage: <command> [strategy_name] [backtest|paper|live] [--janus|--standalone] [extra_args...]"
         echo "Unknown trading mode: $MODE_INPUT"
         exit 1
         ;;

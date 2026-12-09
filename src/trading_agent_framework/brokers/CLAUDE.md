@@ -48,7 +48,9 @@
 - **Multi-statement ledger writes refuse to run outside `write_lock()`**: a crash half way would leave an order or dividend half booked.
 - **The account check uses `buying_power` only, with no credit for open sells**: another process's open-order rows can be stale while it sleeps.
 - **Open sells, protective stops included, reserve their shares**: a slice cannot sell shares its stop already covers.
-- **`modify_order` re-checks the slice when a buy's limit rises**, since a higher limit costs more cash.
-- **A dividend is split by the account's real position**: each slice gets its shares' part, shares no slice owns keep theirs unallocated. Dividends are fetched from the day before the last booked day (late postings) and duplicates are ignored.
+- **`modify_order` re-checks the slice when a buy's limit rises**, since a higher limit costs more cash. After the replace it re-reads the old order at the broker before closing its row, so a fill still on its way to the tracker is booked.
+- **A budget edited at runtime is re-checked against the account** (as `supervise` does at startup) at the next buy; the buy is refused while the budgets do not fit.
+- **A dividend is split by the account's real position**: each slice gets its shares' part, shares no slice owns keep theirs unallocated. A strategy gets no part of a dividend paid before its first filled buy of that stock (the account's history before Janus is not its money). Dividends are fetched from the day before the last booked day (late postings), or from the ledger's first order day before any, and duplicates are ignored.
+- **Dividends are read outside `write_lock()`, then booked in a short one**: the lock blocks every process's orders, so no network wait under it. A failed read logs a warning and is retried at the next call; it never fails a read or an order.
 - **Shares no slice owns count in unallocated**, so budgets must fit inside the account value; `supervise` refuses to start otherwise.
 - **A strategy listed in the config refuses `--standalone`**: two processes would trade the same money.
