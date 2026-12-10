@@ -16,6 +16,7 @@ from trading_agent_framework.dashboard.pnl import AccountPnl, Dividend, Fill, Re
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus
 from trading_agent_framework.entities.order import Order
+from trading_agent_framework.utils.errors import ConfigurationError
 
 KEYS = "ALPACA_API_KEY=k\nALPACA_API_SECRET=s\nALPACA_DATA_API_KEY=dk\nALPACA_DATA_API_SECRET=ds\n"
 MONDAY = datetime(2026, 10, 5, 15, 0, tzinfo=UTC)
@@ -31,11 +32,17 @@ def filled(ledger: JanusLedger, strategy: str, identifier: str, side: OrderSide,
         ledger.update_order(identifier, OrderStatus.FILL, Decimal(quantity), Decimal(price), when)
 
 
-def janus_project(root: Path, budgets: dict[str, int], mode: str = "paper") -> Path:
+JANUS_KEYS = {"ALPACA_API_KEY": "janus-key", "ALPACA_API_SECRET": "janus-secret"}
+
+
+def janus_project(root: Path, budgets: dict[str, int], mode: str = "paper", credentials: dict[str, str] | None = JANUS_KEYS) -> Path:
     """A project root with a Janus config, an env file per strategy, and alpha's buy 2 @ 100 then sell 1 @ 120."""
     janus = root / "data" / "janus"
     janus.mkdir(parents=True)
-    (janus / f"janus_config-{mode}.json").write_text(json.dumps({"strategies": [{"name": n, "budget": b} for n, b in budgets.items()]}))
+    config: dict[str, object] = {"strategies": [{"name": n, "budget": b} for n, b in budgets.items()]}
+    if credentials is not None:
+        config["credentials"] = credentials
+    (janus / f"janus_config-{mode}.json").write_text(json.dumps(config))
     (root / "env").mkdir()
     for name in budgets:
         (root / "env" / f".env.{name}.{mode}").write_text(KEYS)
@@ -141,14 +148,19 @@ def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest
         keys.append(creds.api_key)
         return account
 
+    def data_client(creds: AlpacaCredentials) -> FakeStockHistoricalDataClient:
+        keys.append(creds.api_key)
+        return closes(monday_close=90.0)
+
     monkeypatch.setattr(janus_reader, "build_trading_client", trading_client)
-    monkeypatch.setattr(janus_reader, "build_stock_data_client", lambda creds: closes(monday_close=90.0))
+    monkeypatch.setattr(janus_reader, "build_stock_data_client", data_client)
 
     value, unallocated, slices = janus_reader.janus_overview("paper", root, TODAY)
     rows = [row for row, _ in slices]
     assert slices[1][1].days == []  # each row comes with its slice's P&L: beta has no fill
 
-    assert keys == ["k"] and account.paths == ["/account"]
+    # The account is read with the Janus config's trading keys, the closes with the first strategy's data keys.
+    assert keys == ["janus-key", "dk"] and account.paths == ["/account"]
     assert value == 2000.0
     assert rows == [
         # alpha: 1000 - 20 on Monday's close of 90 (-2%), then 1000 + 20 realized + 30 unrealized.
@@ -156,3 +168,11 @@ def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest
         JanusRow(strategy="beta", budget=500.0, value=500.0, cash=500.0, return_pct=0.0, max_drawdown_pct=0.0),
     ]
     assert unallocated == 450.0
+
+
+def test_janus_overview_refuses_a_config_without_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = janus_project(tmp_path, {"alpha": 1000}, credentials=None)
+    monkeypatch.setattr(janus_reader, "build_trading_client", lambda creds: pytest.fail("the strategy's own trading keys were used"))
+
+    with pytest.raises(ConfigurationError, match="needs a `credentials` object"):
+        janus_reader.janus_overview("paper", root, TODAY)

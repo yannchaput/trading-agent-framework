@@ -21,7 +21,7 @@ from dotenv import dotenv_values
 from trading_agent_framework.backtesting.data.yahoo_daily_bars import HISTORY_BARS, YahooDailyBars
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
 from trading_agent_framework.brokers.tastytrade.client import TastytradeSession
-from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, TastytradeSettings, find_project_root
+from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, TastytradeSettings, TradingMode, find_project_root
 from trading_agent_framework.dashboard import janus_reader, tastytrade_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fee, Fill, ReturnBases, daily_account_pnl, market_day
 from trading_agent_framework.utils.clock import MARKET_TZ
@@ -50,6 +50,11 @@ def _janus_budgets(mode: str, env_dir: Path) -> dict[str, float]:
         return janus_reader.janus_budgets(mode, env_dir.parent)
     except ConfigurationError:
         return {}
+
+
+def is_janus(strategy: str, mode: str, env_dir: Path) -> bool:
+    """Whether the mode's Janus config lists the strategy: it trades a slice, with the Janus config's keys."""
+    return strategy in _janus_budgets(mode, env_dir)
 
 
 _DISPLAY_VALUES = frozenset({"true", "1", "yes"})
@@ -91,6 +96,11 @@ def load_account_credentials(strategy: str, mode: str, env_dir: Path) -> tuple[A
     return AlpacaCredentials.for_trading(env=values), AlpacaCredentials.for_data(env=values)
 
 
+def load_data_credentials(strategy: str, mode: str, env_dir: Path) -> AlpacaCredentials:
+    """The Alpaca market-data keys of `env_dir/.env.<strategy>.<mode>` (a Janus strategy needs no trading keys there)."""
+    return AlpacaCredentials.for_data(env=_strategy_env(strategy, mode, env_dir))
+
+
 def _tastytrade_settings(values: dict[str, str]) -> TastytradeSettings:
     """The file's Tastytrade keys and account."""
     return TastytradeSettings.from_env(BrokerSettings.from_env(values).is_paper, env=values)
@@ -99,8 +109,11 @@ def _tastytrade_settings(values: dict[str, str]) -> TastytradeSettings:
 def account_settings(strategy: str, mode: str, env_dir: Path) -> BrokerSettings:
     """The broker the strategy trades on, and whether its keys hit that broker's paper (Tastytrade: sandbox) endpoint, whatever its mode.
 
-    Raises `ConfigurationError`, naming the variable, when that broker's keys are missing.
+    Raises `ConfigurationError`, naming the variable, when that broker's keys are missing. A Janus strategy trades
+    Alpaca with the Janus config's keys, paper for the paper config: its own env file is not read.
     """
+    if is_janus(strategy, mode, env_dir):
+        return BrokerSettings(kind=BrokerKind.ALPACA, is_paper=mode == TradingMode.PAPER.value)
     values = _strategy_env(strategy, mode, env_dir)
     settings = BrokerSettings.from_env(values)
     if settings.kind == BrokerKind.TASTYTRADE:
@@ -273,9 +286,8 @@ def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> A
 
     A strategy of the mode's Janus config gets its own slice, from the Janus ledger, not the whole account.
     """
-    if strategy in _janus_budgets(mode, env_dir):
-        _, data_creds = load_account_credentials(strategy, mode, env_dir)
-        data = cast(AccountDataClient, build_stock_data_client(data_creds))
+    if is_janus(strategy, mode, env_dir):
+        data = cast(AccountDataClient, build_stock_data_client(load_data_credentials(strategy, mode, env_dir)))
         return janus_reader.load_slice_pnl(strategy, mode, env_dir.parent, data, today)
     values = _strategy_env(strategy, mode, env_dir)
     if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:

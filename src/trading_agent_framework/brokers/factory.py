@@ -57,8 +57,19 @@ BUILDERS: dict[BrokerKind, BrokerBuilder] = {
 
 
 def build_broker(strategy_name: str, *, env: Mapping[str, str] | None = None) -> Broker:
-    """The paper/live broker named by `BROKER` (default `alpaca`), connected and checked."""
+    """The paper/live broker named by `BROKER` (default `alpaca`), connected and checked.
+
+    Raises:
+        ConfigurationError: The settings name the Tastytrade sandbox, which clears trades and positions every 24 hours
+            (the manual smoke scripts build their sandbox client themselves), or a broker without a builder.
+    """
     settings = BrokerSettings.from_env(env)
+    if settings.kind is BrokerKind.TASTYTRADE and settings.is_paper:
+        raise ConfigurationError(
+            "BROKER=tastytrade with BROKER_API_IS_PAPER=true is the Tastytrade sandbox, which clears trades and positions "
+            "every 24 hours: forward-test on Alpaca paper (BROKER=alpaca) and use BROKER=tastytrade with "
+            "BROKER_API_IS_PAPER=false for live trading only"
+        )
     builder = BUILDERS.get(settings.kind)
     if builder is None:
         raise ConfigurationError(f"BROKER={settings.kind.value} is not supported yet")

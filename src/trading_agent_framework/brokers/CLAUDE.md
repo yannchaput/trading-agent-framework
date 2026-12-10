@@ -27,7 +27,7 @@
 
 - **Alpaca fractional orders**: MARKET, LIMIT, STOP, STOP_LIMIT, `DAY` only (never TRAIL); notional is MARKET only.
 - **Tastytrade has no trailing stops** (`TRAIL` rejected, so `earnings_drift` cannot trade there). Fractional quantity works on market orders of `is-fractional-quantity-eligible` stocks only; a fractional limit/stop is rejected (a floored stop would leave the remainder unprotected), other fractions are floored to whole shares with a warning. Missing flag = not eligible. The sandbox is no guide for fractional behaviour.
-- **Tastytrade sandbox**: resets daily, so `main.py` refuses `BROKER=tastytrade` with `BROKER_API_IS_PAPER` not false; it is for `scripts/tests/smoke_tastytrade_*.py` only. Its fills are not the documented synthetic ones. Its account streamer is down on Tastytrade's side, so the order smoke test reads statuses over REST (restore the stream check when it works).
+- **Tastytrade sandbox**: resets daily, so `build_broker` refuses `BROKER=tastytrade` with `BROKER_API_IS_PAPER` not false (checked on the env the broker is built from, so a Janus run is judged by its Alpaca settings); it is for `scripts/tests/smoke_tastytrade_*.py` only. Its fills are not the documented synthetic ones. Its account streamer is down on Tastytrade's side, so the order smoke test reads statuses over REST (restore the stream check when it works).
 - **Tastytrade margin check** refuses a margin account live; it only warns in the sandbox.
 - **IBKR margin check is a heuristic and runs live only**: buying power above ~1.05x cash is read as margin. Paper's simulator reports ~6.67x cash even on a genuine cash account, so the check there is guaranteed noise.
 - **IBKR blocks EU/EEA retail accounts from US-domiciled ETFs** (PRIIPs/KID): the order goes `Inactive` (error 201), and the real reason arrives only through `errorEvent`, which `_place_and_wait` captures. Smoke tests trade a plain stock for this reason.
@@ -41,6 +41,7 @@
 
 `--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
 
+- **Under `--janus` the broker is built only from the Janus config's trading keys and the file's mode**, passed to `build_broker` as an env copy (never written to `os.environ`): one key set, one account for every Janus process. The strategy's own trading keys, `BROKER` and `BROKER_API_IS_PAPER` never connect, and there is no fallback to them.
 - **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders. The caller, not `JanusBroker`, closes the ledger.
 - **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
 - **The stream thread never books fills** (it only feeds `OrderTracker`): the thread that reads the account or sends an order (the strategy thread or an agent worker thread) pulls them from the tracker under `write_lock()`.

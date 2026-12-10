@@ -1,6 +1,6 @@
 [project]
 name = "trading-agent-framework"
-version = "0.2.0"
+version = "0.2.1"
 description = "A trading agent harness managing: \n* runtime, \n* the broker layer, \n* the agent layer, \n* memory, \n* tools, \n* the backtesting engine, \n* a library of trading strategies."
 readme = "README.md"
 authors = [

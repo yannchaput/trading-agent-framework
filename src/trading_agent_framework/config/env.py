@@ -36,6 +36,7 @@ IBKR_LIVE_PORT = 4001  # IB Gateway's default live-trading API port
 
 TASTYTRADE_API_URLS = {True: "https://api.cert.tastyworks.com", False: "https://api.tastyworks.com"}  # keyed by is_paper (sandbox)
 TASTYTRADE_STREAMER_URLS = {True: "wss://streamer.cert.tastyworks.com", False: "wss://streamer.tastyworks.com"}
+TASTYTRADE_CREDENTIALS = ("TASTYTRADE_CLIENT_SECRET", "TASTYTRADE_REFRESH_TOKEN", "TASTYTRADE_ACCOUNT_NUMBER")
 
 
 def find_project_root(start: Path | None = None) -> Path:
@@ -243,7 +244,7 @@ class TastytradeSettings:
         source = env if env is not None else os.environ
         _reject_renamed(source)
         values: dict[str, str] = {}
-        for name in ("TASTYTRADE_CLIENT_SECRET", "TASTYTRADE_REFRESH_TOKEN", "TASTYTRADE_ACCOUNT_NUMBER"):
+        for name in TASTYTRADE_CREDENTIALS:
             value = (source.get(name) or "").strip()
             if not value:
                 raise ConfigurationError(f"Missing or blank {name} environment variable")

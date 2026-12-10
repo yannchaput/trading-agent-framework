@@ -27,6 +27,15 @@ def test_build_broker_dispatches_on_broker(monkeypatch: pytest.MonkeyPatch) -> N
     assert calls == [("news_binary", BrokerSettings(kind=BrokerKind.ALPACA, is_paper=False))]
 
 
+@pytest.mark.parametrize("paper", [None, "true"])
+def test_build_broker_refuses_the_tastytrade_sandbox(monkeypatch: pytest.MonkeyPatch, paper: str | None) -> None:
+    monkeypatch.setitem(factory.BUILDERS, BrokerKind.TASTYTRADE, lambda *a: pytest.fail("a sandbox broker was built"))
+    env = {"BROKER": "tastytrade"} | ({} if paper is None else {"BROKER_API_IS_PAPER": paper})
+
+    with pytest.raises(ConfigurationError, match="Tastytrade sandbox"):
+        factory.build_broker("news_binary", env=env)
+
+
 def test_build_broker_reports_a_broker_without_a_builder(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delitem(factory.BUILDERS, BrokerKind.IBKR, raising=False)
 

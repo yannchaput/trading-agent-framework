@@ -149,7 +149,8 @@ def page_account(mode: str) -> None:
         # The account the keys really hit, which the env file's name may not say (BROKER_API_IS_PAPER).
         settings = account_reader.account_settings(strategy, mode, account_reader.default_env_dir())
         is_paper, name = settings.is_paper, settings.kind.value.capitalize()
-        st.caption(f"{strategy} · {'paper' if is_paper else 'live'} {name} account")
+        janus = " (Janus)" if account_reader.is_janus(strategy, mode, account_reader.default_env_dir()) else ""
+        st.caption(f"{strategy} · {'paper' if is_paper else 'live'} {name} account{janus}")
         if is_paper != (mode == "paper"):
             st.warning(f"env/.env.{strategy}.{mode} points at the {'PAPER' if is_paper else 'LIVE'} {name} account (BROKER_API_IS_PAPER={'true' if is_paper else 'false'}), not a {mode} one.")
         pnl = account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())

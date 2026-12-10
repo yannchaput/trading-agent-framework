@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any, cast
 
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
-from trading_agent_framework.brokers.janus.config import config_path, ledger_path, load_budgets
+from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets
 from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
-from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.config.env import AlpacaCredentials, TradingMode
 from trading_agent_framework.dashboard import account_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fill, daily_account_pnl, market_day
 
@@ -122,15 +122,17 @@ class JanusRow:
 def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
     """The shared account's value, its unallocated part (owned by no slice) and one row per configured slice with its P&L.
 
-    The keys come from the first configured strategy's env file: every slice trades the same account. The caller
-    checks that the mode's Janus config lists a strategy. Each slice's P&L comes back with its row, so the page draws
-    its daily returns without fetching its closes again.
+    The account is read with the Janus config's trading keys, the account every slice trades; the daily closes with
+    the first configured strategy's market-data keys. The caller checks that the config lists a strategy. Each
+    slice's P&L comes back with its row, so the page draws its daily returns without fetching its closes again.
 
     Raises:
-        ConfigurationError: When that env file is missing.
+        ConfigurationError: When the config's credentials are refused (`janus_trading_env`) or that env file is missing.
     """
     budgets = janus_budgets(mode, project_root)
-    trading_creds, data_creds = account_reader.load_account_credentials(next(iter(budgets)), mode, project_root / "env")
+    janus_mode = TradingMode(mode)
+    trading_creds = AlpacaCredentials.for_trading(env=janus_trading_env(config_path(project_root, janus_mode), janus_mode))
+    data_creds = account_reader.load_data_credentials(next(iter(budgets)), mode, project_root / "env")
     trading = cast(account_reader.AccountTradingClient, build_trading_client(trading_creds))
     data = cast(account_reader.AccountDataClient, build_stock_data_client(data_creds))
     account_value = float(cast(dict[str, Any], trading.get("/account"))["portfolio_value"])
