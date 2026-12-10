@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -54,15 +55,15 @@ def test_backtesting_mode_builds_a_placeholder_and_never_a_live_broker(monkeypat
     assert broker.strategy_name == "news_binary"
 
 
-def test_a_configuration_error_exits_cleanly_in_paper_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_configuration_error_exits_cleanly_in_paper_mode(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from rich.console import Console
 
     from trading_agent_framework.utils.errors import ConfigurationError
 
-    def refuse(strategy_name: str):
+    def refuse(strategy_name: str, *, env: object = None):
         raise ConfigurationError("Missing or blank ALPACA_API_KEY / ALPACA_API_SECRET environment variables")
 
-    monkeypatch.setattr(main_module, "find_project_root", lambda: None)
+    monkeypatch.setattr(main_module, "find_project_root", lambda: tmp_path)  # no Janus config there: standalone
     monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(main_module, "build_broker", refuse)
 
@@ -96,8 +97,8 @@ def test_live_tastytrade_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None
     built: list[str] = []
     monkeypatch.setattr(main_module, "find_project_root", lambda: None)
     monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
-    monkeypatch.setattr(main_module, "build_broker", lambda name: built.append(name) or FakeBroker(FakeClock(et(2026, 10, 15, 10)), strategy_name=name))
-    monkeypatch.setattr(main_module, "supervise", lambda broker, *a, **k: broker)
+    monkeypatch.setattr(main_module, "build_broker", lambda name, env=None: built.append(name) or FakeBroker(FakeClock(et(2026, 10, 15, 10)), strategy_name=name))
+    monkeypatch.setattr(main_module, "supervise", lambda build, *a, **k: build(None))
     monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
     monkeypatch.setenv("BROKER", "tastytrade")
     monkeypatch.setenv("BROKER_API_IS_PAPER", "false")
@@ -219,14 +220,14 @@ def test_the_janus_flag_reaches_supervise(monkeypatch: pytest.MonkeyPatch, flags
 
     seen: list[tuple[str, TradingMode, bool]] = []
 
-    def supervise(broker, strategy, mode, janus, project_root):
+    def supervise(build, strategy, mode, janus, project_root):
         seen.append((strategy, mode, janus))
-        return broker
+        return build(None)
 
     monkeypatch.setattr("sys.argv", ["agent", "bull_bear", "paper", *flags])
     monkeypatch.setattr(main_module, "find_project_root", lambda: None)
     monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
-    monkeypatch.setattr(main_module, "build_broker", lambda name: FakeBroker(FakeClock(et(2026, 12, 9, 10)), strategy_name=name))
+    monkeypatch.setattr(main_module, "build_broker", lambda name, env=None: FakeBroker(FakeClock(et(2026, 12, 9, 10)), strategy_name=name))
     monkeypatch.setattr(main_module, "supervise", supervise)
     monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
     monkeypatch.delenv("BROKER", raising=False)
@@ -234,6 +235,52 @@ def test_the_janus_flag_reaches_supervise(monkeypatch: pytest.MonkeyPatch, flags
     main_module.main()
 
     assert seen == [("bull_bear", TradingMode.PAPER, janus)]
+
+
+def test_janus_skips_the_tastytrade_sandbox_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Under --janus the broker comes from the Janus config's Alpaca keys: the strategy's BROKER does not apply.
+    from tests.fakes import FakeBroker, FakeClock, et
+
+    seen: list[bool] = []
+
+    def supervise(build, strategy, mode, janus, project_root):
+        seen.append(janus)
+        return FakeBroker(FakeClock(et(2026, 12, 9, 10)), strategy_name=strategy)
+
+    monkeypatch.setattr("sys.argv", ["agent", "--janus", "bull_bear", "paper"])
+    monkeypatch.setattr(main_module, "find_project_root", lambda: None)
+    monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main_module, "supervise", supervise)
+    monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
+    monkeypatch.setenv("BROKER", "tastytrade")
+    monkeypatch.setenv("BROKER_API_IS_PAPER", "true")
+
+    main_module.main()
+
+    assert seen == [True]
+
+
+def test_main_hands_supervise_a_builder_for_the_strategy(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.fakes import FakeBroker, FakeClock, et
+
+    built: list[tuple[str, object]] = []
+    env = {"ALPACA_API_KEY": "janus-key"}
+
+    def build_broker(strategy_name, *, env=None):
+        built.append((strategy_name, env))
+        return FakeBroker(FakeClock(et(2026, 12, 9, 10)), strategy_name=strategy_name)
+
+    monkeypatch.setattr("sys.argv", ["agent", "--janus", "bull_bear", "paper"])
+    monkeypatch.setattr(main_module, "find_project_root", lambda: None)
+    monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main_module, "build_broker", build_broker)
+    monkeypatch.setattr(main_module, "supervise", lambda build, *a, **k: build(env))
+    monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
+    monkeypatch.delenv("BROKER", raising=False)
+
+    main_module.main()
+
+    assert built == [("bull_bear", env)]
 
 
 def test_help_lists_janus_and_standalone(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

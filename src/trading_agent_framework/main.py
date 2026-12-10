@@ -76,8 +76,9 @@ def _run_strategy(
         broker: Broker = PlaceholderBroker(strategy)
     else:
         try:
-            _refuse_tastytrade_sandbox()
-            broker = supervise(build_broker(strategy), strategy, trading_mode, janus, project_root)
+            if not janus:  # under Janus the broker comes from the Janus config's Alpaca keys, not the strategy's BROKER
+                _refuse_tastytrade_sandbox()
+            broker = supervise(lambda env: build_broker(strategy, env=env), strategy, trading_mode, janus, project_root)
         except (ConfigurationError, BrokerError) as exc:
             console.print(str(exc), style="bold red")
             raise SystemExit(1) from exc
