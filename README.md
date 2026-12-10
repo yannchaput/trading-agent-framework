@@ -161,20 +161,29 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
 
 ### How to run it
 
-1. **Point every strategy at the same Alpaca account.** Each strategy keeps its own env file
-   (`env/.env.<strategy>.<mode>`), but they must all carry the same `ALPACA_API_*` keys. Janus runs on Alpaca only.
-2. **Write the budget config** `data/janus/janus_config-<mode>.json`, one file per mode (`live` or `paper`), in
-   dollars:
+1. **Write the Janus config** `data/janus/janus_config-<mode>.json`, one file per mode (`live` or `paper`): the
+   account's trading keys and each strategy's budget in dollars.
 
    ```json
-   {"strategies": [{"name": "bull_bear", "budget": 5000}, {"name": "sector_pods", "budget": 3000}]}
+   {
+     "credentials": {"ALPACA_API_KEY": "...", "ALPACA_API_SECRET": "..."},
+     "strategies": [{"name": "bull_bear", "budget": 5000}, {"name": "sector_pods", "budget": 3000}]
+   }
    ```
 
-   The budgets must add up to less than the account value. Leave a small cushion for fees and price moves, or
-   Janus refuses to start.
-3. **Start from cash.** Janus books only orders sent through it. Shares the account held before belong to no slice:
+   - **The trading keys live here, once.** Every Janus strategy trades with them, so they all trade the same
+     account. The file's mode picks the endpoint (`janus_config-paper.json` is the paper account), whatever a
+     strategy's `BROKER` or `BROKER_API_IS_PAPER` says.
+   - **A strategy's env file keeps its own trading keys** for `--standalone` runs; under `--janus` they are ignored
+     and may be left out. Its market data and news keys (`ALPACA_DATA_*`, `ALPACA_NEWS_*`) still come from it.
+   - **Janus refuses to start** without keys, with an incomplete or unknown key, or with Tastytrade keys (not
+     supported yet). The keys are read at startup: restart the strategies after changing them.
+   - **The file holds secrets.** It sits under `data/`, which git ignores: never force-add it.
+   - The budgets must add up to less than the account value. Leave a small cushion for fees and price moves, or
+     Janus refuses to start.
+2. **Start from cash.** Janus books only orders sent through it. Shares the account held before belong to no slice:
    sell a strategy's standalone positions before moving it under Janus.
-4. **Run each strategy with `--janus`:**
+3. **Run each strategy with `--janus`:**
 
    ```bash
    uv run agent --janus bull_bear live
@@ -184,7 +193,7 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
 
    `--standalone` is the default and runs a strategy alone on its account, as before (for example `sector_pods` on
    Tastytrade). `--janus` is refused in backtesting.
-5. **Or start them all at once** with `scripts/run_all_strategies.sh`. Each `STRATEGIES` entry takes an optional
+4. **Or start them all at once** with `scripts/run_all_strategies.sh`. Each `STRATEGIES` entry takes an optional
    third word: `"bull_bear live janus"` or `"bull_bear live standalone"` (the default when left out).
 
 ### Day to day

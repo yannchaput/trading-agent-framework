@@ -41,6 +41,7 @@
 
 `--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
 
+- **Under `--janus` the broker is built only from the Janus config's trading keys and the file's mode**, passed to `build_broker` as an env copy (never written to `os.environ`): one key set, one account for every Janus process. The strategy's own trading keys, `BROKER` and `BROKER_API_IS_PAPER` never connect, and there is no fallback to them.
 - **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders. The caller, not `JanusBroker`, closes the ledger.
 - **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
 - **The stream thread never books fills** (it only feeds `OrderTracker`): the thread that reads the account or sends an order (the strategy thread or an agent worker thread) pulls them from the tracker under `write_lock()`.
