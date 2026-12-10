@@ -165,7 +165,7 @@ class FakeAccount:
         return {"portfolio_value": self.value}
 
 
-def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_janus_overview_rows_and_total_pnl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = janus_project(tmp_path, {"alpha": 1000, "beta": 500})
     account = FakeAccount("2000")
     keys: list[str] = []
@@ -181,7 +181,7 @@ def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(janus_reader, "build_trading_client", trading_client)
     monkeypatch.setattr(janus_reader, "build_stock_data_client", data_client)
 
-    value, unallocated, slices = janus_reader.janus_overview("paper", root, TODAY)
+    value, total_pnl, slices = janus_reader.janus_overview("paper", root, TODAY)
     rows = [row for row, _ in slices]
     assert slices[1][1].days == []  # each row comes with its slice's P&L: beta has no fill
 
@@ -193,7 +193,7 @@ def test_janus_overview_rows_and_unallocated(tmp_path: Path, monkeypatch: pytest
         JanusRow(strategy="alpha", budget=1000.0, value=1050.0, cash=920.0, return_pct=5.0, max_drawdown_pct=-2.0),
         JanusRow(strategy="beta", budget=500.0, value=500.0, cash=500.0, return_pct=0.0, max_drawdown_pct=0.0),
     ]
-    assert unallocated == 450.0
+    assert total_pnl == 50.0  # every slice's value minus its budget: alpha +50, beta 0
 
 
 def test_janus_overview_refuses_a_config_without_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
