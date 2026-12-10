@@ -130,7 +130,8 @@ def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, f
         ConfigurationError: When the config's credentials are refused (`janus_trading_env`) or that env file is missing.
     """
     budgets = janus_budgets(mode, project_root)
-    trading_creds = AlpacaCredentials.for_trading(env=janus_trading_env(config_path(project_root, TradingMode(mode)), TradingMode(mode)))
+    janus_mode = TradingMode(mode)
+    trading_creds = AlpacaCredentials.for_trading(env=janus_trading_env(config_path(project_root, janus_mode), janus_mode))
     data_creds = account_reader.load_data_credentials(next(iter(budgets)), mode, project_root / "env")
     trading = cast(account_reader.AccountTradingClient, build_trading_client(trading_creds))
     data = cast(account_reader.AccountDataClient, build_stock_data_client(data_creds))

@@ -16,21 +16,10 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.factory import build_broker
 from trading_agent_framework.brokers.janus.setup import supervise
 from trading_agent_framework.config import find_project_root, load_strategy_env
-from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TradingMode
+from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 from trading_agent_framework.utils.strategy_factory import NO_STRATEGIES_MESSAGE, available_strategies, build_strategy
-
-
-def _refuse_tastytrade_sandbox() -> None:
-    """Strategies never run against the Tastytrade sandbox: it clears trades and positions every 24 hours."""
-    settings = BrokerSettings.from_env()
-    if settings.kind is BrokerKind.TASTYTRADE and settings.is_paper:
-        raise ConfigurationError(
-            "BROKER=tastytrade with BROKER_API_IS_PAPER=true is the Tastytrade sandbox, which clears trades and positions "
-            "every 24 hours: forward-test on Alpaca paper (BROKER=alpaca) and use BROKER=tastytrade with "
-            "BROKER_API_IS_PAPER=false for live trading only"
-        )
 
 
 def _market_midnight(text: str) -> datetime:
@@ -76,8 +65,6 @@ def _run_strategy(
         broker: Broker = PlaceholderBroker(strategy)
     else:
         try:
-            if not janus:  # under Janus the broker comes from the Janus config's Alpaca keys, not the strategy's BROKER
-                _refuse_tastytrade_sandbox()
             broker = supervise(lambda env: build_broker(strategy, env=env), strategy, trading_mode, janus, project_root)
         except (ConfigurationError, BrokerError) as exc:
             console.print(str(exc), style="bold red")

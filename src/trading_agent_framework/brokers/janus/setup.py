@@ -18,11 +18,8 @@ from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.utils.errors import ConfigurationError
 
-BrokerBuilder = Callable[[Mapping[str, str] | None], Broker]
-"""Builds the real broker from an env mapping (None: the process env, i.e. the strategy's env file)."""
 
-
-def supervise(build: BrokerBuilder, strategy: str, mode: TradingMode, janus: bool, project_root: Path) -> Broker:
+def supervise(build: Callable[[Mapping[str, str] | None], Broker], strategy: str, mode: TradingMode, janus: bool, project_root: Path) -> Broker:
     """Build the broker the strategy trades through.
 
     Under Janus the real broker is built from the Janus config's trading keys and mode, so every Janus process

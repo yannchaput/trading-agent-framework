@@ -74,12 +74,14 @@ def test_a_configuration_error_exits_cleanly_in_paper_mode(monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize("mode", [TradingMode.PAPER, TradingMode.LIVE])
-def test_a_strategy_never_runs_against_the_tastytrade_sandbox(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], mode: TradingMode) -> None:
+def test_a_strategy_never_runs_against_the_tastytrade_sandbox(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path, mode: TradingMode) -> None:
     from rich.console import Console
 
-    monkeypatch.setattr(main_module, "find_project_root", lambda: None)
+    from trading_agent_framework.brokers import factory
+
+    monkeypatch.setattr(main_module, "find_project_root", lambda: tmp_path)  # no Janus config there: standalone
     monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
-    monkeypatch.setattr(main_module, "build_broker", lambda *a, **k: pytest.fail("a sandbox broker was built for a strategy"))
+    monkeypatch.setitem(factory.BUILDERS, factory.BrokerKind.TASTYTRADE, lambda *a: pytest.fail("a sandbox broker was built for a strategy"))
     monkeypatch.setenv("BROKER", "tastytrade")
     monkeypatch.delenv("BROKER_API_IS_PAPER", raising=False)
 

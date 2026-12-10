@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.config.env import TASTYTRADE_CREDENTIALS, TradingMode
 from trading_agent_framework.utils.errors import ConfigurationError
 
 
@@ -27,7 +27,6 @@ def ledger_path(project_root: Path, mode: TradingMode) -> Path:
 
 
 ALPACA_KEYS = ("ALPACA_API_KEY", "ALPACA_API_SECRET")
-TASTYTRADE_KEYS = ("TASTYTRADE_CLIENT_SECRET", "TASTYTRADE_REFRESH_TOKEN", "TASTYTRADE_ACCOUNT_NUMBER")
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -65,11 +64,11 @@ def janus_trading_env(path: Path, mode: TradingMode) -> dict[str, str]:
     credentials = _read_json(path).get("credentials")
     if not isinstance(credentials, dict) or not credentials:
         raise ConfigurationError(f"Janus config {path} needs a `credentials` object with {' and '.join(ALPACA_KEYS)}.")
-    unknown = set(credentials) - set(ALPACA_KEYS) - set(TASTYTRADE_KEYS)
+    unknown = set(credentials) - set(ALPACA_KEYS) - set(TASTYTRADE_CREDENTIALS)
     if unknown:
         # The names are not printed: a key pasted in the name slot would land in the terminal and the logs.
         raise ConfigurationError(f"Janus config {path}: {len(unknown)} unknown credential name(s); the only names are {' and '.join(ALPACA_KEYS)}.")
-    if any(name in credentials for name in TASTYTRADE_KEYS):
+    if any(name in credentials for name in TASTYTRADE_CREDENTIALS):
         if any(name in credentials for name in ALPACA_KEYS):
             raise ConfigurationError(f"Janus config {path} holds both Alpaca and Tastytrade keys: keep one broker's keys.")
         raise ConfigurationError(f"Janus does not support Tastytrade yet: use Alpaca keys in {path}.")
