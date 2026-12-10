@@ -278,10 +278,13 @@ class JanusLedger:
         return [_to_ledger_order(row) for row in self._execute(sql, (*_CLOSED_STATUSES, strategy))]
 
     def filled_orders(self, strategy: str) -> list[LedgerOrder]:
-        """One strategy's orders with at least one filled share, oldest fill first."""
+        """One strategy's orders with at least one filled share, in the order they were sent.
+
+        Not by fill time: a buy's last fill may land after a sell of its first shares, and replaying that sell
+        first would count the sold shares again.
+        """
         rows = self._execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE strategy = ? ORDER BY rowid", (strategy,))
-        orders = [order for order in map(_to_ledger_order, rows) if order.filled_quantity > 0]
-        return sorted(orders, key=lambda order: order.filled_at or order.created_at)
+        return [order for order in map(_to_ledger_order, rows) if order.filled_quantity > 0]
 
     def cash_flow(self, strategy: str) -> Decimal:
         """Money in minus money out of a slice: sell proceeds, minus buy costs, plus dividend shares."""
@@ -305,7 +308,7 @@ class JanusLedger:
                 quantities[order.symbol] = quantity + order.filled_quantity
                 costs[order.symbol] = cost + order.filled_quantity * _fill_price(order)
             elif order.filled_quantity >= quantity:
-                # Fills replay by latest fill time, so a sell may come before the buy it closed: never go negative.
+                # Safety net: a sell never exceeds the shares filled before it, but never go negative.
                 quantities[order.symbol] = Decimal(0)
                 costs[order.symbol] = Decimal(0)
             else:

@@ -53,6 +53,19 @@ def test_holdings_and_cash_flow_replay_fills(ledger: JanusLedger) -> None:
     assert ledger.strategies() == ["a"]
 
 
+def test_holdings_replay_in_order_of_creation_not_of_last_fill(ledger: JanusLedger) -> None:
+    # A buy fills 60, a sell of those 60 fills, then the buy's last 40 fill: the slice holds 40, not 100.
+    ledger.record_order("a", _order("buy", OrderSide.BUY, "100"), NOW)
+    with ledger.write_lock():
+        ledger.update_order("buy", OrderStatus.PARTIAL_FILL, Decimal(60), Decimal(10), NOW)
+    ledger.record_order("a", _order("sell", OrderSide.SELL, "60"), NOW.replace(minute=2))
+    with ledger.write_lock():
+        ledger.update_order("sell", OrderStatus.FILL, Decimal(60), Decimal(11), NOW.replace(minute=3))
+        ledger.update_order("buy", OrderStatus.FILL, Decimal(100), Decimal(10), NOW.replace(minute=4))
+
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(40), Decimal(10))}
+
+
 def test_sold_out_symbol_is_dropped(ledger: JanusLedger) -> None:
     _filled(ledger, "o1", OrderSide.BUY, "10", "100")
     _filled(ledger, "o2", OrderSide.SELL, "10", "90")
