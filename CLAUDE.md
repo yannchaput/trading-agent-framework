@@ -22,7 +22,6 @@ uv run bull-bear-scores <run_dir> [<run_dir>...]  # score bull_bear's bull/bear/
 uv run regime scorecard [--start 2016-01-04 --end 2026-10-05]  # score the SPY/VIX market regime against SPY swing falls (downloads Yahoo SPY, ^VIX, ^VIX3M; read-only)
 uv run regime recompute [--logs-root logs] [--dry-run]  # rewrite the Regime line of existing backtest runs' indicators.parquet from Yahoo SPY/VIX (backs up the original once)
 uv run pytest                             # run the full test suite
-uv run pytest tests/brokers/alpaca/       # run one directory/file
 uv run pytest --cov                       # tests with branch coverage (gate: >= 80%)
 uv run ruff check                         # lint (gate: zero errors)
 uv run ruff format --check                # formatting check
@@ -38,9 +37,7 @@ Requires Python 3.14 (`.python-version`). Package manager is `uv`, not pip/poetr
 Layered, broker-agnostic by design:
 
 - `entities/` -- pure data: `Order`, `Position`, `Asset`, `Quote`, `Bars`, enums. No I/O, no broker knowledge (`Bars` imports pandas only for type checking).
-- `config/env.py` -- strategy/mode env file resolution, `BrokerSettings` (`BROKER`, `BROKER_API_IS_PAPER`), `IbkrSettings`, `TastytradeSettings`, and `AlpacaCredentials.for_trading/for_news/for_data`.
-- `clock.py` -- `MarketClock` ABC + `MarketSession`: the executor's only source of time and waiting (the seam a future backtest clock plugs into).
-- `log.py` -- `ColorLogger` (`log_info`/`log_warning`/... with ANSI colours) and `setup_strategy_logging` (lumibot-style `logs/<strategy>/<mode>/<ts>_<mode>/<mode>.log`).
+- `clock.py` -- `MarketClock` is the executor's only source of time and waiting (the seam the backtest clock plugs into).
 - `brokers/janus/` -- Janus, several strategy processes sharing one Alpaca account through per-strategy budget slices and a shared SQLite ledger; contracts in `brokers/CLAUDE.md`.
 
 Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under that directory (paths relative to `src/trading_agent_framework/`):
@@ -55,13 +52,13 @@ Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under t
 
 The concrete strategies are a separate, optional distribution, a uv workspace member: `packages/strategies/` (`trading-agent-strategies`, importable as `trading_agent_strategies`). The core never imports it: `utils/strategy_factory.py` finds the builders through the `trading_agent_framework.strategies` entry-point group (declared in `packages/strategies/pyproject.toml`, one entry per CLI name, pointing at `trading_agent_strategies.builders:build_<name>`), and `agent` exits with an install hint when none is installed. Entry points are written at install time: after editing them run `uv sync --all-packages --extra dashboard` again. Run `agent` from the repo root (`find_project_root()` takes the nearest `pyproject.toml`). Its nested docs (paths relative to `packages/strategies/src/trading_agent_strategies/`):
 
-- `CLAUDE.md` -- the strategy index; `common/` shared code; `builders.py` the 13 builders; one `CLAUDE.md` per strategy (`bill_ackman`, `bull_bear`, `congress_trades`, `cross_momentum`, `earnings_drift`, `fallout_defensive_swing`, `fallout_defensive_swing_leveraged`, `insider_trades`, `news_builtin`, `ray_dalio`, `sector_pods`, `vwap_pullback`). The tests stay in the root `tests/strategies/` (they share `tests/fakes.py`).
+- `CLAUDE.md` -- the strategy index, plus one `CLAUDE.md` per strategy directory and `common/`. The tests stay in the root `tests/strategies/` (they share `tests/fakes.py`).
 
 ## Key patterns / gotchas
 
 - **Money is `Decimal`** everywhere except three deliberate float boundaries: `orders.py` (Alpaca's SDK wants floats for some request fields; `brokers/ibkr/orders.py` is the same boundary for `ib_async`), `Bars.df` (float64 OHLCV for indicator maths, built only in `market_data._bars_frame`), and the backtesting ledger-to-reporting seam (`backtesting/metrics.py` and `backtesting/report.py` -- vectorbt and JSON/parquet output both need float64; everything upstream of that seam, including `backtesting/broker.py`, `backtesting/fills.py` and `backtesting/ledger.py`, stays exact `Decimal`). Don't add a fourth.
-- **Strategy code runs on one thread.** Order hooks (`on_filled_order`, ...) are dispatched by the executor while it waits (between ticks, in `strategy.sleep`, in `wait_for_order_execution`) -- never on the Alpaca stream thread. Broker/stream code must only feed `OrderTracker`; it never calls strategy hooks. A LangGraph graph's parallel nodes run on worker threads and may only call read-only research tools; with `invoke()` and no `step_timeout`, every single (non-parallel) node, including order code, runs on the strategy thread; streaming (`messages`/`custom` modes), `subgraphs=True` or a `step_timeout` sends every node to a worker thread, so a graph that uses them must keep order code outside the graph. Inside one agent run, LangGraph's `ToolNode` runs the tool calls of one model turn on worker threads at once: `AgentManager.create` serializes them (one `RLock` per agent) for any agent holding a tool flagged `mutates_trading` (the trading tools, `remember_decision`), in every mode, while the strategy thread waits in the run; read-only agents keep parallel calls. A new tool that changes broker or order state must carry that flag. `BacktestBroker` has a tripwire (reads together, a write alone) that aborts a backtest on any unserialized overlap.
-- **An exception in `on_trading_iteration` does NOT stop the run.** The executor logs it, calls `on_bot_crash` and carries on with the next tick (live trading must ride out a bad tick), so a plain `raise` cannot abort a backtest. To end a run on purpose, raise `FatalStrategyError` (`utils/errors.py`) from `on_trading_iteration`: the executor reports it like a failed `initialize` (log, `on_bot_crash`, `on_strategy_end`) and propagates it, so `run_backtest` surfaces a `BacktestError` and writes no report. `NewsBuiltinStrategy` uses this to abort a backtest after 3 consecutive LLM failures. Only `on_trading_iteration` honours this: the other lifecycle hooks (bar `initialize`, which already aborts the run) swallow every exception.
+- **Strategy code runs on one thread.** Order hooks (`on_filled_order`, ...) are dispatched by the executor while it waits (between ticks, in `strategy.sleep`, in `wait_for_order_execution`) -- never on the Alpaca stream thread. Broker/stream code must only feed `OrderTracker`; it never calls strategy hooks. LangGraph nodes and agent tool calls can run on worker threads: order code stays on the strategy thread, and a new tool that changes broker or order state must carry `mutates_trading` (rules in `agents/CLAUDE.md`).
+- **An exception in `on_trading_iteration` does NOT stop the run.** The executor logs it, calls `on_bot_crash` and carries on with the next tick (live trading must ride out a bad tick), so a plain `raise` cannot abort a backtest. To end a run on purpose, raise `FatalStrategyError` (`utils/errors.py`) from `on_trading_iteration`: the executor reports it like a failed `initialize` (log, `on_bot_crash`, `on_strategy_end`) and propagates it, so `run_backtest` surfaces a `BacktestError` and writes no report. Only `on_trading_iteration` honours this: the other lifecycle hooks (bar `initialize`, which already aborts the run) swallow every exception.
 - **No `time.sleep` / `datetime.now` in strategy or executor code** -- go through `strategy.sleep()` / `strategy.clock` so a simulated clock can drive backtests later.
 - **ANSI colour codes stay in log files on purpose** (read with VS Code's "ANSI Colors" plugin). Don't strip them and don't switch to `termcolor` (it drops colour when stdout isn't a TTY).
 - `strategy.name` is `broker.strategy_name` (it prefixes every `client_order_id` and decides which open orders `sync_open_orders` adopts after a restart).
@@ -71,10 +68,6 @@ The concrete strategies are a separate, optional distribution, a uv workspace me
 - Env file resolution and naming conventions (`env/.env.{strategy}.{mode}`) are documented in `README.md` -- read that before adding new env-dependent config rather than re-deriving it here.
 - **No data tool may use wall-clock time.** A backtest's no-look-ahead guarantee (`backtesting/data/base.py`) holds only as far as the chokepoint it controls -- `BacktestDataSource.bars()`. Any other source of "now" inside a data-fetching tool (news, SEC fundamentals, a future screener) must take its cutoff from `strategy.clock.now()`, exactly as `MemoryStore` already takes `now=self.clock.now`, or it silently leaks future information into a backtest. This covers the research agent tools too (`agents/CLAUDE.md`).
 - **Credential groups never fall back.** `ALPACA_API_*` (Alpaca trading), `ALPACA_DATA_*` (market data and calendar for every broker, and `AlpacaBacktestData`), `ALPACA_NEWS_*` (the news tool), `TASTYTRADE_*` (Tastytrade trading). `ALPACA_IS_PAPER` is rejected (renamed `BROKER_API_IS_PAPER`).
-
-## Development workflow
-
-Work proceeds as numbered tasks from a Superpowers implementation plan (see git log: "Task N", "Tasks X-Y"). Each task is typically followed by a review-fix commit before the next task starts. Follow that same cadence for new work in this repo.
 
 ## Editing CLAUDE.md files
 
