@@ -28,7 +28,7 @@ def janus_budgets(mode: str, project_root: Path) -> dict[str, float]:
 
 
 def slice_fills(ledger: JanusLedger, strategy: str) -> list[Fill]:
-    """One `Fill` per filled ledger order of the strategy, oldest first."""
+    """One `Fill` per filled ledger order of the strategy, in send order (`daily_account_pnl` sorts them by time)."""
     return [
         Fill(
             time=order.filled_at or order.created_at,
