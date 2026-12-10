@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
 
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.utils.errors import ConfigurationError
@@ -25,6 +26,60 @@ def ledger_path(project_root: Path, mode: TradingMode) -> Path:
     return janus_dir(project_root) / f"janus_ledger-{mode.value}.db"
 
 
+ALPACA_KEYS = ("ALPACA_API_KEY", "ALPACA_API_SECRET")
+TASTYTRADE_KEYS = ("TASTYTRADE_CLIENT_SECRET", "TASTYTRADE_REFRESH_TOKEN", "TASTYTRADE_ACCOUNT_NUMBER")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    """The config file as a JSON object (floats as `Decimal`).
+
+    Raises:
+        ConfigurationError: On a missing file, invalid JSON or a top level that is not an object.
+    """
+    try:
+        data = json.loads(path.read_text(), parse_float=Decimal)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigurationError(f"Cannot read the Janus config {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigurationError(f"Janus config {path} is not a JSON object.")
+    return data
+
+
+def janus_trading_env(path: Path, mode: TradingMode) -> dict[str, str]:
+    """The trading entries of the env a Janus broker is built from: the config's Alpaca keys and the file's mode.
+
+    Every Janus process of a mode reads the same keys, so they all trade the same account. The entries replace
+    the strategy's own `BROKER`, `BROKER_API_IS_PAPER` and `ALPACA_API_*`; messages never print a key.
+
+    Args:
+        path: The mode's Janus config (`config_path`).
+        mode: The trading mode the file belongs to; it picks the paper or live endpoint.
+
+    Returns:
+        `BROKER`, `BROKER_API_IS_PAPER`, `ALPACA_API_KEY` and `ALPACA_API_SECRET`.
+
+    Raises:
+        ConfigurationError: The file is unreadable, or its `credentials` object is missing, empty, holds an unknown
+            name, a blank or non-text value, an incomplete key set or both brokers' keys, or Tastytrade keys.
+    """
+    credentials = _read_json(path).get("credentials")
+    if not isinstance(credentials, dict) or not credentials:
+        raise ConfigurationError(f"Janus config {path} needs a `credentials` object with {' and '.join(ALPACA_KEYS)}.")
+    unknown = sorted(set(credentials) - set(ALPACA_KEYS) - set(TASTYTRADE_KEYS))
+    if unknown:
+        raise ConfigurationError(f"Janus config {path}: unknown credential name(s) {unknown}; expected {' and '.join(ALPACA_KEYS)}.")
+    if any(name in credentials for name in TASTYTRADE_KEYS):
+        if any(name in credentials for name in ALPACA_KEYS):
+            raise ConfigurationError(f"Janus config {path} holds both Alpaca and Tastytrade keys: keep one broker's keys.")
+        raise ConfigurationError(f"Janus does not support Tastytrade yet: use Alpaca keys in {path}.")
+    for name in ALPACA_KEYS:
+        value = credentials.get(name)
+        if not isinstance(value, str) or not value.strip():
+            raise ConfigurationError(f"Janus config {path}: `{name}` is missing or blank.")
+    is_paper = "true" if mode is TradingMode.PAPER else "false"
+    return {"BROKER": "alpaca", "BROKER_API_IS_PAPER": is_paper, **{name: credentials[name] for name in ALPACA_KEYS}}
+
+
 def load_budgets(path: Path) -> dict[str, Decimal]:
     """Read the budget of every strategy from a Janus config file.
 
@@ -40,11 +95,7 @@ def load_budgets(path: Path) -> dict[str, Decimal]:
         ConfigurationError: On a missing file, invalid JSON, a missing `strategies` list,
             a duplicate name, or a budget that is not a positive number.
     """
-    try:
-        data = json.loads(path.read_text(), parse_float=Decimal)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ConfigurationError(f"Cannot read the Janus config {path}: {exc}") from exc
-    strategies = data.get("strategies") if isinstance(data, dict) else None
+    strategies = _read_json(path).get("strategies")
     if not isinstance(strategies, list):
         raise ConfigurationError(f"Janus config {path} has no `strategies` list.")
 
