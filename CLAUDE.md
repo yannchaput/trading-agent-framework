@@ -75,3 +75,8 @@ The concrete strategies are a separate, optional distribution, a uv workspace me
 ## Development workflow
 
 Work proceeds as numbered tasks from a Superpowers implementation plan (see git log: "Task N", "Tasks X-Y"). Each task is typically followed by a review-fix commit before the next task starts. Follow that same cadence for new work in this repo.
+
+## Editing CLAUDE.md files
+
+- Only decisions, contracts and gotchas that the code, a test or `git log` cannot show, each with its why in one line. Nothing a reader could infer from the code.
+- Experiments go to auto-memory, never here: run results, measurements, comparisons, dates and tuning history.
