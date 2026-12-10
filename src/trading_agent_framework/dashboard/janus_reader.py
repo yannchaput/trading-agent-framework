@@ -58,12 +58,14 @@ def _read_ledger(strategy: str, mode: str, project_root: Path) -> tuple[list[Fil
         ledger.close()
 
 
-def _position(symbol: str, holding: Holding, closes: dict[date, float]) -> BrokerPosition:
-    """A slice's holding priced at its latest daily close, its unrealized P&L from the average cost (unpriced without a close)."""
+def _position(symbol: str, holding: Holding, closes: dict[date, float], latest: float | None) -> BrokerPosition:
+    """A slice's holding priced at its latest trade, else its latest daily close; its unrealized P&L from the average cost (unpriced without either)."""
     qty, cost = float(holding.quantity), float(holding.average_cost)
-    if not closes:
+    price = latest
+    if price is None and closes:
+        price = closes[max(closes)]
+    if price is None:
         return BrokerPosition(symbol, qty, cost, None, None, None, None)
-    price = closes[max(closes)]
     return BrokerPosition(symbol, qty, cost, price, qty * price, qty * (price - cost), price / cost - 1)
 
 
@@ -74,12 +76,13 @@ def _slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reade
     if fills:
         first_day = min(market_day(fill.time) for fill in fills)
         closes = account_reader.fetch_daily_closes(data, sorted({fill.symbol for fill in fills}), first_day, today)
-    positions = [_position(symbol, holding, closes.get(symbol, {})) for symbol, holding in holdings.items()]
+    latest = account_reader.fetch_latest_prices(data, sorted(holdings))  # today's price: the daily closes stop at yesterday
+    positions = [_position(symbol, holding, closes.get(symbol, {}), latest.get(symbol)) for symbol, holding in holdings.items()]
     return daily_account_pnl(fills, [], closes, positions, today, dividends), cash_flow
 
 
 def load_slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> AccountPnl:
-    """The slice's daily P&L: its ledger fills and dividends replayed at average cost, its holdings at the latest close."""
+    """The slice's daily P&L: its ledger fills and dividends replayed at average cost, its holdings at the latest trade (else the latest close)."""
     return _slice_pnl(strategy, mode, project_root, data, today)[0]
 
 

@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from tests.fakes import FakeStockHistoricalDataClient, bar_payload
+from tests.fakes import FakeStockHistoricalDataClient, bar_payload, make_alpaca_trade
 
 from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import AlpacaCredentials
@@ -90,6 +90,32 @@ def test_load_slice_pnl_matches_hand_replay(tmp_path: Path) -> None:
     (position,) = pnl.positions
     assert (position.symbol, position.qty, position.avg_entry_price, position.current_price, position.unrealized_pl) == ("AAA", 1.0, 100.0, 130.0, 30.0)
     assert pnl.mismatches == []
+
+
+def test_load_slice_pnl_prices_today_at_the_latest_trade(tmp_path: Path) -> None:
+    root = janus_project(tmp_path, {"alpha": 1000})
+    data = closes()
+    data.trades = {"AAA": make_alpaca_trade("AAA", price=140.0)}
+
+    pnl = janus_reader.load_slice_pnl("alpha", "paper", root, data, TODAY)
+
+    # Today moves with the market (1 share, cost 100, now 140); past days keep their close (Tuesday's 130).
+    assert pnl.unrealized_now == 40.0
+    assert pnl.positions[0].current_price == 140.0
+    assert [day["unrealized"] for day in pnl.days] == [20.0, 30.0, 40.0]
+
+
+def test_load_slice_pnl_bought_today_is_priced_before_its_first_close(tmp_path: Path) -> None:
+    root = janus_project(tmp_path, {"beta": 1000})
+    ledger = JanusLedger(root / "data" / "janus" / "janus_ledger-paper.db")
+    filled(ledger, "beta", "o3", OrderSide.BUY, "2", "100", datetime(2026, 10, 7, 15, 0, tzinfo=UTC))
+    ledger.close()
+    data = FakeStockHistoricalDataClient()
+    data.trades = {"AAA": make_alpaca_trade("AAA", price=97.0)}
+
+    pnl = janus_reader.load_slice_pnl("beta", "paper", root, data, TODAY)
+
+    assert pnl.unrealized_now == -6.0  # 2 shares down 3 each: no longer flat at 0 until the close
 
 
 def test_load_slice_pnl_without_ledger_is_empty_and_creates_nothing(tmp_path: Path) -> None:

@@ -14,21 +14,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from alpaca.data.enums import Adjustment, DataFeed
-from alpaca.data.requests import StockBarsRequest
+from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
 from alpaca.data.timeframe import TimeFrame
 from dotenv import dotenv_values
 
 from trading_agent_framework.backtesting.data.yahoo_daily_bars import HISTORY_BARS, YahooDailyBars
+from trading_agent_framework.brokers.alpaca import market_data
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
 from trading_agent_framework.brokers.tastytrade.client import TastytradeSession
 from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, TastytradeSettings, TradingMode, find_project_root
 from trading_agent_framework.dashboard import janus_reader, tastytrade_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fee, Fill, ReturnBases, daily_account_pnl, market_day
+from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError
 
 if TYPE_CHECKING:
-    from alpaca.data.models import BarSet
+    from alpaca.data.models import BarSet, Trade
     from alpaca.trading.models import Position
 
     from trading_agent_framework.entities.bars import Bars
@@ -155,6 +157,10 @@ class AccountDataClient(Protocol):
         """Fetch stock bars for the request."""
         ...
 
+    def get_stock_latest_trade(self, request_params: StockLatestTradeRequest) -> dict[str, Trade]:
+        """Fetch the latest trade per requested symbol."""
+        ...
+
 
 def _parse_activity(item: dict[str, Any]) -> Fill | Fee | Dividend | None:
     """Parse one account-activity item into a fill, fee or dividend; `None` for other kinds."""
@@ -210,6 +216,16 @@ def fetch_daily_closes(client: AccountDataClient, symbols: Sequence[str], first_
     )
     barset = client.get_stock_bars(request)
     return {symbol: {market_day(bar.timestamp): bar.close for bar in bars} for symbol, bars in barset.data.items() if bars}
+
+
+def fetch_latest_prices(client: AccountDataClient, symbols: Sequence[str]) -> dict[str, float]:
+    """The latest IEX trade price per symbol, today's price before the close; a symbol without a trade is absent."""
+    if not symbols:
+        return {}
+    assets = [Asset(symbol) for symbol in symbols]
+    # shortcut: one request, no 150-symbol chunking (like fetch_daily_closes); chunk if a slice ever holds that many.
+    prices = market_data.parse_latest_trades(client.get_stock_latest_trade(market_data.build_latest_trade_request(assets)), assets)
+    return {asset.symbol: float(price) for asset, price in prices.items() if price is not None}
 
 
 def fetch_benchmark_closes(source: BenchmarkBars, first_day: date, today: date) -> dict[date, float]:
