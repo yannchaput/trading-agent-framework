@@ -32,7 +32,7 @@ def main():
     """Streamlit entry point: configure the page, apply the theme and run the top navigation."""
     st.set_page_config(  # must be the first Streamlit call
         page_title="Yann's Trading Bots",
-        page_icon="📊",
+        page_icon=str(ASSETS / "logo-icon.svg"),
         layout="wide",
         initial_sidebar_state="expanded",
     )
