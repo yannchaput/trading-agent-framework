@@ -123,7 +123,7 @@ class JanusRow:
 
 
 def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
-    """The shared account's value, its unallocated part (owned by no slice) and one row per configured slice with its P&L.
+    """The shared account's value, the slices' total P&L (each value minus its budget) and one row per configured slice with its P&L.
 
     The account is read with the Janus config's trading keys, the account every slice trades; the daily closes with
     the first configured strategy's market-data keys. The caller checks that the config lists a strategy. Each
@@ -146,4 +146,4 @@ def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, f
         drawdown = _max_drawdown_pct(budget, list(slice_equity_closes(budget, pnl).values()))
         row = JanusRow(strategy, budget, round(value, 2), round(budget + cash_flow, 2), round((value / budget - 1) * 100, 2), drawdown)
         slices.append((row, pnl))
-    return account_value, round(account_value - sum(row.value for row, _ in slices), 2), slices
+    return account_value, round(sum(row.value - row.budget for row, _ in slices), 2), slices

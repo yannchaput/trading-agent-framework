@@ -60,7 +60,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
 
     def overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
         calls.append((mode, project_root))
-        return 2000.0, 465.0, [(row, PNL) for row in ROWS]
+        return 2000.0, 35.0, [(row, PNL) for row in ROWS]
 
     monkeypatch.setattr(janus_reader, "janus_overview", overview)
 
@@ -71,7 +71,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert calls == [("paper", root)]
     assert at.dataframe[0].value["strategy"].tolist() == ["alpha", "beta"]
     page_text = " ".join(md.value for md in at.markdown)
-    assert "$2,000.00" in page_text and "$465.00" in page_text
+    assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text and "Unallocated" not in page_text
     assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice
 
 

@@ -12,7 +12,7 @@ from requests import RequestException
 
 from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard._pages.account import return_bases
-from trading_agent_framework.dashboard.components.charts import account_returns_chart
+from trading_agent_framework.dashboard.components.charts import account_returns_chart, signed_usd
 from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
 from trading_agent_framework.dashboard.janus_reader import JanusRow
 from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct
@@ -40,7 +40,7 @@ def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl) -> N
 
 
 def page_janus() -> None:
-    """The Janus tab: the account value, its unallocated cash, one row per slice and each slice's daily % against SPY."""
+    """The Janus tab: the account value, the slices' total P&L, one row per slice and each slice's daily % against SPY."""
     st.title("Janus")
     mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="paper", key="janus_mode") or "paper"
     try:
@@ -48,7 +48,7 @@ def page_janus() -> None:
             st.info(f"No Janus config for {mode}")
             return
         today = datetime.now(MARKET_TZ).date()
-        account_value, unallocated, slices = _overview(mode, today)
+        account_value, total_pnl, slices = _overview(mode, today)
     except ConfigurationError as exc:
         st.error(str(exc))
         return
@@ -56,9 +56,11 @@ def page_janus() -> None:
         st.error(f"Could not read the Janus slices: {exc}")
         return
 
-    for column, (label, value) in zip(st.columns(2), [("Account value", account_value), ("Unallocated cash", unallocated)], strict=True):
-        with column:
-            render_metric_card(label, f"${value:,.2f}")
+    account_column, pnl_column = st.columns(2)
+    with account_column:
+        render_metric_card("Account value", f"${account_value:,.2f}")
+    with pnl_column:
+        render_metric_card("Total P&L", signed_usd(total_pnl), tone="positive" if total_pnl >= 0 else "negative")
     st.dataframe(
         pd.DataFrame([asdict(row) for row, _ in slices]),
         hide_index=True,
@@ -66,8 +68,8 @@ def page_janus() -> None:
         column_config={
             "strategy": st.column_config.TextColumn("Strategy"),
             "budget": st.column_config.NumberColumn("Budget", format="$%,.2f"),
-            "value": st.column_config.NumberColumn("Value", format="$%,.2f"),
-            "cash": st.column_config.NumberColumn("Cash", format="$%,.2f"),
+            "value": st.column_config.NumberColumn("Total value (inc. cash)", format="$%,.2f"),
+            "cash": st.column_config.NumberColumn("Remaining cash", format="$%,.2f"),
             "return_pct": st.column_config.NumberColumn("Return", format="%+.2f%%"),
             "max_drawdown_pct": st.column_config.NumberColumn("Max drawdown", format="%.2f%%"),
         },

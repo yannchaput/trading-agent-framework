@@ -204,8 +204,8 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
   it can no longer read its slice.
 - **A strategy listed in the config refuses `--standalone`**, since two processes would trade the same money. Remove
   it from the config to run it standalone.
-- **Monitor** in the dashboard (`uv run dashboard`): the Janus tab shows the account value, the unallocated cash
-  and every slice side by side (budget, value, cash, return, max drawdown), with each slice's daily return against
+- **Monitor** in the dashboard (`uv run dashboard`): the Janus tab shows the account value, the slices' total P&L
+  and every slice side by side (budget, total value incl. cash, remaining cash, return, max drawdown), with each slice's daily return against
   SPY. The Live and Paper tabs show a Janus strategy's own slice, not the whole account.
 
 ## Components
