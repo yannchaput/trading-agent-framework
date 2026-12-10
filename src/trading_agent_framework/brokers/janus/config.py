@@ -65,9 +65,10 @@ def janus_trading_env(path: Path, mode: TradingMode) -> dict[str, str]:
     credentials = _read_json(path).get("credentials")
     if not isinstance(credentials, dict) or not credentials:
         raise ConfigurationError(f"Janus config {path} needs a `credentials` object with {' and '.join(ALPACA_KEYS)}.")
-    unknown = sorted(set(credentials) - set(ALPACA_KEYS) - set(TASTYTRADE_KEYS))
+    unknown = set(credentials) - set(ALPACA_KEYS) - set(TASTYTRADE_KEYS)
     if unknown:
-        raise ConfigurationError(f"Janus config {path}: unknown credential name(s) {unknown}; expected {' and '.join(ALPACA_KEYS)}.")
+        # The names are not printed: a key pasted in the name slot would land in the terminal and the logs.
+        raise ConfigurationError(f"Janus config {path}: {len(unknown)} unknown credential name(s); the only names are {' and '.join(ALPACA_KEYS)}.")
     if any(name in credentials for name in TASTYTRADE_KEYS):
         if any(name in credentials for name in ALPACA_KEYS):
             raise ConfigurationError(f"Janus config {path} holds both Alpaca and Tastytrade keys: keep one broker's keys.")

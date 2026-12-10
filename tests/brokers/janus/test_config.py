@@ -81,8 +81,9 @@ def test_janus_trading_env_reads_alpaca_keys_and_mode(tmp_path: Path) -> None:
         {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": SECRET, "TASTYTRADE_CLIENT_SECRET": SECRET},
         TASTYTRADE,
         [SECRET],
+        {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s", SECRET: "x"},
     ],
-    ids=["missing", "null", "empty", "key-without-secret", "blank-secret", "number", "key-null", "unknown-key", "both-brokers", "tastytrade", "not-an-object"],
+    ids=["missing", "null", "empty", "key-without-secret", "blank-secret", "number", "key-null", "unknown-key", "both-brokers", "tastytrade", "not-an-object", "key-pasted-as-a-name"],
 )
 def test_janus_trading_env_refuses_without_printing_a_key(tmp_path: Path, credentials: object) -> None:
     path = _config(tmp_path, credentials)
