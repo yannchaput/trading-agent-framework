@@ -12,6 +12,7 @@ trading modes: `live`, `paper`, `backtesting`.
 uv sync                                   # install/update the core only: no strategy (exact sync: it also REMOVES the strategies package if installed)
 uv sync --all-packages --extra dashboard  # development: core + the `trading-agent-strategies` workspace package + the dashboard extra (what CI runs); a later plain `uv run ...` keeps them
 uv run agent <strategy_name> <live|paper|backtesting>  # run a strategy (found through the `trading_agent_framework.strategies` entry points, so `trading-agent-strategies` must be installed)
+uv run agent --janus <strategy_name> <live|paper>  # share one Alpaca account with other strategy processes through Janus (budgets in `data/janus/janus_config-<mode>.json`); `--standalone` is the default
 uv run agent --window 2y_latest <strategy_name> backtesting  # backtest on a `PredefinedWindow` value instead of the strategy's default window (backtesting only)
 uv run agent --start 2024-09-02 --end 2026-11-14 <strategy_name> backtesting  # exact dates (both required, not with --window): reproduces a run whose window a preset no longer gives
 uv run dashboard [--benchmark-dir PATH]   # Streamlit dashboard: Live and Paper tabs (P&L per day from the strategy's Alpaca or Tastytrade account), Backtesting tab (logs/ and memory/ run history) and Models tab (vLLM benchmark results)
@@ -40,10 +41,11 @@ Layered, broker-agnostic by design:
 - `config/env.py` -- strategy/mode env file resolution, `BrokerSettings` (`BROKER`, `BROKER_API_IS_PAPER`), `IbkrSettings`, `TastytradeSettings`, and `AlpacaCredentials.for_trading/for_news/for_data`.
 - `clock.py` -- `MarketClock` ABC + `MarketSession`: the executor's only source of time and waiting (the seam a future backtest clock plugs into).
 - `log.py` -- `ColorLogger` (`log_info`/`log_warning`/... with ANSI colours) and `setup_strategy_logging` (lumibot-style `logs/<strategy>/<mode>/<ts>_<mode>/<mode>.log`).
+- `brokers/janus/` -- Janus, several strategy processes sharing one Alpaca account through per-strategy budget slices and a shared SQLite ledger; contracts in `brokers/CLAUDE.md`.
 
 Detail for each area lives in a nested `CLAUDE.md`, loaded when you work under that directory (paths relative to `src/trading_agent_framework/`):
 
-- `brokers/CLAUDE.md` -- `Broker` template, `OrderTracker`, fees, Alpaca, IBKR and Tastytrade brokers, market-data, IBKR and Tastytrade gotchas.
+- `brokers/CLAUDE.md` -- `Broker` template, `OrderTracker`, fees, Alpaca, IBKR and Tastytrade brokers, market-data, IBKR and Tastytrade gotchas, Janus contracts.
 - `backtesting/CLAUDE.md` -- `BacktestBroker`, data sources, fills, ledger, report, and every backtest-fidelity rule.
 - `core/CLAUDE.md` -- `Strategy`, `StrategyExecutor`, timing, the market regime.
 - `agents/CLAUDE.md` -- `AgentManager`, telemetry, tool-call repair, and the research-tool clock gate (`agents/tools/`).
@@ -73,3 +75,8 @@ The concrete strategies are a separate, optional distribution, a uv workspace me
 ## Development workflow
 
 Work proceeds as numbered tasks from a Superpowers implementation plan (see git log: "Task N", "Tasks X-Y"). Each task is typically followed by a review-fix commit before the next task starts. Follow that same cadence for new work in this repo.
+
+## Editing CLAUDE.md files
+
+- Only decisions, contracts and gotchas that the code, a test or `git log` cannot show, each with its why in one line. Nothing a reader could infer from the code.
+- Experiments go to auto-memory, never here: run results, measurements, comparisons, dates and tuning history.

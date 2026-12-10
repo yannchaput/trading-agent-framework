@@ -35,6 +35,10 @@ class InsufficientFundsError(OrderValidationError):
         self.max_quantity = max_quantity
 
 
+class JanusRefusedError(OrderValidationError):
+    """Janus refused an order: it does not fit the strategy's slice of a shared account (cash or shares)."""
+
+
 class OrderEventError(BrokerError, ValueError):
     """Raised when an order event cannot be processed."""
 

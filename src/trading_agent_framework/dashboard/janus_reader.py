@@ -1,0 +1,144 @@
+"""Janus slices for the dashboard: each strategy's share of the shared Alpaca account, read from the Janus ledger.
+
+Streamlit-free and read-only: a missing ledger means no fills, never a new database. This is the ledger-to-dashboard
+seam, the only place the ledger's `Decimal` money becomes float.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
+from trading_agent_framework.brokers.janus.config import config_path, ledger_path, load_budgets
+from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
+from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.dashboard import account_reader
+from trading_agent_framework.dashboard.pnl import AccountPnl, BrokerPosition, Dividend, Fill, daily_account_pnl, market_day
+
+
+def janus_budgets(mode: str, project_root: Path) -> dict[str, float]:
+    """Every configured strategy's budget in dollars; `{}` when the mode has no Janus config."""
+    path = config_path(project_root, TradingMode(mode))
+    if not path.exists():
+        return {}
+    return {name: float(budget) for name, budget in load_budgets(path).items()}
+
+
+def slice_fills(ledger: JanusLedger, strategy: str) -> list[Fill]:
+    """One `Fill` per filled ledger order of the strategy, in send order (`daily_account_pnl` sorts them by time)."""
+    return [
+        Fill(
+            time=order.filled_at or order.created_at,
+            symbol=order.symbol,
+            side=order.side,
+            qty=float(order.filled_quantity),
+            price=float(order.avg_fill_price or 0),  # a filled row without a price makes `ledger.holdings` raise
+        )
+        for order in ledger.filled_orders(strategy)
+    ]
+
+
+def slice_dividends(ledger: JanusLedger, strategy: str) -> list[Dividend]:
+    """The strategy's share of every dividend, oldest first."""
+    return [Dividend(day=day, amount=float(amount)) for day, amount in ledger.dividends(strategy)]
+
+
+def _read_ledger(strategy: str, mode: str, project_root: Path) -> tuple[list[Fill], list[Dividend], dict[str, Holding], float]:
+    """The slice's fills, dividends, holdings and cash flow; all empty when the ledger file does not exist."""
+    path = ledger_path(project_root, TradingMode(mode))
+    if not path.exists():
+        return [], [], {}, 0.0
+    ledger = JanusLedger(path)
+    try:
+        return slice_fills(ledger, strategy), slice_dividends(ledger, strategy), ledger.holdings(strategy), float(ledger.cash_flow(strategy))
+    finally:
+        ledger.close()
+
+
+def _position(symbol: str, holding: Holding, closes: dict[date, float]) -> BrokerPosition:
+    """A slice's holding priced at its latest daily close, its unrealized P&L from the average cost (unpriced without a close)."""
+    qty, cost = float(holding.quantity), float(holding.average_cost)
+    if not closes:
+        return BrokerPosition(symbol, qty, cost, None, None, None, None)
+    price = closes[max(closes)]
+    return BrokerPosition(symbol, qty, cost, price, qty * price, qty * (price - cost), price / cost - 1)
+
+
+def _slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> tuple[AccountPnl, float]:
+    """The slice's P&L and its cash flow (money in minus money out since the budget)."""
+    fills, dividends, holdings, cash_flow = _read_ledger(strategy, mode, project_root)
+    closes: dict[str, dict[date, float]] = {}
+    if fills:
+        first_day = min(market_day(fill.time) for fill in fills)
+        closes = account_reader.fetch_daily_closes(data, sorted({fill.symbol for fill in fills}), first_day, today)
+    positions = [_position(symbol, holding, closes.get(symbol, {})) for symbol, holding in holdings.items()]
+    return daily_account_pnl(fills, [], closes, positions, today, dividends), cash_flow
+
+
+def load_slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> AccountPnl:
+    """The slice's daily P&L: its ledger fills and dividends replayed at average cost, its holdings at the latest close."""
+    return _slice_pnl(strategy, mode, project_root, data, today)[0]
+
+
+def slice_equity_closes(budget: float, pnl: AccountPnl) -> dict[date, float]:
+    """The slice's equity at each day's close: the budget plus the realized P&L so far plus that close's unrealized P&L.
+
+    The day before the first day holds the budget, so the first day's return has a base.
+    """
+    if not pnl.days:
+        return {}
+    equity = {date.fromisoformat(pnl.days[0]["date"]) - timedelta(days=1): budget}
+    realized = 0.0
+    for day in pnl.days:
+        realized += day["realized"]
+        equity[date.fromisoformat(day["date"])] = round(budget + realized + day["unrealized"], 2)
+    return equity
+
+
+def _max_drawdown_pct(budget: float, equity: list[float]) -> float:
+    """The deepest fall from a running peak, in percent (0 or negative); the budget is the first peak."""
+    peak, deepest = budget, 0.0
+    for value in equity:
+        peak = max(peak, value)
+        deepest = min(deepest, (value / peak - 1) * 100)
+    return round(deepest, 2)
+
+
+@dataclass(frozen=True, slots=True)
+class JanusRow:
+    """One slice of the Janus tab, in dollars and percent."""
+
+    strategy: str
+    budget: float
+    value: float  # budget + realized + unrealized now
+    cash: float  # budget + the ledger's cash flow
+    return_pct: float  # value over budget
+    max_drawdown_pct: float  # over the daily equity closes, 0 or negative
+
+
+def janus_overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
+    """The shared account's value, its unallocated part (owned by no slice) and one row per configured slice with its P&L.
+
+    The keys come from the first configured strategy's env file: every slice trades the same account. The caller
+    checks that the mode's Janus config lists a strategy. Each slice's P&L comes back with its row, so the page draws
+    its daily returns without fetching its closes again.
+
+    Raises:
+        ConfigurationError: When that env file is missing.
+    """
+    budgets = janus_budgets(mode, project_root)
+    trading_creds, data_creds = account_reader.load_account_credentials(next(iter(budgets)), mode, project_root / "env")
+    trading = cast(account_reader.AccountTradingClient, build_trading_client(trading_creds))
+    data = cast(account_reader.AccountDataClient, build_stock_data_client(data_creds))
+    account_value = float(cast(dict[str, Any], trading.get("/account"))["portfolio_value"])
+    slices = []
+    for strategy, budget in budgets.items():
+        pnl, cash_flow = _slice_pnl(strategy, mode, project_root, data, today)
+        value = budget + pnl.realized_total + pnl.unrealized_now
+        drawdown = _max_drawdown_pct(budget, list(slice_equity_closes(budget, pnl).values()))
+        row = JanusRow(strategy, budget, round(value, 2), round(budget + cash_flow, 2), round((value / budget - 1) * 100, 2), drawdown)
+        slices.append((row, pnl))
+    return account_value, round(account_value - sum(row.value for row, _ in slices), 2), slices

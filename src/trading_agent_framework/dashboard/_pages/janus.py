@@ -1,0 +1,76 @@
+"""Janus tab: every strategy's slice of the shared Alpaca account side by side, read from the Janus ledger."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import date, datetime
+
+import pandas as pd
+import streamlit as st
+from alpaca.common.exceptions import APIError
+from requests import RequestException
+
+from trading_agent_framework.dashboard import account_reader, janus_reader
+from trading_agent_framework.dashboard._pages.account import return_bases
+from trading_agent_framework.dashboard.components.charts import account_returns_chart
+from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+from trading_agent_framework.dashboard.janus_reader import JanusRow
+from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct
+from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, YahooDataError
+
+
+@st.cache_data(show_spinner="Reading the Janus slices...", ttl="5m", max_entries=8)
+def _overview(mode: str, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
+    return janus_reader.janus_overview(mode, account_reader.default_env_dir().parent, today)
+
+
+def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl) -> None:
+    """The slice's daily % against SPY's, from the P&L the overview loaded; a failed fetch costs this plot only."""
+    if not pnl.days:
+        st.caption(f"{strategy}: no fill yet.")
+        return
+    try:
+        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), today, pnl)
+    except (APIError, RequestException, BrokerError, ConfigurationError, YahooDataError) as exc:
+        st.warning(f"{strategy}: could not load the daily returns: {exc}")
+        return
+    chart = account_returns_chart(daily_returns_pct(pnl.days, bases), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}: daily return vs {account_reader.BENCHMARK_SYMBOL}")
+    st.plotly_chart(chart, width="stretch")
+
+
+def page_janus() -> None:
+    """The Janus tab: the account value, its unallocated cash, one row per slice and each slice's daily % against SPY."""
+    st.title("Janus")
+    mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="paper", key="janus_mode") or "paper"
+    try:
+        if not janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent):
+            st.info(f"No Janus config for {mode}")
+            return
+        today = datetime.now(MARKET_TZ).date()
+        account_value, unallocated, slices = _overview(mode, today)
+    except ConfigurationError as exc:
+        st.error(str(exc))
+        return
+    except (APIError, RequestException, BrokerError) as exc:
+        st.error(f"Could not read the Janus slices: {exc}")
+        return
+
+    for column, (label, value) in zip(st.columns(2), [("Account value", account_value), ("Unallocated cash", unallocated)], strict=True):
+        with column:
+            render_metric_card(label, f"${value:,.2f}")
+    st.dataframe(
+        pd.DataFrame([asdict(row) for row, _ in slices]),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "strategy": st.column_config.TextColumn("Strategy"),
+            "budget": st.column_config.NumberColumn("Budget", format="$%,.2f"),
+            "value": st.column_config.NumberColumn("Value", format="$%,.2f"),
+            "cash": st.column_config.NumberColumn("Cash", format="$%,.2f"),
+            "return_pct": st.column_config.NumberColumn("Return", format="%+.2f%%"),
+            "max_drawdown_pct": st.column_config.NumberColumn("Max drawdown", format="%.2f%%"),
+        },
+    )
+    for row, pnl in slices:
+        _render_returns(row.strategy, mode, today, pnl)

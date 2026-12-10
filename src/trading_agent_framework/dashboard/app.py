@@ -1,4 +1,4 @@
-"""Streamlit dashboard: Live, Paper, Backtesting and Models tabs.
+"""Streamlit dashboard: Live, Paper, Janus, Backtesting and Models tabs.
 
 Run via: uv run dashboard [--benchmark-dir PATH]
 Or:      uv run streamlit run src/trading_agent_framework/dashboard/app.py [-- --benchmark-dir PATH]
@@ -10,6 +10,7 @@ import streamlit as st
 
 from trading_agent_framework.dashboard._pages.account import page_live, page_paper
 from trading_agent_framework.dashboard._pages.backtesting import page_backtesting
+from trading_agent_framework.dashboard._pages.janus import page_janus
 from trading_agent_framework.dashboard._pages.models import page_models
 from trading_agent_framework.dashboard.theme import apply_theme
 
@@ -20,6 +21,7 @@ ASSETS = Path(__file__).parent / "assets"
 NAV_PAGES = (
     ("Live", "live", page_live),
     ("Paper", "paper", page_paper),
+    ("Janus", "janus", page_janus),
     ("Backtesting", "backtesting", page_backtesting),
     ("Models", "models", page_models),
 )

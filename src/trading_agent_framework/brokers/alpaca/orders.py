@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable, Iterable, Mapping
 from decimal import ROUND_HALF_UP, Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from uuid import uuid4
 
 from alpaca.trading.enums import OrderSide as AlpacaOrderSide
@@ -120,6 +120,10 @@ class AlpacaTradingClient(Protocol):
 
     def set_account_configurations(self, account_configurations: AlpacaAccountConfiguration) -> AlpacaAccountConfiguration:
         """Update the account configuration."""
+        ...
+
+    def get(self, path: str, data: dict[str, Any] | str | None = None, **kwargs: Any) -> Any:
+        """GET a raw trading API path (used for account activities, which have no typed SDK call)."""
         ...
 
 

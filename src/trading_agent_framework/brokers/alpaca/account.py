@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date, datetime
-from typing import TYPE_CHECKING, cast
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
 from alpaca.trading.requests import GetCalendarRequest
 
 from trading_agent_framework.brokers.alpaca.orders import _field, _to_decimal
-from trading_agent_framework.entities.account import AccountBalances
+from trading_agent_framework.entities.account import AccountBalances, DividendActivity
 from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BrokerError
 
@@ -32,6 +33,27 @@ def parse_account(response: object) -> AccountBalances:
     if cash is None or equity is None or buying_power is None:
         raise BrokerError("Alpaca account response is missing cash, equity or buying_power")
     return AccountBalances(cash=cash, portfolio_value=equity, buying_power=buying_power)
+
+
+def parse_dividend_activities(items: list[dict[str, Any]]) -> list[DividendActivity]:
+    """Keep the dividend credits (DIV) and their non-resident withholding (DIVNRA, negative as Alpaca signs it).
+
+    Args:
+        items: Raw `/account/activities` items (the SDK's activity models need an `account_id` these lack).
+
+    Returns:
+        One `DividendActivity` per DIV or DIVNRA item, in the given order.
+    """
+    return [
+        DividendActivity(
+            activity_id=item["id"],
+            symbol=item["symbol"],
+            day=date.fromisoformat(str(item["date"])[:10]),
+            amount=Decimal(str(item["net_amount"])),
+        )
+        for item in items
+        if item.get("activity_type") in ("DIV", "DIVNRA")
+    ]
 
 
 def build_calendar_request(start: date, end: date) -> GetCalendarRequest:

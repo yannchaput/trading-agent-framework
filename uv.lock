@@ -2842,7 +2842,7 @@ wheels = [
 
 [[package]]
 name = "trading-agent-framework"
-version = "0.1.3"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "alpaca-py" },
@@ -2914,7 +2914,7 @@ dev = [
 
 [[package]]
 name = "trading-agent-strategies"
-version = "0.1.3"
+version = "0.2.0"
 source = { editable = "packages/strategies" }
 dependencies = [
     { name = "trading-agent-framework" },

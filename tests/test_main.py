@@ -97,6 +97,7 @@ def test_live_tastytrade_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(main_module, "find_project_root", lambda: None)
     monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(main_module, "build_broker", lambda name: built.append(name) or FakeBroker(FakeClock(et(2026, 10, 15, 10)), strategy_name=name))
+    monkeypatch.setattr(main_module, "supervise", lambda broker, *a, **k: broker)
     monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
     monkeypatch.setenv("BROKER", "tastytrade")
     monkeypatch.setenv("BROKER_API_IS_PAPER", "false")
@@ -109,7 +110,7 @@ def test_live_tastytrade_is_not_refused(monkeypatch: pytest.MonkeyPatch) -> None
 def _run_main(monkeypatch: pytest.MonkeyPatch, *argv: str) -> list[tuple[str, TradingMode, PredefinedWindow | tuple[datetime, datetime] | None]]:
     calls: list[tuple[str, TradingMode, PredefinedWindow | tuple[datetime, datetime] | None]] = []
     monkeypatch.setattr("sys.argv", ["agent", *argv])
-    monkeypatch.setattr(main_module, "_run_strategy", lambda console, mode, strategy, window=None: calls.append((strategy, mode, window)))
+    monkeypatch.setattr(main_module, "_run_strategy", lambda console, mode, strategy, window=None, janus=False: calls.append((strategy, mode, window)))
     main_module.main()
     return calls
 
@@ -189,3 +190,58 @@ def test_the_window_reaches_build_strategy(monkeypatch: pytest.MonkeyPatch) -> N
     main_module._run_strategy(Console(), TradingMode.BACKTESTING, "bull_bear", PredefinedWindow.MONTH)
 
     assert seen == [PredefinedWindow.MONTH]
+
+
+def test_janus_and_standalone_together_is_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sys.argv", ["agent", "--janus", "--standalone", "bull_bear", "paper"])
+    monkeypatch.setattr(main_module, "_run_strategy", lambda *a, **k: pytest.fail("the run started"))
+
+    with pytest.raises(SystemExit) as excinfo:
+        main_module.main()
+
+    assert excinfo.value.code == 2
+
+
+def test_janus_is_refused_in_backtesting(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["agent", "bull_bear", "backtesting", "--janus"])
+    monkeypatch.setattr(main_module, "find_project_root", lambda: pytest.fail("the run started despite --janus"))
+
+    with pytest.raises(SystemExit) as excinfo:
+        main_module.main()
+
+    assert excinfo.value.code == 1
+    assert "--janus applies to live and paper only" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("flags", "janus"), [(["--janus"], True), (["--standalone"], False), ([], False)])
+def test_the_janus_flag_reaches_supervise(monkeypatch: pytest.MonkeyPatch, flags: list[str], janus: bool) -> None:
+    from tests.fakes import FakeBroker, FakeClock, et
+
+    seen: list[tuple[str, TradingMode, bool]] = []
+
+    def supervise(broker, strategy, mode, janus, project_root):
+        seen.append((strategy, mode, janus))
+        return broker
+
+    monkeypatch.setattr("sys.argv", ["agent", "bull_bear", "paper", *flags])
+    monkeypatch.setattr(main_module, "find_project_root", lambda: None)
+    monkeypatch.setattr(main_module, "load_strategy_env", lambda *args, **kwargs: None)
+    monkeypatch.setattr(main_module, "build_broker", lambda name: FakeBroker(FakeClock(et(2026, 12, 9, 10)), strategy_name=name))
+    monkeypatch.setattr(main_module, "supervise", supervise)
+    monkeypatch.setattr(main_module, "build_strategy", lambda strategy, broker, mode, window: None)
+    monkeypatch.delenv("BROKER", raising=False)
+
+    main_module.main()
+
+    assert seen == [("bull_bear", TradingMode.PAPER, janus)]
+
+
+def test_help_lists_janus_and_standalone(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["agent", "--help"])
+
+    with pytest.raises(SystemExit):
+        main_module.main()
+
+    out = capsys.readouterr().out
+    assert "--janus" in out
+    assert "--standalone" in out

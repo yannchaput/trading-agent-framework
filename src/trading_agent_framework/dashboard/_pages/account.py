@@ -11,7 +11,7 @@ import streamlit as st
 from alpaca.common.exceptions import APIError
 from requests import RequestException
 
-from trading_agent_framework.dashboard import account_reader
+from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard.components.charts import account_pnl_chart, account_returns_chart, signed_usd
 from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
 from trading_agent_framework.dashboard.pnl import AccountPnl, ReturnBases, daily_returns_pct, days_between
@@ -26,14 +26,20 @@ _BROKER_COST_BASIS = {
 
 
 @st.cache_data(show_spinner="Fetching the account from the broker...", ttl="5m", max_entries=32)
-def _account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
+def account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
+    """The strategy's daily P&L, cached for 5 minutes (shared with the Janus tab)."""
     # Keyed by name, mode and day only: the keys are re-read from the env file inside, never cached or shown.
     return account_reader.load_strategy_pnl(strategy, mode, account_reader.default_env_dir(), today)
 
 
 @st.cache_data(show_spinner=False, ttl="5m", max_entries=32)
-def _return_bases(strategy: str, mode: str, first_day: date, today: date) -> ReturnBases:
-    return account_reader.load_strategy_return_bases(strategy, mode, account_reader.default_env_dir(), first_day, today)
+def return_bases(strategy: str, mode: str, first_day: date, today: date, _pnl: AccountPnl) -> ReturnBases:
+    """The strategy's equity and SPY closes behind its daily %, cached for 5 minutes (shared with the Janus tab).
+
+    `_pnl` is the strategy's P&L already loaded (a Janus slice's equity is built from it); the leading underscore keeps
+    it out of the cache key, which the strategy, mode and day already fix.
+    """
+    return account_reader.load_strategy_return_bases(strategy, mode, account_reader.default_env_dir(), first_day, today, _pnl)
 
 
 def _problems(pnl: AccountPnl) -> list[str]:
@@ -77,7 +83,7 @@ def _render_returns(strategy: str, mode: str, pnl: AccountPnl, start: date, end:
     then cut to the window, so the window's first day still has its base. A failed fetch costs this plot only.
     """
     try:
-        bases = _return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date())
+        bases = return_bases(strategy, mode, date.fromisoformat(pnl.days[0]["date"]), datetime.now(MARKET_TZ).date(), pnl)
     except (APIError, RequestException, BrokerError, YahooDataError) as exc:
         st.warning(f"Could not load the daily returns: {exc}")
         return
@@ -115,6 +121,10 @@ def _render_positions(pnl: AccountPnl) -> None:
 def page_account(mode: str) -> None:
     """One tab: the sidebar picks the strategy, the page shows its account's P&L per day and its open positions."""
     st.title(mode.capitalize())
+    try:
+        janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent)
+    except ConfigurationError as exc:
+        st.error(f"{str(exc).rstrip('.')}. Until it is fixed, only the DASHBOARD_DISPLAY strategies are listed, and a strategy run under Janus shows its whole account's P&L, not its slice.")
     strategies = account_reader.strategies_for_mode(mode, account_reader.default_env_dir())
     if not strategies:
         st.info(f"No strategy to show for {mode}: add DASHBOARD_DISPLAY=true to an env/.env.<strategy>.{mode} file with BROKER=alpaca or tastytrade.")
@@ -132,8 +142,8 @@ def page_account(mode: str) -> None:
     )
     st.session_state[remembered] = strategy
     if st.sidebar.button("Refresh", icon=":material/refresh:", width="stretch", key=f"account_refresh_{mode}"):
-        _account_pnl.clear()
-        _return_bases.clear()
+        account_pnl.clear()
+        return_bases.clear()
 
     try:
         # The account the keys really hit, which the env file's name may not say (BROKER_API_IS_PAPER).
@@ -142,7 +152,7 @@ def page_account(mode: str) -> None:
         st.caption(f"{strategy} · {'paper' if is_paper else 'live'} {name} account")
         if is_paper != (mode == "paper"):
             st.warning(f"env/.env.{strategy}.{mode} points at the {'PAPER' if is_paper else 'LIVE'} {name} account (BROKER_API_IS_PAPER={'true' if is_paper else 'false'}), not a {mode} one.")
-        pnl = _account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
+        pnl = account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
     except ConfigurationError as exc:
         st.error(f"env/.env.{strategy}.{mode}: {exc}")
         return

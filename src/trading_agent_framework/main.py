@@ -1,4 +1,4 @@
-"""Command-line entry point: `agent [--window WINDOW | --start DATE --end DATE] <strategy> <live|paper|backtesting>`."""
+"""Command-line entry point: `agent [--window WINDOW | --start DATE --end DATE] [--janus | --standalone] <strategy> <live|paper|backtesting>`."""
 
 import argparse
 import logging
@@ -14,6 +14,7 @@ from trading_agent_framework.backtesting.placeholder import PlaceholderBroker
 from trading_agent_framework.backtesting.time_window import PredefinedWindow
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.factory import build_broker
+from trading_agent_framework.brokers.janus.setup import supervise
 from trading_agent_framework.config import find_project_root, load_strategy_env
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TradingMode
 from trading_agent_framework.utils.clock import MARKET_TZ
@@ -40,7 +41,13 @@ def _market_midnight(text: str) -> datetime:
         raise argparse.ArgumentTypeError(f"{text!r} is not a YYYY-MM-DD date") from exc
 
 
-def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, window: PredefinedWindow | tuple[datetime, datetime] | None = None) -> None:
+def _run_strategy(
+    console: Console,
+    trading_mode: TradingMode,
+    strategy: str,
+    window: PredefinedWindow | tuple[datetime, datetime] | None = None,
+    janus: bool = False,
+) -> None:
     """Load and run the selected strategy.
 
     Args:
@@ -49,12 +56,16 @@ def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, wi
         strategy (str): the name of the strategy to run
         window (PredefinedWindow | tuple[datetime, datetime] | None): backtest window, or explicit (start, end), replacing the strategy's default;
             only valid in backtesting mode.
+        janus (bool): run under the Janus portfolio manager; only valid in live and paper mode.
 
     Returns:
         None
     """
     if window is not None and trading_mode is not TradingMode.BACKTESTING:
         console.print(f"--window, --start and --end only apply in backtesting mode, not {trading_mode.value}", style="bold red")
+        raise SystemExit(1)
+    if janus and trading_mode is TradingMode.BACKTESTING:
+        console.print("--janus applies to live and paper only", style="bold red")
         raise SystemExit(1)
     console.print(f"Running strategy: [bold cyan2]{strategy}[/bold cyan2] in [bold dark_red]{trading_mode.value}[/bold dark_red] mode")
 
@@ -66,7 +77,7 @@ def _run_strategy(console: Console, trading_mode: TradingMode, strategy: str, wi
     else:
         try:
             _refuse_tastytrade_sandbox()
-            broker = build_broker(strategy)
+            broker = supervise(build_broker(strategy), strategy, trading_mode, janus, project_root)
         except (ConfigurationError, BrokerError) as exc:
             console.print(str(exc), style="bold red")
             raise SystemExit(1) from exc
@@ -124,6 +135,9 @@ def main() -> None:
     parser.add_argument("--window", choices=[window.value for window in PredefinedWindow], help="backtest window replacing the strategy's default (backtesting only)")
     parser.add_argument("--start", type=_market_midnight, metavar="YYYY-MM-DD", help="first day of the backtest, replacing the strategy's default (needs --end; backtesting only)")
     parser.add_argument("--end", type=_market_midnight, metavar="YYYY-MM-DD", help="last day of the backtest, replacing the strategy's default (needs --start; backtesting only)")
+    run_mode = parser.add_mutually_exclusive_group()
+    run_mode.add_argument("--janus", action="store_true", help="run under the Janus portfolio manager (live/paper, Alpaca)")
+    run_mode.add_argument("--standalone", action="store_true", help="run alone on the strategy's own account (default)")
     args = parser.parse_intermixed_args()
     if (args.start is None) != (args.end is None):
         parser.error("--start and --end go together")
@@ -137,7 +151,7 @@ def main() -> None:
     if args.strategy is None or args.trading_mode is None:
         # The "[" need to be escaped in the console to avoid being interpreted as optional arguments by the shell
         # The closing bracket does not need to be escaped because it is not interpreted as an optional argument by the shell.
-        console.print("Usage: agent \\[--window window] \\[strategy_name] \\[trading_mode]", style="bold red")
+        console.print("Usage: agent \\[--window window] \\[--janus|--standalone] \\[strategy_name] \\[trading_mode]", style="bold red")
         console.print("Available strategies:", style="bold white")
         print_available_strategies()
         console.print("Available trading modes:", style="bold magenta")
@@ -162,7 +176,7 @@ def main() -> None:
 
     # Get the trading mode from the command-line argument and convert it to the TradingMode enum
     enum_mode = TradingMode(trading_mode)
-    _run_strategy(console, enum_mode, strategy, window)
+    _run_strategy(console, enum_mode, strategy, window, args.janus)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ A trading agent harness managing runtime, the broker layer, agent layer, memory 
 | Build the strategies package | `uv build --package trading-agent-strategies` |
 | Build both packages | `uv build --all-packages` |
 | Run a strategy | `uv run agent <strategy_name> <trading_mode>` (backtesting only: `--window <PredefinedWindow value>`, e.g. `uv run agent --window 2y_latest bull_bear backtesting`, replaces the strategy's default window; or `--start YYYY-MM-DD --end YYYY-MM-DD` for exact dates) or `uv run poe <script_name>` where script name is defined in `pyproject.tom` |
+| Run strategies on one shared Alpaca account | `uv run agent --janus <strategy_name> <live\|paper>` (see [Janus](#-janus-several-strategies-on-one-alpaca-account)); `--standalone` is the default |
 | Run the dashboard | `uv run dashboard` or `uv run poe dashboard` |
 | Run a batch | `uv run batch-universe` or `uv run poe batch-universe` (needs the strategies package installed) |
 | Run the ruff linter | `uv run ruff check` |
@@ -132,6 +133,71 @@ backtest env file only picks the Tastytrade fee schedule).
 5. Known limitation: the strategy desks (`vwap_pullback`, `congress_trades`, ...) do not yet handle
    `BrokerUncertainError` (an order whose outcome is unknown after a timeout); read
    `src/trading_agent_framework/brokers/CLAUDE.md` before trading them live on Tastytrade.
+
+## 🤝 Janus: several strategies on one Alpaca account
+
+Janus lets several strategies trade one Alpaca account (live or paper) at the same time, each in its own process,
+without one spending another's money. It is a portfolio manager in the order path, not a rebalancer: each strategy
+gets a fixed dollar budget, keeps its own gains and losses, and never takes cash from another.
+
+### What it does
+
+- **One slice per strategy.** A strategy's slice is its budget, plus what it sold and the dividends it earned, minus
+  what it bought. Under Janus, `get_account` and `pull_positions` return only that slice: the strategy sees its
+  cash, its shares and its value, never the whole account. A strategy that does well grows its slice; one that does
+  badly shrinks only its own.
+- **Every order is checked before it is sent.** A buy must fit in the slice's free cash (its cash minus its open
+  buys) and in the real account's buying power. A sell cannot exceed the slice's shares minus its open sells,
+  protective stops included, so there is no short selling and no selling another strategy's shares. Notional
+  (dollar amount) sells are refused: sell a share quantity. A refused order raises `JanusRefusedError`, which the
+  strategy logs like any other rejected order.
+- **One lock for all processes.** The check, the send and the booking run inside one write lock on the shared
+  ledger, so two strategies can never both spend the same dollar. Other processes wait for it (up to 60 s).
+- **Fills and dividends are booked per strategy** in the shared SQLite ledger `data/janus/janus_ledger-<mode>.db`.
+  A dividend is split by the shares each slice holds; shares that belong to no slice keep their part outside every
+  slice.
+- **The account stays consistent.** At startup, and again when you raise a budget, Janus checks that every slice
+  fits inside the account value. Money that no slice owns (unallocated) is never spent.
+
+### How to run it
+
+1. **Point every strategy at the same Alpaca account.** Each strategy keeps its own env file
+   (`env/.env.<strategy>.<mode>`), but they must all carry the same `ALPACA_API_*` keys. Janus runs on Alpaca only.
+2. **Write the budget config** `data/janus/janus_config-<mode>.json`, one file per mode (`live` or `paper`), in
+   dollars:
+
+   ```json
+   {"strategies": [{"name": "bull_bear", "budget": 5000}, {"name": "sector_pods", "budget": 3000}]}
+   ```
+
+   The budgets must add up to less than the account value. Leave a small cushion for fees and price moves, or
+   Janus refuses to start.
+3. **Start from cash.** Janus books only orders sent through it. Shares the account held before belong to no slice:
+   sell a strategy's standalone positions before moving it under Janus.
+4. **Run each strategy with `--janus`:**
+
+   ```bash
+   uv run agent --janus bull_bear live
+   uv run agent --janus sector_pods live
+   scripts/run_trading_agent.sh bull_bear live --janus      # same, through the launcher script
+   ```
+
+   `--standalone` is the default and runs a strategy alone on its account, as before (for example `sector_pods` on
+   Tastytrade). `--janus` is refused in backtesting.
+5. **Or start them all at once** with `scripts/run_all_strategies.sh`. Each `STRATEGIES` entry takes an optional
+   third word: `"bull_bear live janus"` or `"bull_bear live standalone"` (the default when left out).
+
+### Day to day
+
+- **Change a budget** by editing the JSON file; no restart is needed. It is read again at each order, and a raised
+  budget is checked against the account before the next buy.
+- **Retire a strategy:** stop it and sell its positions first, then remove it from the config. Once it is removed,
+  it can no longer read its slice.
+- **A strategy listed in the config refuses `--standalone`**, since two processes would trade the same money. Remove
+  it from the config to run it standalone.
+- **Monitor** in the dashboard (`uv run dashboard`): the Janus tab shows the account value, the unallocated cash
+  and every slice side by side (budget, value, cash, return, max drawdown), with each slice's daily return against
+  SPY. The Live and Paper tabs show a Janus strategy's own slice, not the whole account.
 
 ## Components
 

@@ -71,7 +71,7 @@ def env_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _run(script: Callable[[], None], monkeypatch: pytest.MonkeyPatch, result: object, bases: object = BASES) -> tuple[AppTest, list[tuple[str, str]]]:
     calls: list[tuple[str, str]] = []
 
-    def fake_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date) -> ReturnBases:
+    def fake_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date, pnl: AccountPnl) -> ReturnBases:
         if isinstance(bases, BaseException):
             raise bases
         return bases  # ty: ignore[invalid-return-type]
@@ -101,6 +101,21 @@ def test_paper_tab_lists_the_paper_strategies_and_shows_the_first_ones_pnl(env_d
     assert at.dataframe[0].value["symbol"].tolist() == ["AAA"]
     page_text = " ".join(md.value for md in at.markdown)
     assert "+$5.00" in page_text and "+$30.00" in page_text and "+$35.00" in page_text
+
+
+def test_a_broken_janus_config_shows_its_error_and_keeps_the_standalone_strategies(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    janus = env_dir.parent / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-paper.json").write_text('{"strategies": [{"name": "gamma", "budget": 1000},]}')  # trailing comma
+
+    at, calls = _run(_paper_script, monkeypatch, PNL)
+
+    assert not at.exception
+    assert at.sidebar.selectbox[0].options == ["alpha", "beta"]
+    assert calls == [("alpha", "paper")]
+    assert len(at.error) == 1 and "Janus config" in at.error[0].value
+    assert ". Until it is fixed" in at.error[0].value
+    assert "a strategy run under Janus shows its whole account" in at.error[0].value
 
 
 def test_choosing_another_strategy_fetches_its_account(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

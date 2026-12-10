@@ -36,3 +36,21 @@
 ## Market data
 
 - `get_last_price` is the last *trade*; use `get_quote(...).mid` for the midpoint. Live/paper trades, quotes and minute bars are IEX; daily bars are SIP with the end 16 minutes back (`SIP_DELAY`: 15 plus 1 for clock skew), so today's forming bar lags and is absent in a session's first 16 minutes. Alpaca backtests read SIP by default (`feed="iex"` for live parity); IEX is ~2-3% of volume, so thin stocks have gaps and simulated stops fill late or never, which makes backtest minute signals cleaner than live ones. Nothing is cached (200 requests/min on the free plan).
+
+## Janus
+
+`--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
+
+- **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders. The caller, not `JanusBroker`, closes the ledger.
+- **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
+- **The stream thread never books fills** (it only feeds `OrderTracker`): the thread that reads the account or sends an order (the strategy thread or an agent worker thread) pulls them from the tracker under `write_lock()`.
+- **The ledger connection is shared across threads behind one `RLock`**: agent tools read the account from LangGraph worker threads.
+- **Multi-statement ledger writes refuse to run outside `write_lock()`**: a crash half way would leave an order or dividend half booked.
+- **The account check uses `buying_power` only, with no credit for open sells**: another process's open-order rows can be stale while it sleeps.
+- **Open sells, protective stops included, reserve their shares**: a slice cannot sell shares its stop already covers.
+- **`modify_order` re-checks the slice when a buy's limit rises**, since a higher limit costs more cash. After the replace it re-reads the old order at the broker before closing its row, so a fill still on its way to the tracker is booked.
+- **A budget edited at runtime is re-checked against the account** (as `supervise` does at startup) at the next buy; the buy is refused while the budgets do not fit.
+- **A dividend is split by the account's real position**: each slice gets its shares' part, shares no slice owns keep theirs unallocated. A strategy gets no part of a dividend paid before its first filled buy of that stock (the account's history before Janus is not its money). Dividends are fetched from the day before the last booked day (late postings), or from the ledger's first order day before any, and duplicates are ignored.
+- **Dividends are read outside `write_lock()`, then booked in a short one**: the lock blocks every process's orders, so no network wait under it. A failed read logs a warning and is retried at the next call; it never fails a read or an order.
+- **Shares no slice owns count in unallocated**, so budgets must fit inside the account value; `supervise` refuses to start otherwise.
+- **A strategy listed in the config refuses `--standalone`**: two processes would trade the same money.
