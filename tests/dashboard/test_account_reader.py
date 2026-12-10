@@ -11,6 +11,7 @@ from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.timeframe import TimeFrame
 from tests.fakes import FakeStockHistoricalDataClient, FakeTastytradeSession, bar_payload, make_alpaca_position, make_tt_position
 
+from trading_agent_framework.config.env import BrokerKind, BrokerSettings
 from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard.pnl import AccountPnl, Dividend, Fee
 from trading_agent_framework.entities.asset import Asset
@@ -449,6 +450,20 @@ def test_load_strategy_pnl_routes_janus_strategy_to_ledger(tmp_path: Path, monke
     assert account_reader.strategies_for_mode("paper", env_dir) == ["alpha"]
     assert account_reader.load_strategy_pnl("alpha", "paper", env_dir, date(2026, 10, 13)) is SLICE_PNL
     assert calls == [("alpha", "paper", tmp_path, data, date(2026, 10, 13))]
+
+
+def test_a_janus_strategy_needs_only_its_data_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Under Janus the trading keys live in the Janus config: the strategy's env file may hold none.
+    _janus_config(tmp_path, "alpha")
+    env_dir = tmp_path / "env"
+    _env(env_dir, ".env.alpha.paper", "BROKER=tastytrade\nBROKER_API_IS_PAPER=false\nALPACA_DATA_API_KEY=data-key\nALPACA_DATA_API_SECRET=data-secret\n")
+    data_keys: list[str] = []
+    monkeypatch.setattr(account_reader, "build_stock_data_client", lambda creds: data_keys.append(creds.api_key))
+    monkeypatch.setattr(janus_reader, "load_slice_pnl", lambda *args: SLICE_PNL)
+
+    assert account_reader.account_settings("alpha", "paper", env_dir) == BrokerSettings(kind=BrokerKind.ALPACA, is_paper=True)
+    assert account_reader.load_strategy_pnl("alpha", "paper", env_dir, date(2026, 10, 13)) is SLICE_PNL
+    assert data_keys == ["data-key"]
 
 
 def test_janus_return_bases_are_the_slice_equity_and_spy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -251,6 +251,18 @@ def test_keys_that_match_their_tab_raise_no_account_warning(env_dir: Path, monke
     assert not paper.warning and not live.warning
 
 
+def test_a_janus_strategy_is_captioned_janus_whatever_its_own_keys_say(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Its trades go through the Janus config's keys and mode, so its env file's BROKER_API_IS_PAPER says nothing.
+    janus = env_dir.parent / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-paper.json").write_text('{"strategies": [{"name": "alpha", "budget": 1000}]}', encoding="utf-8")
+    (env_dir / ".env.alpha.paper").write_text("BROKER_API_IS_PAPER=false\n" + KEYS, encoding="utf-8")
+    at, _ = _run(_paper_script, monkeypatch, PNL)
+
+    assert not at.warning
+    assert "alpha · paper Alpaca account (Janus)" in [c.value for c in at.caption]
+
+
 def _plotted_days(at: AppTest, chart_index: int = 0) -> list[str]:
     """The days of a chart's first line: chart 0 is the P&L per day, chart 1 the daily return vs SPY."""
     import json
