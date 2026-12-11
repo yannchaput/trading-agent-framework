@@ -11,22 +11,22 @@ from alpaca.common.exceptions import APIError
 from requests import RequestException
 
 from trading_agent_framework.dashboard import account_reader, janus_reader
-from trading_agent_framework.dashboard._pages.account import return_bases
+from trading_agent_framework.dashboard._pages.account import REFRESH_EVERY, _select_window, auto_refresh, return_bases
 from trading_agent_framework.dashboard.components.charts import account_returns_chart, signed_usd
 from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
 from trading_agent_framework.dashboard.janus_reader import JanusRow
-from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct
+from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct, days_between
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, YahooDataError
 
 
-@st.cache_data(show_spinner="Reading the Janus slices...", ttl="5m", max_entries=8)
+@st.cache_data(show_spinner="Reading the Janus slices...", ttl=REFRESH_EVERY, max_entries=8)
 def _overview(mode: str, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
     return janus_reader.janus_overview(mode, account_reader.default_env_dir().parent, today)
 
 
-def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl) -> None:
-    """The slice's daily % against SPY's, from the P&L the overview loaded; a failed fetch costs this plot only."""
+def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl, start: date, end: date) -> None:
+    """The slice's daily % against SPY's from `start` to `end`, from the P&L the overview loaded; a failed fetch costs this plot only."""
     if not pnl.days:
         st.caption(f"{strategy}: no fill yet.")
         return
@@ -35,14 +35,18 @@ def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl) -> N
     except (APIError, RequestException, BrokerError, ConfigurationError, YahooDataError) as exc:
         st.warning(f"{strategy}: could not load the daily returns: {exc}")
         return
-    chart = account_returns_chart(daily_returns_pct(pnl.days, bases), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}: daily return vs {account_reader.BENCHMARK_SYMBOL}")
+    chart = account_returns_chart(days_between(daily_returns_pct(pnl.days, bases), start, end), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}: daily return vs {account_reader.BENCHMARK_SYMBOL}")
     st.plotly_chart(chart, width="stretch")
 
 
 def page_janus() -> None:
     """The Janus tab: the account value, the slices' total P&L, one row per slice and each slice's daily % against SPY."""
     st.title("Janus")
-    mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="paper", key="janus_mode") or "paper"
+    auto_refresh()
+    mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="live", key="janus_mode") or "live"
+    if st.sidebar.button("Refresh", icon=":material/refresh:", width="stretch", key="janus_refresh"):
+        _overview.clear()
+        return_bases.clear()
     try:
         if not janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent):
             st.info(f"No Janus config for {mode}")
@@ -56,6 +60,8 @@ def page_janus() -> None:
         st.error(f"Could not read the Janus slices: {exc}")
         return
 
+    dates = sorted({day["date"] for _, pnl in slices for day in pnl.days})
+    start, end = _select_window(f"janus_{mode}", [{"date": d} for d in dates]) if dates else (date.min, date.max)
     account_column, pnl_column = st.columns(2)
     with account_column:
         render_metric_card("Account value", f"${account_value:,.2f}")
@@ -75,4 +81,4 @@ def page_janus() -> None:
         },
     )
     for row, pnl in slices:
-        _render_returns(row.strategy, mode, today, pnl)
+        _render_returns(row.strategy, mode, today, pnl, start, end)

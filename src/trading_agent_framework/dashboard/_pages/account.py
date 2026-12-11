@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict
 from datetime import date, datetime
 from typing import Any
@@ -18,6 +19,27 @@ from trading_agent_framework.dashboard.pnl import AccountPnl, ReturnBases, daily
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, YahooDataError
 
+# Cache lifetime and page refresh share one period, so each refresh refetches (the timer ticks after the fetch).
+REFRESH_EVERY = "2m"
+_REFRESH_SECONDS = 120
+
+
+@st.fragment(run_every=REFRESH_EVERY)
+def _tick() -> None:
+    if time.monotonic() - st.session_state["refresh_stamp"] >= _REFRESH_SECONDS - 1:
+        st.rerun()
+
+
+def auto_refresh() -> None:
+    """Rerun the whole page every 2 minutes.
+
+    Every full run (first load, a widget) stamps the time before the fragment's first run, which then finds it fresh;
+    only a timed run finds it 2 minutes old, so a user's own click never loops.
+    """
+    st.session_state["refresh_stamp"] = time.monotonic()
+    _tick()
+
+
 # Why the broker's unrealized figure differs from the replay's, which keeps the cost the realized P&L uses.
 _BROKER_COST_BASIS = {
     "alpaca": "Alpaca's own unrealized figure is {figure}: it keeps a FIFO cost basis for positions held overnight, while this page keeps the average cost the realized P&L uses.",
@@ -25,16 +47,16 @@ _BROKER_COST_BASIS = {
 }
 
 
-@st.cache_data(show_spinner="Fetching the account from the broker...", ttl="5m", max_entries=32)
+@st.cache_data(show_spinner="Fetching the account from the broker...", ttl=REFRESH_EVERY, max_entries=32)
 def account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
-    """The strategy's daily P&L, cached for 5 minutes (shared with the Janus tab)."""
+    """The strategy's daily P&L, cached for 2 minutes (shared with the Janus tab)."""
     # Keyed by name, mode and day only: the keys are re-read from the env file inside, never cached or shown.
     return account_reader.load_strategy_pnl(strategy, mode, account_reader.default_env_dir(), today)
 
 
-@st.cache_data(show_spinner=False, ttl="5m", max_entries=32)
+@st.cache_data(show_spinner=False, ttl=REFRESH_EVERY, max_entries=32)
 def return_bases(strategy: str, mode: str, first_day: date, today: date, _pnl: AccountPnl) -> ReturnBases:
-    """The strategy's equity and SPY closes behind its daily %, cached for 5 minutes (shared with the Janus tab).
+    """The strategy's equity and SPY closes behind its daily %, cached for 2 minutes (shared with the Janus tab).
 
     `_pnl` is the strategy's P&L already loaded (a Janus slice's equity is built from it); the leading underscore keeps
     it out of the cache key, which the strategy, mode and day already fix.
@@ -121,6 +143,7 @@ def _render_positions(pnl: AccountPnl) -> None:
 def page_account(mode: str) -> None:
     """One tab: the sidebar picks the strategy, the page shows its account's P&L per day and its open positions."""
     st.title(mode.capitalize())
+    auto_refresh()
     try:
         janus_reader.janus_budgets(mode, account_reader.default_env_dir().parent)
     except ConfigurationError as exc:

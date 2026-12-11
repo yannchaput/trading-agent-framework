@@ -55,7 +55,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     janus = root / "data" / "janus"
     janus.mkdir(parents=True)
-    (janus / "janus_config-paper.json").write_text(json.dumps({"strategies": [{"name": "alpha", "budget": 1000}, {"name": "beta", "budget": 500}]}))
+    (janus / "janus_config-live.json").write_text(json.dumps({"strategies": [{"name": "alpha", "budget": 1000}, {"name": "beta", "budget": 500}]}))
     calls: list[tuple[str, Path]] = []
 
     def overview(mode: str, project_root: Path, today: date) -> tuple[float, float, list[tuple[JanusRow, AccountPnl]]]:
@@ -68,7 +68,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     at.run()
 
     assert not at.exception
-    assert calls == [("paper", root)]
+    assert calls == [("live", root)]
     assert at.dataframe[0].value["strategy"].tolist() == ["alpha", "beta"]
     page_text = " ".join(md.value for md in at.markdown)
     assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text and "Unallocated" not in page_text
@@ -78,7 +78,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
 def test_page_janus_with_a_broken_config_shows_the_error(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     janus = root / "data" / "janus"
     janus.mkdir(parents=True)
-    (janus / "janus_config-paper.json").write_text('{"strategies": [{"name": "alpha", "budget": 1000},]}')  # trailing comma
+    (janus / "janus_config-live.json").write_text('{"strategies": [{"name": "alpha", "budget": 1000},]}')  # trailing comma
     monkeypatch.setattr(janus_reader, "janus_overview", lambda *args: pytest.fail("a broken config reads no account"))
 
     at = AppTest.from_function(_janus_script, default_timeout=30)
@@ -95,4 +95,19 @@ def test_page_janus_without_config(root: Path, monkeypatch: pytest.MonkeyPatch) 
     at.run()
 
     assert not at.exception
-    assert [info.value for info in at.info] == ["No Janus config for paper"]
+    assert [info.value for info in at.info] == ["No Janus config for live"]
+
+
+def test_page_janus_sidebar_has_refresh_and_window_over_all_slices(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    janus = root / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-live.json").write_text(json.dumps({"strategies": [{"name": "alpha", "budget": 1000}, {"name": "beta", "budget": 500}]}))
+    monkeypatch.setattr(janus_reader, "janus_overview", lambda *args: (2000.0, 35.0, [(row, PNL) for row in ROWS]))
+
+    at = AppTest.from_function(_janus_script, default_timeout=30)
+    at.run()
+
+    assert not at.exception
+    assert [b.label for b in at.sidebar.button] == ["Refresh"]
+    assert [d.label for d in at.sidebar.date_input] == ["Start date", "End date"]
+    assert at.sidebar.date_input[0].value == date(2026, 10, 12) and at.sidebar.date_input[1].value == date(2026, 10, 13)

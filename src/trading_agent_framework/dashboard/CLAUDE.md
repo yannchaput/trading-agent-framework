@@ -16,3 +16,4 @@
 - **Theme** is `cli.THEME_ARGS` (`--theme.*` flags, since `.streamlit/config.toml` would be read from the cwd) plus `charts.CHART_TEMPLATE`; never `plotly_white`. The benchmark directory is `--benchmark-dir`, no env var.
 - **Testing**: `AppTest.switch_page` cannot reach callable pages; page tests use `AppTest.from_function`, and tabs are checked via `app.NAV_PAGES`.
 - **Janus**: a strategy in the mode's Janus config is read from the ledger (its slice), not the account; a broken config falls back to standalone reading and shows the error. The shared account is read with the Janus config's trading keys, a Janus strategy's closes with its own `ALPACA_DATA_*` keys: its env file needs no trading keys.
+- **Live, Paper and Janus refresh themselves**: a `run_every` fragment calls `st.rerun()` (a fragment cannot redraw the sidebar widgets), and the broker caches share its period so each refresh refetches. Every full run stamps the time first, so only a timed run reruns.
