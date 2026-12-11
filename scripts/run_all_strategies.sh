@@ -7,7 +7,7 @@ set -m
 
 SUBSCRIPT="run_trading_agent.sh"
 # One "<strategy> <mode> [janus|standalone]" entry per agent (default standalone); read back with `read -r` below.
-STRATEGIES=("bull_bear live" "sector_pods live" "fallout_defensive_swing_leveraged paper" "sector_pods paper" "cross_momentum paper")
+STRATEGIES=("bull_bear live janus" "sector_pods live" "fallout_defensive_swing_leveraged live janus" "cross_momentum live janus" "sector_pods paper")
 
 # Timestamped line on stdout, so the interleaved output of parallel agents stays readable.
 log() {
