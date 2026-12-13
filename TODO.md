@@ -100,7 +100,6 @@
 
 ### Citadel Pod Sector
 
-[ ] Challenge the sell of an ETF to fund another one or to trim when the P&L is negative
 [ ] Test the same strategy with leveraged and inverse ETFs
 [x] ~~Simplify Langgraph code (cf Ray Dalio)~~
 [x] ~~Log the AgentRunResult~~
@@ -114,13 +113,10 @@
 
 ### LLM benchmark
 
-[ ] Upgrade Deepseek configuration once 128Gb of RAM installed
+[x] Upgrade Deepseek configuration once 128Gb of RAM installed
 [ ] Qwen 4 A3 35B
 [ ] Gemma 4 26B A4B MoE local second model on llama.cpp
 [x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
-* Test Sage 1.5
-* Test Nanbeige 4.3
-* Test Qwen 3.8 35B: [X](https://x.com/Oluwaphilemon1/status/2114912917157974508)
 * ~~Run Qwen 3.8 on both servers and compare~~
 * ~~Add a cli parameter to select scenarios to run~~
 * ~~Test new scenarios from bull bear and insider~~
