@@ -922,3 +922,12 @@ def test_nothing_is_trimmed_when_no_buy_is_due_even_if_cash_is_below_the_reserve
     rebalancer.rebalance(target_portfolio({"A": 0.21, "B": 0.70}, cash_buffer=0.02))
 
     assert _orders(broker) == []
+
+
+def test_a_kept_holding_is_never_traded(tmp_path: Path) -> None:
+    _, broker, rebalancer = _book(tmp_path, positions={"A": 100}, prices={"A": 50, "B": 25, "SHV": 100}, cash=5000)
+
+    rebalancer.rebalance(target_portfolio({"B": 0.25}, cash_buffer=0.02), keep=["A"])
+
+    assert [order for order in _orders(broker) if order[0] == "A"] == []
+    assert ("B", "buy", 100.0) in _orders(broker)
