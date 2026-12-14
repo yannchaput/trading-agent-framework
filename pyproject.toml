@@ -63,6 +63,7 @@ dev = [
 line-length = 200
 target-version = "py314"
 src = ["src", "packages/strategies/src", "tests"]
+extend-exclude = ["docs"]  # plans and specs: their Python blocks are sketches, not code
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "D"] # D: Enables all pydocstyle rules
