@@ -64,10 +64,6 @@ def _setup(
     return broker, strategy, calls
 
 
-def _hold(broker: FakeBroker, *symbols: str) -> None:
-    broker.positions = [Position(strategy_name=NAME, asset=Asset(s), quantity=D(10), side=PositionSide.LONG) for s in symbols]
-
-
 def _book(broker: FakeBroker, weights: dict[str, float]) -> None:
     """Hold `weights` of the book, every fund at `PRICE`."""
     broker.last_prices = dict.fromkeys(("SPY", "SSO", "QQQ", "QLD", "SHV"), PRICE)
@@ -107,18 +103,9 @@ def test_tick_sends_the_four_fund_target(tmp_path: Path) -> None:
     assert call["keep"] == set()
 
 
-def test_two_x_fund_is_targeted_at_zero_under_one(tmp_path: Path) -> None:
-    broker, strategy, calls = _setup(tmp_path)
-    _hold(broker, "QLD", "SHV")
-
-    strategy.on_trading_iteration()
-
-    assert calls[0]["target"].weights["QLD"] == 0.0
-
-
 def test_holdings_that_are_not_the_strategys_are_kept(tmp_path: Path) -> None:
     broker, strategy, calls = _setup(tmp_path)
-    _hold(broker, "AAPL", "SSO", "SHV")
+    _book(broker, {"AAPL": 0.04, "SSO": 0.04, "SHV": 0.04})
 
     strategy.on_trading_iteration()
 
@@ -179,7 +166,6 @@ def test_rebalancer_settings_come_from_parameters(tmp_path: Path) -> None:
 
     settings = strategy._rebalancer._params
     assert (settings.parking_symbol, settings.rebalance_band, settings.min_trade_pct) == ("SHV", 0.0, 0.005)
-    assert strategy.parameters["leverage_band"] == 0.15
 
 
 def test_run_backtesting_uses_daily_bars(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

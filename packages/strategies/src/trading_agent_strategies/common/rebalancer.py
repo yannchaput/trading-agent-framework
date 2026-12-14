@@ -230,7 +230,7 @@ class Rebalancer:
     def rebalance(self, target: TargetPortfolio, forced_exits: Collection[str] = (), *, keep: Collection[str] = ()) -> list[PlacedOrder]:
         """Trade the book toward `target`; returns the orders sent (accepted, or with an unknown outcome: `confirmed=False`), in submission order.
 
-        Holdings in `keep` are never traded, but still part of the portfolio value.
+        A holding in `keep` is not sold as missing from the target (leave it out of `target` too), and still counts in the portfolio value.
 
         Cash invariant (live fills must never be counted twice, cf. congress_trades 275c2f3): the money for the buys
         is `strategy.spendable_cash()`, read once after the stock sells. It reads the account FIRST and the open

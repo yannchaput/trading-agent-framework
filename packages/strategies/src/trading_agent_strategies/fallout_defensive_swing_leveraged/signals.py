@@ -1,20 +1,22 @@
 """Pure signals: a sleeve's leverage from its index's volatility, and the fund weights it becomes (completed sessions only, oldest first)."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
+
+from trading_agent_strategies.common.scoring import annualized_volatility
 
 
 @dataclass(frozen=True)
 class VolParams:
     """The volatility target (yearly fraction), the window in sessions, and the leverage bounds."""
 
-    target_vol: float = 0.28
-    vol_length: int = 20
-    leverage_min: float = 0.5
-    leverage_max: float = 2.0
+    target_vol: float
+    vol_length: int
+    leverage_min: float
+    leverage_max: float
 
 
 @dataclass(frozen=True)
@@ -35,12 +37,9 @@ def read_leverage(closes: pd.Series, params: VolParams) -> Reading | None:
     Returns:
         The reading, or None when there are fewer than `vol_length + 1` closes or the volatility is not a number.
     """
-    if len(closes) < params.vol_length + 1:
+    vol = annualized_volatility(closes.tolist(), params.vol_length)
+    if vol is None or math.isnan(vol):  # nan: a close is missing inside the window
         return None
-    returns = closes.iloc[-params.vol_length - 1 :].transform(np.log).diff().iloc[1:]
-    if returns.isna().any():  # `std` would skip it and read a shorter window
-        return None
-    vol = float(returns.std() * np.sqrt(252))
     leverage = params.leverage_max if vol == 0 else params.target_vol / vol
     return Reading(vol, min(max(leverage, params.leverage_min), params.leverage_max))
 

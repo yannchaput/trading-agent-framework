@@ -103,8 +103,6 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         weight = float(self.parameters["weight"])
         held = self._rebalancer.current_weights()
         weights: dict[str, float] = {}
-        in_band: list[str] = []  # the funds of the sleeves left as they are
-        owned = {self.parameters["parking_symbol"]}
         for name, sleeve in self.parameters["sleeves"].items():
             reading = self._reading(sleeve["signal"], today, params)
             if reading is None:
@@ -114,13 +112,13 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             trade = abs(reading.leverage - current) > self.parameters["leverage_band"]
             listed = ", ".join(f"{symbol} {share:.1%}" for symbol, share in funds.items()) if trade else "within the band, no trade"
             self.log_info(f"[{name}] vol {reading.vol:.1%} -> L {reading.leverage:.2f}, held {current:.2f}: {listed}")
-            owned.update(funds)
             if trade:
                 weights.update(funds)
-            else:
-                in_band.extend(funds)
-        others = [position.asset.symbol for position in self.get_positions() if position.asset.symbol not in owned]
-        self._rebalancer.rebalance(target_portfolio(weights, cash_buffer=float(BUY_BUFFER)), keep=[*others, *in_band])
+        # kept: the funds of the sleeves inside the band, and whatever else the account holds that is not this strategy's
+        funds_of_all = {symbol for sleeve in self.parameters["sleeves"].values() for symbol in sleeve["funds"].values()}
+        held_symbols = {position.asset.symbol for position in self.get_positions()}
+        keep = (funds_of_all | held_symbols) - weights.keys() - {self.parameters["parking_symbol"]}
+        self._rebalancer.rebalance(target_portfolio(weights, cash_buffer=float(BUY_BUFFER)), keep=keep)
 
     def on_partially_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
         """Called on each partial fill; `quantity` is the size of this fill."""

@@ -9,6 +9,8 @@ from trading_agent_framework.utils.helpers import BUY_BUFFER
 from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.fallout_defensive_swing_leveraged.signals import VolParams, read_leverage, sleeve_weights
 
+PARAMS = VolParams(target_vol=0.28, vol_length=20, leverage_min=0.5, leverage_max=2.0)
+
 
 def _closes(returns: Sequence[float]) -> pd.Series:
     prices = [100.0]
@@ -18,7 +20,7 @@ def _closes(returns: Sequence[float]) -> pd.Series:
 
 
 def _leverage(returns: Sequence[float]) -> float:
-    reading = read_leverage(_closes(returns), VolParams())
+    reading = read_leverage(_closes(returns), PARAMS)
     assert reading is not None
     return reading.leverage
 
@@ -32,7 +34,7 @@ def test_wild_index_is_floored_at_half() -> None:
 
 
 def test_leverage_is_target_over_vol_in_between() -> None:
-    reading = read_leverage(_closes([0.012, -0.012] * 15), VolParams())
+    reading = read_leverage(_closes([0.012, -0.012] * 15), PARAMS)
 
     assert reading is not None
     assert reading.leverage == pytest.approx(0.28 / reading.vol)
@@ -40,14 +42,14 @@ def test_leverage_is_target_over_vol_in_between() -> None:
 
 
 def test_zero_volatility_is_capped_at_two() -> None:
-    reading = read_leverage(pd.Series([100.0] * 30), VolParams())
+    reading = read_leverage(pd.Series([100.0] * 30), PARAMS)
 
     assert reading is not None
     assert reading.leverage == 2.0
 
 
 def test_short_history_has_no_reading() -> None:
-    assert read_leverage(pd.Series([100.0 + i for i in range(20)]), VolParams()) is None  # 20 closes = 19 returns
+    assert read_leverage(pd.Series([100.0 + i for i in range(20)]), PARAMS) is None  # 20 closes = 19 returns
 
 
 def test_vol_uses_only_the_last_twenty_returns() -> None:
@@ -70,4 +72,4 @@ def test_a_missing_close_inside_the_window_has_no_reading() -> None:
     closes = _closes([0.01, -0.01] * 15)
     closes.iloc[-5] = float("nan")
 
-    assert read_leverage(closes, VolParams()) is None
+    assert read_leverage(closes, PARAMS) is None
