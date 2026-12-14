@@ -197,6 +197,18 @@ def test_run_backtesting_uses_daily_bars(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert strategy.resolved_window() == (et(2025, 1, 6), et(2026, 12, 4))
 
 
+@pytest.mark.parametrize(("symbol", "tag"), [("SSO", "spy"), ("QQQ", "qqq"), ("SHV", "parking")])
+@pytest.mark.parametrize(("hook", "word"), [("on_filled_order", "filled"), ("on_partially_filled_order", "partially filled")])
+def test_a_fill_is_logged_with_its_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture, symbol: str, tag: str, hook: str, word: str) -> None:
+    _, strategy, _ = _setup(tmp_path)
+    order = strategy.create_order(symbol, D("1.5"), "buy")
+    caplog.set_level("INFO")
+
+    getattr(strategy, hook)(None, order, D("100.010000"), D("1.5"), 1)
+
+    assert f"[{tag}] {word}: buy 1.50 {symbol} at 100.01" in caplog.text
+
+
 class _AlpacaHistory:
     """Both Alpaca clients a backtest data source uses: weekday sessions and slowly rising daily bars within the requested range."""
 

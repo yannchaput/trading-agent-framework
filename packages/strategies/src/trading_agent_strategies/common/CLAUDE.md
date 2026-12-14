@@ -28,7 +28,7 @@ Code is imported from `common/` directly; there are no re-export shims.
 - **State and run logs never raise on I/O**: `RunLog` (the one JSONL run log) and `JsonStateStore` (an unreadable file warns and reads empty). State is wiped in backtests only: a strategy builds `StateStore(self.state_file(...), fresh=self.is_backtesting)`.
 - **`news.py` `require_news_provider`** is the fail-fast check of sector_pods and bull_bear (callers turn `ConfigurationError` into `FatalStrategyError`). earnings_drift's scanner and `agents/tools/news.py` read the provider at run time and degrade instead.
 - **`daily_bars.py`**: a strategy's daily bars, Yahoo in paper/live and the backtest gate otherwise. **`yahoo_daily_bars.fetch_usable_batch`** is the retry and coverage check bull_bear and cross_momentum share: a batch is unusable when the lookup fails, covers under `min_coverage` of the universe (`extras` such as SPY are not counted), or misses a held stock in the universe. Each caller keeps its own log wording and sleep.
-- **Order logging is opt-in**: the base `Strategy` hooks stay silent, so a strategy logs its fills only by extending `OrderLoggingStrategy`.
+- **Order logging is opt-in**: the base `Strategy` hooks stay silent, so a strategy logs its fills only by extending `OrderLoggingStrategy` or overriding the hooks itself (fdsl tags each with its sleeve).
 - **`sector_provider.py`** sectors are yfinance's today: not point-in-time.
 
 ## Universe

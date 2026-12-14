@@ -20,11 +20,13 @@ from trading_agent_framework.backtesting.time_window import PredefinedWindow, ba
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import BrokerKind, TradingMode
+from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities import Asset
+from trading_agent_framework.entities.order import Order
+from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, TradingFrameworkError
 from trading_agent_framework.utils.helpers import BUY_BUFFER
-from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
@@ -42,7 +44,7 @@ class _RebalanceSettings:
     min_trade_pct: float
 
 
-class FalloutDefensiveSwingLeveragedStrategy(OrderLoggingStrategy):
+class FalloutDefensiveSwingLeveragedStrategy(Strategy):
     """Index sleeves, each levered by the inverse of its index's volatility."""
 
     parameters = {
@@ -119,6 +121,19 @@ class FalloutDefensiveSwingLeveragedStrategy(OrderLoggingStrategy):
                 in_band.extend(funds)
         others = [position.asset.symbol for position in self.get_positions() if position.asset.symbol not in owned]
         self._rebalancer.rebalance(target_portfolio(weights, cash_buffer=float(BUY_BUFFER)), keep=[*others, *in_band])
+
+    def on_partially_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
+        """Called on each partial fill; `quantity` is the size of this fill."""
+        self._log_fill("partially filled", order, price, quantity)
+
+    def on_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
+        """Called when an order is completely filled."""
+        self._log_fill("filled", order, price, quantity)
+
+    def _log_fill(self, word: str, order: Order, price: Decimal, quantity: Decimal) -> None:
+        """Log a fill with the sleeve of its fund; the only other symbol traded is the parking one."""
+        sleeve = next((name for name, sleeve in self.parameters["sleeves"].items() if order.asset.symbol in sleeve["funds"].values()), "parking")
+        self.log_info(f"[{sleeve}] {word}: {order.side} {quantity:.2f} {order.asset.symbol} at {price:.2f}")
 
     def _reading(self, symbol: str, today: date, params: VolParams) -> Reading | None:
         """The leverage from `symbol`'s completed daily bars; None, with a warning, when they do not allow it."""
