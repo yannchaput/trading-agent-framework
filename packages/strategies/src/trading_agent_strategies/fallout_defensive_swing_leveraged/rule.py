@@ -24,7 +24,7 @@ class Sleeve:
     quantity: Decimal = Decimal(0)
     want: str | None = None  # fund it should hold; None = cash (STOPPED only)
     tier: int | None = None  # tier when `want` was set
-    below_ema: bool = False  # the index closed under its EMA when the sleeve was last planned
+    below_ema: bool = False  # the index closed under its EMA when last planned; stays True while a fund bought that way is held
     entry_price: Decimal | None = None
     stop_price: Decimal | None = None
     sale_price: Decimal | None = None  # price of the stop sale (STOPPED only)
@@ -64,6 +64,8 @@ def plan_session(sleeve: Sleeve, tier: int, session: date, params: SleeveParams,
             return replace(sleeve, planned_session=session, below_ema=below_ema)
         sleeve = replace(sleeve, mode=Mode.FRESH, sale_price=None, stop_session=None)
     want = params.fund(tier)
+    # a held fund without a stop keeps the flag: the state store refuses a sleeve that has neither
+    below_ema = below_ema or (sleeve.mode is Mode.INVESTED and sleeve.stop_price is None)
     return replace(sleeve, want=want, tier=tier, planned_session=session, below_ema=below_ema)
 
 

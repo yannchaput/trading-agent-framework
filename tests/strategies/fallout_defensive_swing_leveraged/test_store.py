@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from trading_agent_framework.utils.log import ColorLogger
-from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve
+from trading_agent_strategies.fallout_defensive_swing_leveraged.rule import Mode, Sleeve, SleeveParams, on_entry_fill, plan_session
 from trading_agent_strategies.fallout_defensive_swing_leveraged.store import StateStore
 
 
@@ -64,6 +64,17 @@ def test_invested_without_stop_round_trips(tmp_path: Path) -> None:
     store.save(sleeves)
 
     assert store.load() == sleeves
+
+
+def test_a_stopless_1x_still_loads_after_its_index_closes_back_above_the_ema(tmp_path: Path) -> None:
+    params = SleeveParams(funds={1: "SPY", 2: "SSO"}, stop_atr=D("1.0"), buyback_dip=D("0.01"), buyback_days=7)
+    bought = on_entry_fill(plan_session(Sleeve(), 1, date(2026, 3, 2), params, below_ema=True), "SPY", D("10"), D("100"), D("2"), params)
+    recovered = plan_session(bought, 1, date(2026, 3, 3), params, below_ema=False)
+    store = _store(tmp_path / "state.json")
+    store.save({"spy": recovered})
+
+    assert store.load() == {"spy": recovered}
+    assert recovered.stop_price is None
 
 
 def test_a_file_without_below_ema_loads_it_as_false(tmp_path: Path) -> None:
