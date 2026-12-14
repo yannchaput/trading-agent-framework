@@ -8,6 +8,7 @@ from decimal import Decimal as D
 from functools import partial
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
@@ -60,7 +61,7 @@ def _setup(
         return []
 
     if not real_rebalancer:
-        strategy._rebalancer.rebalance = record  # type: ignore[method-assign]
+        patch.object(strategy._rebalancer, "rebalance", record).start()  # never stopped: the strategy dies with the test
     return broker, strategy, calls
 
 
