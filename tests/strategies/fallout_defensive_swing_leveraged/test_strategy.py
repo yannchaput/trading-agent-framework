@@ -28,6 +28,8 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged.agent_fallout_de
 NAME = "fallout_defensive_swing_leveraged"
 CALM = [0.005, -0.005] * 20  # about 8% a year: 2x
 WILD = [0.05, -0.05] * 20  # about 80% a year: 0.5x
+MID = [0.01508, -0.01508] * 20  # about 24.6% a year: 1.14x
+PRICE = D(100)  # of every fund, on a book of 25000: a weight w is 250 * w shares
 
 
 def _daily(returns: Sequence[float]) -> pd.DataFrame:
@@ -40,7 +42,13 @@ def _daily(returns: Sequence[float]) -> pd.DataFrame:
     return frame
 
 
-def _setup(tmp_path: Path, spy: Sequence[float] = CALM, qqq: Sequence[float] = WILD) -> tuple[FakeBroker, FalloutDefensiveSwingLeveragedStrategy, list[dict[str, Any]]]:
+def _setup(
+    tmp_path: Path,
+    spy: Sequence[float] = CALM,
+    qqq: Sequence[float] = WILD,
+    *,
+    real_rebalancer: bool = False,
+) -> tuple[FakeBroker, FalloutDefensiveSwingLeveragedStrategy, list[dict[str, Any]]]:
     broker = FakeBroker(FakeClock(et(2026, 11, 30, 10, 0)), strategy_name=NAME)
     broker.bar_frames = {"SPY": _daily(spy), "QQQ": _daily(qqq)}
     strategy = FalloutDefensiveSwingLeveragedStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path, fees=TradingFeeFactory(BrokerKind.ALPACA))
@@ -51,12 +59,19 @@ def _setup(tmp_path: Path, spy: Sequence[float] = CALM, qqq: Sequence[float] = W
         calls.append({"target": target, "keep": set(keep)})
         return []
 
-    strategy._rebalancer.rebalance = record  # type: ignore[method-assign]
+    if not real_rebalancer:
+        strategy._rebalancer.rebalance = record  # type: ignore[method-assign]
     return broker, strategy, calls
 
 
 def _hold(broker: FakeBroker, *symbols: str) -> None:
     broker.positions = [Position(strategy_name=NAME, asset=Asset(s), quantity=D(10), side=PositionSide.LONG) for s in symbols]
+
+
+def _book(broker: FakeBroker, weights: dict[str, float]) -> None:
+    """Hold `weights` of the book, every fund at `PRICE`."""
+    broker.last_prices = dict.fromkeys(("SPY", "SSO", "QQQ", "QLD", "SHV"), PRICE)
+    broker.positions = [Position(strategy_name=NAME, asset=Asset(s), quantity=D(str(round(w * 250, 4))), side=PositionSide.LONG) for s, w in weights.items()]
 
 
 def test_factory_builds_the_strategy() -> None:
@@ -110,6 +125,34 @@ def test_holdings_that_are_not_the_strategys_are_kept(tmp_path: Path) -> None:
     assert calls[0]["keep"] == {"AAPL"}
 
 
+@pytest.mark.parametrize(
+    ("spy", "held", "kept"),
+    [
+        (CALM, {"SSO": 0.46}, {"SPY", "SSO"}),  # 1.88x for 2x
+        (MID, {"SPY": 0.49}, {"SPY", "SSO"}),  # 1x for 1.14x: neither leg moves alone
+    ],
+)
+def test_a_sleeve_within_the_band_of_its_leverage_is_not_traded(tmp_path: Path, spy: list[float], held: dict[str, float], kept: set[str]) -> None:
+    broker, strategy, calls = _setup(tmp_path, spy=spy)
+    _book(broker, held)
+
+    strategy.on_trading_iteration()
+
+    assert calls[0]["keep"] == kept
+    assert set(calls[0]["target"].weights) == {"QQQ", "QLD"}
+
+
+def test_a_sleeve_outside_the_band_sells_even_a_small_leftover(tmp_path: Path) -> None:
+    broker, strategy, _ = _setup(tmp_path, real_rebalancer=True)  # QQQ is wild: 0.5x
+    _book(broker, {"SSO": 0.49, "QQQ": 0.245, "QLD": 0.049})  # SPY at target (no buy to fund), QQQ at 0.7x
+
+    strategy.on_trading_iteration()
+
+    traded = {order.asset.symbol: (order.side.value, order.quantity) for order in broker.submitted}
+    assert traded["QLD"] == ("sell", D("12.25"))
+    assert "QQQ" not in traded
+
+
 def test_no_rebalance_when_an_index_has_no_reading(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     _, strategy, calls = _setup(tmp_path, qqq=CALM[:9])  # 10 closes
 
@@ -135,7 +178,8 @@ def test_rebalancer_settings_come_from_parameters(tmp_path: Path) -> None:
     _, strategy, _ = _setup(tmp_path)
 
     settings = strategy._rebalancer._params
-    assert (settings.parking_symbol, settings.rebalance_band, settings.min_trade_pct) == ("SHV", 0.07, 0.005)
+    assert (settings.parking_symbol, settings.rebalance_band, settings.min_trade_pct) == ("SHV", 0.0, 0.005)
+    assert strategy.parameters["leverage_band"] == 0.15
 
 
 def test_run_backtesting_uses_daily_bars(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

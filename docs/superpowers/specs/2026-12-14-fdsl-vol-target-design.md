@@ -44,10 +44,12 @@ closes of completed sessions (through yesterday, as today):
 - Weights of the book, with `weight` = 0.49 per sleeve:
   - `L >= 1`: 1x fund `weight x (2 - L)`, 2x fund `weight x (L - 1)` (exposure `weight x L`).
   - `L < 1`: 1x fund `weight x L`, 2x fund 0. The Rebalancer parks the rest in SHV.
-- All four funds are always in the target, at weight 0 when unused, so the Rebalancer's drift band governs every
-  trade (a symbol missing from the target would be sold in full regardless of the band).
-- `Rebalancer` settings: `parking_symbol` "SHV", `rebalance_band` 0.07 of the book (about 0.15 of leverage on a
-  0.49 sleeve), `min_trade_pct` 0.005. The 2% left over is the framework's `BUY_BUFFER`, kept in cash.
+- The band is per sleeve, on exposure (amended 2026-12-14, before any acceptance run): a sleeve is traded only when
+  its held exposure, `(1x value + 2 x 2x value) / (weight x portfolio value)`, is more than 0.15 from `L`. Then both
+  funds are in the target (0 when unused) and go exactly to it; otherwise neither is traded (both passed as `keep`).
+  A per-fund band left small holdings unsold and could move exposure the wrong way.
+- `Rebalancer` settings: `parking_symbol` "SHV", `rebalance_band` 0, `min_trade_pct` 0.005. The 2% left over is the
+  framework's `BUY_BUFFER`, kept in cash.
 - When either index lacks a reading (fewer than 21 closes, or a NaN), the session has no rebalance at all, with a
   warning: the Rebalancer sells in full every held fund missing from the target, so a partial target would sell the
   sleeve without a reading. (Builder's call, simplest safe rule; a missed session is caught up the next day.)

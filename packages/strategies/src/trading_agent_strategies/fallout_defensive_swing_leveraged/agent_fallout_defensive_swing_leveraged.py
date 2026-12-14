@@ -56,7 +56,7 @@ class FalloutDefensiveSwingLeveragedStrategy(OrderLoggingStrategy):
         "vol_length": 20,  # sessions of daily returns in the realised volatility
         "leverage_min": 0.5,  # the floor: under 1x the rest of the sleeve sits in `parking_symbol`
         "leverage_max": 2.0,  # the 2x fund alone
-        "rebalance_band": 0.07,  # of the portfolio value: a fund is traded only when its target differs by more
+        "leverage_band": 0.15,  # a sleeve is traded only when its leverage is further than this from its target
         "min_trade_pct": 0.005,  # smallest order, of the portfolio value
         "parking_symbol": "SHV",
         "rebalance_time": "10:00",  # market time of the one tick of a session
@@ -88,28 +88,37 @@ class FalloutDefensiveSwingLeveragedStrategy(OrderLoggingStrategy):
             raise ConfigurationError(f"This broker {self.fees.broker} does not support one of the requested feature (fractional trade, stop order). Exiting now")
         self.sleeptime = "1D"
         self.iteration_start_time = parse_rebalance_time(self.parameters["rebalance_time"])
-        self._rebalancer = Rebalancer(self, _RebalanceSettings(self.parameters["parking_symbol"], self.parameters["rebalance_band"], self.parameters["min_trade_pct"]))
+        # no per-fund drift band: `leverage_band` decides per sleeve, and a traded sleeve goes exactly to its target
+        self._rebalancer = Rebalancer(self, _RebalanceSettings(self.parameters["parking_symbol"], 0.0, self.parameters["min_trade_pct"]))
 
     def on_trading_iteration(self) -> None:
-        """Read both sleeves' leverage from yesterday's closes and rebalance the book to it.
+        """Read both sleeves' leverage from yesterday's closes and trade the sleeves that are out of the band.
 
         Without a reading of every index nothing is traded: the rebalancer sells a fund missing from its target.
         """
         params = VolParams(self.parameters["target_vol"], self.parameters["vol_length"], self.parameters["leverage_min"], self.parameters["leverage_max"])
         today = self.clock.now().astimezone(MARKET_TZ).date()
         weight = float(self.parameters["weight"])
+        held = self._rebalancer.current_weights()
         weights: dict[str, float] = {}
+        in_band: list[str] = []  # the funds of the sleeves left as they are
+        owned = {self.parameters["parking_symbol"]}
         for name, sleeve in self.parameters["sleeves"].items():
             reading = self._reading(sleeve["signal"], today, params)
             if reading is None:
                 return
             funds = sleeve_weights(reading.leverage, weight, sleeve["funds"])
-            listed = ", ".join(f"{symbol} {share:.1%}" for symbol, share in funds.items())
-            self.log_info(f"[{name}] vol {reading.vol:.1%} -> L {reading.leverage:.2f}: {listed}")
-            weights.update(funds)
-        owned = {*weights, self.parameters["parking_symbol"]}
+            current = sum(multiple * held.get(symbol, 0.0) for multiple, symbol in sleeve["funds"].items()) / weight
+            trade = abs(reading.leverage - current) > self.parameters["leverage_band"]
+            listed = ", ".join(f"{symbol} {share:.1%}" for symbol, share in funds.items()) if trade else "within the band, no trade"
+            self.log_info(f"[{name}] vol {reading.vol:.1%} -> L {reading.leverage:.2f}, held {current:.2f}: {listed}")
+            owned.update(funds)
+            if trade:
+                weights.update(funds)
+            else:
+                in_band.extend(funds)
         others = [position.asset.symbol for position in self.get_positions() if position.asset.symbol not in owned]
-        self._rebalancer.rebalance(target_portfolio(weights, cash_buffer=float(BUY_BUFFER)), keep=others)
+        self._rebalancer.rebalance(target_portfolio(weights, cash_buffer=float(BUY_BUFFER)), keep=[*others, *in_band])
 
     def _reading(self, symbol: str, today: date, params: VolParams) -> Reading | None:
         """The leverage from `symbol`'s completed daily bars; None, with a warning, when they do not allow it."""

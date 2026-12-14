@@ -10,6 +10,10 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-14-fdsl-vol-target-design.md`
 
+> **Amendment 2026-12-14 (after the final review, before any acceptance run):** the band is per sleeve on exposure
+> (`leverage_band` 0.15; `Rebalancer` `rebalance_band` 0), not 0.07 per fund. The spec is current; where the text below
+> differs, the spec wins.
+
 ## Global Constraints
 
 - Paths: package `packages/strategies/src/trading_agent_strategies/fallout_defensive_swing_leveraged/` (below: `PKG/`), tests `tests/strategies/fallout_defensive_swing_leveraged/` (below: `TESTS/`).
