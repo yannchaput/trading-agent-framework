@@ -227,8 +227,10 @@ class Rebalancer:
 
     # --- the rebalance -----------------------------------------------------------------------------
 
-    def rebalance(self, target: TargetPortfolio, forced_exits: Collection[str] = ()) -> list[PlacedOrder]:
+    def rebalance(self, target: TargetPortfolio, forced_exits: Collection[str] = (), *, keep: Collection[str] = ()) -> list[PlacedOrder]:
         """Trade the book toward `target`; returns the orders sent (accepted, or with an unknown outcome: `confirmed=False`), in submission order.
+
+        Holdings in `keep` are someone else's: never traded, but still part of the portfolio value.
 
         Cash invariant (live fills must never be counted twice, cf. congress_trades 275c2f3): the money for the buys
         is `strategy.spendable_cash()`, read once after the stock sells. It reads the account FIRST and the open
@@ -318,7 +320,7 @@ class Rebalancer:
 
         # 1. Sells: forced exits and dropped stocks in full, stocks above their band trimmed.
         for symbol in held:
-            if symbol == parking:
+            if symbol == parking or symbol in keep:
                 continue
             price = prices[symbol]
             if symbol in forced or symbol not in targets:
