@@ -64,3 +64,10 @@ def test_weights_never_exceed_the_investable_book() -> None:
 
     assert sum(weights.values()) == pytest.approx(0.98)
     target_portfolio(weights, cash_buffer=float(BUY_BUFFER))  # raises above the investable book
+
+
+def test_a_missing_close_inside_the_window_has_no_reading() -> None:
+    closes = _closes([0.01, -0.01] * 15)
+    closes.iloc[-5] = float("nan")
+
+    assert read_leverage(closes, VolParams()) is None

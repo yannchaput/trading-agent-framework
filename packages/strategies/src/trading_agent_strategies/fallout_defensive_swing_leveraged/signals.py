@@ -38,9 +38,9 @@ def read_leverage(closes: pd.Series, params: VolParams) -> Reading | None:
     if len(closes) < params.vol_length + 1:
         return None
     returns = closes.iloc[-params.vol_length - 1 :].transform(np.log).diff().iloc[1:]
-    vol = float(returns.std() * np.sqrt(252))
-    if np.isnan(vol):
+    if returns.isna().any():  # `std` would skip it and read a shorter window
         return None
+    vol = float(returns.std() * np.sqrt(252))
     leverage = params.leverage_max if vol == 0 else params.target_vol / vol
     return Reading(vol, min(max(leverage, params.leverage_min), params.leverage_max))
 
