@@ -114,7 +114,7 @@
 ### LLM benchmark
 
 [x] Upgrade Deepseek configuration once 128Gb of RAM installed
-[ ] Qwen 4 A3 35B
+[ ] Qwen 4 A3 35B + upgrade hyperqwen
 [ ] Gemma 4 26B A4B MoE local second model on llama.cpp
 [x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
 * ~~Run Qwen 3.8 on both servers and compare~~
