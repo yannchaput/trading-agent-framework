@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from trading_agent_framework.dashboard.components.metric_cards import format_duration
 from trading_agent_framework.dashboard.components.tables import render_scorecard_table
 from trading_agent_framework.dashboard.discovery import scan_runs
 from trading_agent_framework.dashboard.reader import (
@@ -96,9 +97,7 @@ def page_scorecard():
 
         backtest_time = ""
         if settings and settings.backtest_time_seconds:
-            m = int(settings.backtest_time_seconds // 60)
-            s = int(settings.backtest_time_seconds % 60)
-            backtest_time = f"{m}m{s}s"
+            backtest_time = format_duration(settings.backtest_time_seconds)
 
         rows.append(
             {

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Sequence
-from datetime import timedelta
 from pathlib import Path
 from typing import cast
 
@@ -16,7 +15,7 @@ from trading_agent_framework.dashboard.components.charts import (
     benchmark_scenario_heatmap,
     benchmark_speed_quality_chart,
 )
-from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+from trading_agent_framework.dashboard.components.metric_cards import format_duration, render_metric_card
 from trading_agent_framework.dashboard.components.tables import render_benchmark_summary_table, scenario_runs_frame
 from trading_agent_framework.dashboard.models import BenchmarkModel, BenchmarkRun, BenchmarkRunRef, ScenarioRuns
 from trading_agent_framework.dashboard.reader import load_description, save_description
@@ -117,15 +116,10 @@ def _run_label(run_id: str, run: BenchmarkRun | br.BenchmarkReadError) -> str:
     return f"{stamp} · {len(run.models)} models · {run.repeats} repeats"
 
 
-def _fmt_duration(delta: timedelta) -> str:
-    minutes = int(delta.total_seconds() // 60)
-    return f"{minutes // 60}h {minutes % 60:02d}m"
-
-
 def _render_header(run: BenchmarkRun) -> None:
     parts = [f"Started {run.started_at:%Y-%m-%d %H:%M}"]
     if run.finished_at is not None:
-        parts.append(f"finished {run.finished_at:%Y-%m-%d %H:%M} ({_fmt_duration(run.finished_at - run.started_at)})")
+        parts.append(f"finished {run.finished_at:%Y-%m-%d %H:%M} ({format_duration((run.finished_at - run.started_at).total_seconds())})")
     parts += [f"{run.repeats} repeats", f"timeout {run.timeout_s:.0f} s"]
     versions = sorted({model.vllm_version for model in run.models if model.vllm_version})
     if versions:
@@ -145,17 +139,17 @@ def _render_headline_cards(ran: Sequence[BenchmarkModel]) -> None:
     timed = [m for m in ran if m.median_tokens_per_s is not None]
     quick = [m for m in ran if m.median_run_s is not None]
     best_all = max(ran, key=lambda m: m.overall_all or 0.0)
-    cols = st.columns(4)
-    with cols[0]:
-        render_metric_card("🏆 Best overall (all categories)", f"{best_all.display_name} · {(best_all.overall_all or 0.0):.0%}" if best_all.overall_all is not None else "—")
-    with cols[1]:
-        render_metric_card("🏆 Best overall (math excluded)", f"{best.display_name} · {(best.overall or 0.0):.0%}")
-    with cols[2]:
-        fastest = max(timed, key=lambda m: cast(float, m.median_tokens_per_s)) if timed else None
-        render_metric_card("⚡ Fastest (tokens/s)", f"{fastest.display_name} · {fastest.median_tokens_per_s:.0f}" if fastest else "—")
-    with cols[3]:
-        quickest = min(quick, key=lambda m: cast(float, m.median_run_s)) if quick else None
-        render_metric_card("⏱ Lowest median run", f"{quickest.display_name} · {quickest.median_run_s:.1f} s" if quickest else "—")
+    fastest = max(timed, key=lambda m: cast(float, m.median_tokens_per_s)) if timed else None
+    quickest = min(quick, key=lambda m: cast(float, m.median_run_s)) if quick else None
+    cards = [  # (label, figure, model it belongs to)
+        ("🏆 Best overall (all categories)", f"{best_all.overall_all:.0%}" if best_all.overall_all is not None else "—", best_all if best_all.overall_all is not None else None),
+        ("🏆 Best overall (math excluded)", f"{best.overall or 0.0:.0%}", best),
+        ("⚡ Fastest (tokens/s)", f"{fastest.median_tokens_per_s:.0f}" if fastest else "—", fastest),
+        ("⏱ Lowest median run", f"{quickest.median_run_s:.1f} s" if quickest else "—", quickest),
+    ]
+    for column, (label, figure, model) in zip(st.columns(len(cards)), cards, strict=True):
+        with column:
+            render_metric_card(label, figure, detail=model.display_name if model else None)
 
 
 def _worst_scenario(model: BenchmarkModel, scenarios: Sequence[str]) -> str:

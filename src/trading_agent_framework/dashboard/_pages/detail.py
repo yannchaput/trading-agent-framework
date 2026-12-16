@@ -59,7 +59,8 @@ CORRELATION_HELP = "Tendency to move in the same direction:\n• +1: they always
 
 def page_detail():
     """Run detail page: all metrics and charts for one run."""
-    st.title("Run Detail")
+    with st.container(key="detail_page_marker"):  # CSS hook for the top padding (theme.py)
+        st.title("Run Detail")
 
     if "detail_ref" not in st.session_state:
         st.warning("No run selected. Go back to Scorecard.")

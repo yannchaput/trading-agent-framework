@@ -21,8 +21,11 @@ def render_metric_card(
     tone: str | None = None,
     help: str | None = None,
     spy: float | None = None,
+    detail: str | None = None,
 ) -> None:
     """Render a single KPI metric card. Use inside st.columns().
+
+    `detail` adds a small plain line under the value, for text too long to sit in the value (a model name).
 
     `spy` adds the same metric for SPY under the value, in small italics, formatted like the value.
 
@@ -43,9 +46,11 @@ def render_metric_card(
 
     spy_line = f'<div class="spy">SPY {_format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
 
+    detail_line = f'<div class="detail">{escape(detail)}</div>' if detail is not None else ""
+
     # One line without blank lines: Markdown ends an HTML block at a blank line.
     st.markdown(
-        f'<div class="metric-card"><div class="label">{label}{hint}</div><div class="value {css_class}">{display}</div>{spy_line}</div>',
+        f'<div class="metric-card"><div class="label">{label}{hint}</div><div class="value {css_class}">{display}</div>{detail_line}{spy_line}</div>',
         unsafe_allow_html=True,
     )
 
@@ -55,6 +60,13 @@ def _universe_label(parameters: dict | None) -> str:
     if isinstance(universe, dict) and universe.get("mode") == "point_in_time":
         return "as it stood on each date (delisted stocks missing)"
     return "today's list"
+
+
+def format_duration(seconds: float) -> str:
+    """A duration as `11h 49m`, or `11m 49s` under an hour (run header, scorecard, benchmark header)."""
+    minutes, secs = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes:02d}m" if hours else f"{minutes}m {secs}s"
 
 
 def render_header_card(
@@ -74,7 +86,7 @@ def render_header_card(
     `parameters` is the run's settings.json `parameters`; its `universe.mode == "point_in_time"` (cross_momentum and
     bull_bear backtests) selects the Universe line, anything else is today's list.
     """
-    cols = st.columns([2, 2, 1, 1, 2])
+    cols = st.columns(4)
     with cols[0]:
         st.markdown(f"**Strategy:** {strategy_name}")
         st.markdown(f"**Run:** {run_ts}")
@@ -84,14 +96,10 @@ def render_header_card(
     with cols[2]:
         st.markdown(f"**Mode:** {mode}")
         st.markdown(f"**Data:** {data_source}")
-        st.markdown(f"**Universe:** {_universe_label(parameters)}")
     with cols[3]:
         if model:
             st.markdown(f"**Model:** `{model}`")
         if backtest_time > 0:
-            mins = int(backtest_time // 60)
-            secs = int(backtest_time % 60)
-            st.markdown(f"**Time:** {mins}m {secs}s")
-    with cols[4]:
-        st.markdown("**Status:** ✅ Complete")
+            st.markdown(f"**Time:** {format_duration(backtest_time)}")
+    st.markdown(f"**Universe:** {_universe_label(parameters)}")  # full width: too long for a column
     st.divider()

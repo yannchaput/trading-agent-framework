@@ -34,3 +34,7 @@ def test_charts_use_the_transparent_dark_template(build) -> None:
 def test_no_chart_is_left_on_the_white_template() -> None:
     for path in [DASHBOARD / "components" / "charts.py", *(DASHBOARD / "_pages").glob("*.py")]:
         assert "plotly_white" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_the_run_detail_page_has_the_reduced_top_padding() -> None:
+    assert "st-key-detail_page_marker" in THEME_CSS
