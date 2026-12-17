@@ -36,5 +36,5 @@ def test_no_chart_is_left_on_the_white_template() -> None:
         assert "plotly_white" not in path.read_text(encoding="utf-8"), path.name
 
 
-def test_the_run_detail_page_has_the_reduced_top_padding() -> None:
-    assert "st-key-detail_page_marker" in THEME_CSS
+def test_every_backtesting_view_has_the_reduced_top_padding() -> None:
+    assert "st-key-view_picker" in THEME_CSS

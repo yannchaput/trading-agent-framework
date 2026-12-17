@@ -148,7 +148,7 @@ def page_scorecard():
             if new_regimes != row["Regime"]:
                 save_regime(row["_ref"], new_regimes)
 
-        # Persist selection in session state so sidebar navigation buttons
+        # Persist selection in session state so the view switcher
         # can validate it before switching to Run Detail / Side-by-Side.
         if selected_indices:
             st.session_state.selected_refs = [rows[i]["_ref"] for i in selected_indices]

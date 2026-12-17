@@ -94,13 +94,13 @@ div[data-testid="stElementContainer"][class*="st-key-scorecard_table"] [data-tes
     height: 100% !important;
     max-height: none !important;
 }
-/* Same oversized default top padding (128px) on the Models and Run Detail pages; unlike the scorecard, these
-   pages just scroll (many stacked charts), so only the padding needs trimming.
-   models_page_marker and detail_page_marker (wrapping just the page title) exist purely as CSS hooks:
+/* Same oversized default top padding (128px) on the Models page and the Backtesting views; unlike the scorecard,
+   these just scroll (many stacked charts), so only the padding needs trimming.
+   view_picker is the Backtesting view switcher; models_page_marker (wrapping just the page title) exists purely as a CSS hook:
    a childless st.container() never reaches the DOM, and a plain st.dataframe's key (unlike
    st.data_editor's) isn't surfaced as an "st-key-" class either. */
 div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-models_page_marker"]),
-div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-detail_page_marker"]) {
+div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-view_picker"]) {
     padding-top: 48px !important;
 }
 /* The run description (scorecard.py, text_area keyed "run_description"): light box with
