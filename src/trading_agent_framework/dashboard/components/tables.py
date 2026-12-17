@@ -1,7 +1,7 @@
 """Styled table components."""
 
 from collections.abc import Sequence
-from typing import cast
+from typing import Any, cast
 
 import pandas as pd
 import streamlit as st
@@ -97,20 +97,21 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
     disabled_cols = [c for c in display_cols if c not in ("Select", *PICKER_COLUMNS)]
 
     column_config = {
-        "Select": st.column_config.CheckboxColumn("Select"),
-        "Strategy": st.column_config.TextColumn("Strategy"),
-        "Run Date": st.column_config.TextColumn("Run Date"),
-        "Mode": st.column_config.TextColumn("Mode"),
-        "Budget": st.column_config.NumberColumn("Budget", format="$%,.0f"),
+        "Select": st.column_config.CheckboxColumn("Select", width="small", pinned=True),
+        "Strategy": st.column_config.TextColumn("Strategy", pinned=True),
+        "Run Date": st.column_config.TextColumn("Run Date", pinned=True),
+        # hidden to make room: near-constant across runs, still reachable from the table's column menu
+        "Mode": None,
+        "Budget": {**st.column_config.NumberColumn("Budget", format="$%,.0f"), "hidden": True},
         "Period": st.column_config.TextColumn("Period"),
-        "CAGR%": st.column_config.NumberColumn("CAGR%", format="%.2f%%"),
-        "Sharpe": st.column_config.NumberColumn("Sharpe", format="%.2f", help=SHARPE_HELP),
-        "Sortino": st.column_config.NumberColumn("Sortino", format="%.2f", help=SORTINO_HELP),
-        "Max DD%": st.column_config.NumberColumn("Max DD%", format="%.2f%%"),
-        "Volatility%": st.column_config.NumberColumn("Volatility%", format="%.2f%%"),
+        "CAGR%": st.column_config.NumberColumn("CAGR%", width="small", format="%.2f%%"),
+        "Sharpe": st.column_config.NumberColumn("Sharpe", width="small", format="%.2f", help=SHARPE_HELP),
+        "Sortino": st.column_config.NumberColumn("Sortino", width="small", format="%.2f", help=SORTINO_HELP),
+        "Max DD%": st.column_config.NumberColumn("Max DD%", width="small", format="%.2f%%"),
+        "Volatility%": st.column_config.NumberColumn("Volatility%", width="small", format="%.2f%%"),
         "Model": st.column_config.TextColumn("Model"),
-        "Broker": st.column_config.TextColumn("Broker"),
-        "Slippage fee": st.column_config.NumberColumn("Slippage fee", format="%.1f bps"),
+        "Broker": None,
+        "Slippage fee": st.column_config.NumberColumn("Slippage fee", width="small", format="%.1f bps"),
         "Decision": st.column_config.MultiselectColumn(
             "Decision",
             options=DECISION_OPTIONS,
@@ -121,7 +122,7 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
             options=REGIME_OPTIONS,
             color=REGIME_COLORS,
         ),
-        "Time": st.column_config.TextColumn("Time"),
+        "Time": st.column_config.TextColumn("Time", width="small"),
         "Description": st.column_config.TextColumn("Description"),
     }
 
@@ -187,7 +188,9 @@ def render_benchmark_summary_table(models: Sequence[BenchmarkModel], categories:
     """
     frame = benchmark_summary_frame(models, categories)
     score_columns = ["Overall score (all categories)", "Score (math excluded)", *(category.capitalize() for category in categories)]
-    column_config = {column: st.column_config.ProgressColumn(column, min_value=0, max_value=100, format="%.0f%%") for column in score_columns}
+    short = {"Overall score (all categories)": "Overall", "Score (math excluded)": "Excl. math"}  # headers that would force wide columns
+    column_config: dict[str, Any] = {"Model": st.column_config.TextColumn(pinned=True)}
+    column_config |= {column: st.column_config.ProgressColumn(short.get(column, column), width="small", min_value=0, max_value=100, format="%.0f%%") for column in score_columns}
     column_config |= {
         "Avg tool calls": st.column_config.NumberColumn(format="%.2f"),
         "Median run (s)": st.column_config.NumberColumn(format="%.1f"),

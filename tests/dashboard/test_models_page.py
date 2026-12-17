@@ -210,3 +210,13 @@ def test_a_card_with_no_figure_names_no_model(results: Path, monkeypatch: pytest
     (card,) = [m.value for m in at.markdown if "all categories" in m.value and 'class="metric-card"' in m.value]
     assert ">—<" in card
     assert 'class="detail"' not in card
+
+
+def test_the_summary_table_pins_the_model_name_and_keeps_the_score_columns_narrow(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    at = _app(results, monkeypatch)
+
+    columns = json.loads(at.dataframe[0].proto.columns)
+    assert columns["Model"]["pinned"] is True
+    assert columns["Overall score (all categories)"]["width"] == "small"
+    assert columns["Overall score (all categories)"]["label"] == "Overall"
+    assert columns["Score (math excluded)"]["label"] == "Excl. math"
