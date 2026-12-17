@@ -240,7 +240,7 @@ def test_backtesting_is_the_default_tab_with_its_sidebar(run_dir: Path) -> None:
 
     assert not at.exception
     labels = [button.label for button in at.sidebar.button]
-    assert "📋 Scorecard" in labels
+    assert at.segmented_control[0].value == "Scorecard"
     assert "🔄 Refresh Data" in labels
 
 

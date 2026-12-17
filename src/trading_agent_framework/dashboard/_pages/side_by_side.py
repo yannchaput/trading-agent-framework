@@ -19,16 +19,9 @@ def page_side_by_side():
 
     if "compare_refs" not in st.session_state or not st.session_state.compare_refs:
         st.warning("No runs selected for comparison.")
-        if st.button("← Back to Scorecard"):
-            st.session_state.current_page = "Scorecard"
-            st.rerun()
         return
 
     refs = st.session_state.compare_refs
-    if st.button("← Back to Scorecard"):
-        st.session_state.current_page = "Scorecard"
-        st.rerun()
-
     runs = []
     for ref in refs:
         with st.spinner(f"Loading {ref.strategy_name}..."):
