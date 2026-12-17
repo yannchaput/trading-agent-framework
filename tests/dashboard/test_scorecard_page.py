@@ -69,3 +69,12 @@ def test_the_budget_column_has_thousands_separators(logs: Path) -> None:
     at = AppTest.from_function(_switching_script, default_timeout=30).run()
 
     assert json.loads(at.dataframe[0].proto.columns)["Budget"]["type_config"]["format"] == "$%,.0f"
+
+
+def test_the_scorecard_pins_what_identifies_a_run_and_hides_the_constant_columns(logs: Path) -> None:
+    at = AppTest.from_function(_switching_script, default_timeout=30).run()
+
+    columns = json.loads(at.dataframe[0].proto.columns)
+    assert {name for name, config in columns.items() if config.get("pinned")} == {"Select", "Strategy", "Run Date"}
+    assert {name for name, config in columns.items() if config.get("hidden")} >= {"Mode", "Budget", "Broker"}
+    assert {columns[name]["width"] for name in ("CAGR%", "Sharpe", "Sortino", "Max DD%", "Volatility%")} == {"small"}
