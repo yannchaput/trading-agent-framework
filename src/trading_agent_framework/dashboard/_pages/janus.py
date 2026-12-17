@@ -40,7 +40,7 @@ def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl, star
 
 
 def page_janus() -> None:
-    """The Janus tab: the account value, the slices' total P&L, one row per slice and each slice's daily % against SPY."""
+    """The Janus tab: the account value, the slices' total P&L, one row per slice plus the account's unallocated rest, and each slice's daily % against SPY."""
     st.title("Janus")
     auto_refresh()
     mode = st.segmented_control("Account", ["live", "paper"], format_func=str.capitalize, default="live", key="janus_mode") or "live"
@@ -67,8 +67,12 @@ def page_janus() -> None:
         render_metric_card("Account value", f"${account_value:,.2f}")
     with pnl_column:
         render_metric_card("Total P&L", signed_usd(total_pnl), tone="positive" if total_pnl >= 0 else "negative")
+    rows = [asdict(row) for row, _ in slices]
+    # What the account holds beyond the slices (cash no budget covers, price differences between the two sources): the value column then adds up to the account value.
+    # The other columns are left out on purpose: pandas shows them empty.
+    unallocated = {"strategy": "Unallocated", "value": round(account_value - sum(row["value"] for row in rows), 2)}
     st.dataframe(
-        pd.DataFrame([asdict(row) for row, _ in slices]),
+        pd.DataFrame([*rows, unallocated]),
         hide_index=True,
         width="stretch",
         column_config={

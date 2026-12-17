@@ -69,10 +69,27 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
 
     assert not at.exception
     assert calls == [("live", root)]
-    assert at.dataframe[0].value["strategy"].tolist() == ["alpha", "beta"]
+    table = at.dataframe[0].value
+    assert table["strategy"].tolist() == ["alpha", "beta", "Unallocated"]
+    assert table["value"].tolist() == [1035.0, 500.0, 465.0]  # the account's 2000 minus the slices' 1535, so the column adds up to the account value
+    assert table.loc[2, ["budget", "cash", "return_pct", "max_drawdown_pct"]].isna().all()  # nothing but a value to a row that is not a slice
     page_text = " ".join(md.value for md in at.markdown)
-    assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text and "Unallocated" not in page_text
-    assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice
+    assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text
+    assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice, none for the unallocated row
+
+
+def test_page_janus_unallocated_row_keeps_a_negative_difference(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    janus = root / "data" / "janus"
+    janus.mkdir(parents=True)
+    (janus / "janus_config-live.json").write_text(json.dumps({"strategies": [{"name": "alpha", "budget": 1000}, {"name": "beta", "budget": 500}]}))
+    # The account and the ledger price the same shares from different sources: 0.26 of noise must show, not be hidden or clipped.
+    monkeypatch.setattr(janus_reader, "janus_overview", lambda *args: (1534.74, 35.0, [(row, PNL) for row in ROWS]))
+
+    at = AppTest.from_function(_janus_script, default_timeout=30)
+    at.run()
+
+    assert not at.exception
+    assert at.dataframe[0].value["value"].tolist() == [1035.0, 500.0, -0.26]
 
 
 def test_page_janus_with_a_broken_config_shows_the_error(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

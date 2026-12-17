@@ -206,7 +206,8 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
   it from the config to run it standalone.
 - **Monitor** in the dashboard (`uv run dashboard`): the Janus tab shows the account value, the slices' total P&L
   and every slice side by side (budget, total value incl. cash, remaining cash, return, max drawdown), with each slice's daily return against
-  SPY. The Live and Paper tabs show a Janus strategy's own slice, not the whole account.
+  SPY. An "Unallocated" row closes the table to the account value: what the account holds beyond the slices (cash no budget
+  covers, price differences between the account and the ledger). The Live and Paper tabs show a Janus strategy's own slice, not the whole account.
 
 ## Components
 
