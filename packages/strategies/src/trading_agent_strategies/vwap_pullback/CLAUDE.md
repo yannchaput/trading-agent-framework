@@ -1,11 +1,8 @@
 # vwap_pullback/ -- intraday, code only
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
-
 ## Architecture
 
 - Registered as `"vwap_pullback_continuation"`: strictly intraday, 5-minute ticks, no LLM, no news. A tick is reconcile -> scan -> enter; a trade ends on its stop or at the 15:50 flatten. `Desk` is the only order code. Closed trades go to `trades.jsonl` through a `RunLog` (an I/O error is logged, never raised out of the order hook).
-- **Backtests use today's universe file** (it holds today's winners), not the point-in-time history, so results carry that bias, and they charge the default 5 bps slippage per side.
 
 ## Decisions
 

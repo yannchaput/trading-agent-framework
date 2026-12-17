@@ -1,21 +1,17 @@
 # core/ -- Strategy, executor, timing, regime
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Decisions
 
 - **Before every tick the executor settles unknown orders** (`_settle_unknown_orders`): `broker.settle_unknown_orders()` (no-op except Tastytrade, which resolves orders whose write outcome was unknown, never resending), then dispatches the events that produces, so the tick sees the outcome. A failure is a WARNING and the tick still runs, with no `on_bot_crash` (a framework step, like the regime refresh).
 - **Every strategy gets a market regime by default, and nothing trades on it.** `Strategy._refresh_regime()` runs once per session (before `before_market_opens`, also on a mid-session start) and sets `strategy.regime` (1 / 0 / -1, `None` without enough history). Using it to size or gate a strategy is a new design decision, not a default.
   - It reads Yahoo's SPY, `^VIX`, `^VIX3M` (and optional VIXY) closes in every mode, whatever the strategy's own price source: the regime labels the market, so it must read the same for all. Closes are strictly before `clock.now()`'s date (no look-ahead; a mid-session start gets the morning's answer). Tests assign a `FakeRegimeSource` to `Strategy.regime_source`.
   - `classify_regime` is stateless across calls: each refresh replays the state machine over the last 252 sessions, so a restart, or a backtest started on any date, gives the uninterrupted answer.
-  - A failed refresh keeps the previous value with a warning and costs no session.
-  - The refresh also sets `strategy.regime_reading` and `strategy.market_fall` (the "VIX alone" early warning, `utils/helpers.in_market_fall`), kept on a failed refresh.
+  - A failed refresh keeps the previous values (`regime`, `regime_reading`, `market_fall`) with a warning.
   - The dashboard draws only the `Regime` line of `indicators.parquet` (`charts.REGIME_PANE` must equal `regime.REGIME_LINE`).
   - `uv run regime recompute|scorecard` always use the default `RegimeParameters()`: a strategy overriding `regime_params` would get a chart that disagrees with its own backtest, so it must come with its own recompute.
-  - `run_backtesting` raises a daily run's warmup to `DAILY_WARMUP_FLOOR` and preloads the benchmark's daily frame for other timesteps: earnings_drift and the runner's daily benchmark read rely on it, not the regime.
 - **A strategy never preloads daily bars itself**: symbols it reads daily and knows up front go in `run_backtesting(daily_assets=...)`; a symbol picked per session is read lazily.
 - **Every buy passes one budget check in `Strategy.submit_order`** (so `submit_orders` too). `spendable_cash()` = `min(buying_power, cash + unfilled open sells - unfilled open buys) - BUY_BUFFER x portfolio_value`. `BUY_BUFFER` (2%) is a constant, not a parameter: a strategy wanting more cash holds a sleeve such as SHV in its allocation.
-  - Open orders count for their unfilled part, at limit price else last price. Stop/trailing-stop sells bring no credit and are not quoted (quoting cost a data request per sizing call, and a quote error zeroed every candidate); a stop buy is priced and debited.
+  - Open orders count for their unfilled part, at limit price else last price. Stop/trailing-stop sells bring no credit and are not quoted (a quote error would zero every candidate); a stop buy is priced and debited.
   - It reads `broker.get_account()` FIRST and the tracker's active orders second, so a sell filling in between is counted nowhere rather than twice. `spendable_cash(account=...)` takes a snapshot the caller just read, keeping that order.
   - The 2% is a sizing reserve, not a second wall: the check stops at `spendable_cash() + BUY_BUFFER x portfolio_value`, so a buy sized to exactly `spendable_cash()` survives a price tick (`submit_buy`'s retry handles a tick above 2%). Over that, `InsufficientFundsError` carries `spendable` and `max_quantity`. Sells, notional buys and unpriced buys pass unchecked (the broker is the last net).
   - Strategies size with `spendable_cash()`, never their own formula; it may be negative.

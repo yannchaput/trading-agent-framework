@@ -1,11 +1,8 @@
 # earnings_drift/ -- post-earnings announcement drift
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
-
 ## Architecture
 
-- Registered as `"earnings_drift"` (agent) and `"earnings_drift_baseline"` (`DriftParams(agent_enabled=False)`; env file `env/.env.earnings_drift_baseline.<mode>`, else `env/.env`). The cycle runs in `after_market_closes`, not on a tick. `event_source.py` is the only SEC code, `desk.py` the only order code, `book.py` the state (`strategy.state_file()` = `data/<strategy name>_state_<mode>.json`, so the agent and the baseline never share one; wiped in backtests only).
-- **Backtests use today's universe file** (it holds today's winners), not the point-in-time history, so results carry that bias.
+- Registered as `"earnings_drift"` (agent) and `"earnings_drift_baseline"` (`DriftParams(agent_enabled=False)`; env file `env/.env.earnings_drift_baseline.<mode>`, else `env/.env`). The cycle runs in `after_market_closes`, not on a tick. `event_source.py` is the only SEC code, `desk.py` the only order code, `book.py` the state (`strategy.state_file()` = `data/<strategy name>_state_<mode>.json`, so the agent and the baseline never share one).
 
 ## Decisions
 

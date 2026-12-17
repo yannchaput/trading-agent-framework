@@ -1,7 +1,5 @@
 # fundamentals/ -- SEC EDGAR client
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Decisions
 
 - **`sec.py` is pure; `edgar_client.py` is the only module importing `httpx` for SEC access.**

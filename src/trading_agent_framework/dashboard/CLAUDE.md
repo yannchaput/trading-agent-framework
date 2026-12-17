@@ -1,7 +1,5 @@
 # dashboard/ -- Streamlit app
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Decisions
 
 - **Readers are Streamlit-free** (`account_reader.py`, `tastytrade_reader.py`, `benchmark_reader.py`, `reviews_reader.py`, `reader.py`) and `pnl.py` is pure; pages and `components/` only render.
@@ -14,7 +12,7 @@
 - **Allocation chart** stacks to exactly 100%: positions and cash from the ledger, only the sleeve rebuilt from fills priced with Yahoo's dividend-adjusted closes (the column the backtest filled on) and capped at the ledger's positions. Not bars at cost: winners' cost lags market value, so cost bars misstate the stock share.
 - **Run Detail**: the Agents sub-tab exists only for a run with `reviews.jsonl` (wins) or `runs.jsonl`; columns are the keys found in the file, hard-coding nothing since the schemas differ. The drawdown and monthly heatmap take the run's `budget` (first drawdown peak, as in `backtesting/metrics.py`). The universe line says "today's list" for any run without `parameters.universe.mode == "point_in_time"`.
 - **Theme** is `cli.THEME_ARGS` (`--theme.*` flags, since `.streamlit/config.toml` would be read from the cwd) plus `charts.CHART_TEMPLATE`; never `plotly_white`. The benchmark directory is `--benchmark-dir`, no env var.
-- **Testing**: `AppTest.switch_page` cannot reach callable pages; page tests use `AppTest.from_function`, and tabs are checked via `app.NAV_PAGES`.
+- **Testing**: `AppTest.switch_page` cannot reach callable pages; use `AppTest.from_function`.
 - **Janus**: a strategy in the mode's Janus config is read from the ledger (its slice), not the account; a broken config falls back to standalone reading and shows the error. The shared account is read with the Janus config's trading keys, a Janus strategy's closes with its own `ALPACA_DATA_*` keys: its env file needs no trading keys.
-- **Janus "Unallocated cash" row** = account value minus the slices' values, so the value column adds up to the account. It is named cash because that is what it mostly is (money no budget covers), but it is a difference of two valuations, not a cash balance: never clip it. The account (Alpaca's marks) and the slices (ledger at the latest trade) are priced from different sources, so a few cents of noise can make it negative. It also drifts down by the fees and dividend withholding the account pays and the ledger does not book.
+- **Janus "Unallocated cash" row** = account value minus the slices' values, so the value column adds up to the account. It is a difference of two valuations (Alpaca's marks vs the ledger's latest trade), not a cash balance: never clip it, a few cents of noise can make it negative.
 - **Live, Paper and Janus refresh themselves**: a `run_every` fragment calls `st.rerun()` (a fragment cannot redraw the sidebar widgets), and the broker caches share its period so each refresh refetches. Every full run stamps the time first, so only a timed run reruns.

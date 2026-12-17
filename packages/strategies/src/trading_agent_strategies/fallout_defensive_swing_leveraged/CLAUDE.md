@@ -1,7 +1,5 @@
 # fallout_defensive_swing_leveraged/ -- SPY and QQQ sleeves levered by volatility (no LLM)
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`.
-
 `signals.py` is pure (volatility to leverage to fund weights); the strategy file is the one daily tick, traded by `common/rebalancer.py`. No state file.
 
 ## Decisions

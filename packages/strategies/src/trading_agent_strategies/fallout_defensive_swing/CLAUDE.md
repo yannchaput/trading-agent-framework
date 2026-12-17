@@ -1,7 +1,5 @@
 # fallout_defensive_swing/ -- XLP + XLU take-profit / buy-back tactic (no LLM)
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Conditions of applicability: `README.md`. Design: `docs/superpowers/specs/2026-11-26-fallout-defensive-swing-design.md`.
-
 `rule.py` is pure (`decide(state, ...) -> Action`); `store.py` is the `SwingState` JSON; the strategy file is the 30-minute tick and the orders.
 
 - **Settlement guard, never remove**: no sale until the last sale has settled (a later session, at least one day since the sale on which banks are open; Columbus and Veterans Day trade but do not settle). Checked before `selling`, so a retried sale obeys it too. It prevents a good-faith violation on a cash account.
