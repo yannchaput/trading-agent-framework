@@ -93,7 +93,7 @@ def equity_curve_chart(
         breakdown = cast(dict[str, Any], breakdown)
         bd_dates = pd.to_datetime(breakdown["dates"])
 
-        # Cash line (red)
+        # Cash line (grey: red and green are kept for losses and gains)
         if breakdown.get("cash"):
             fig.add_trace(
                 go.Scatter(
@@ -101,13 +101,13 @@ def equity_curve_chart(
                     y=breakdown["cash"],
                     mode="lines",
                     name="Cash",
-                    line=dict(color="#ef4444", width=1.5),
+                    line=dict(color="#6b7280", width=1.5),
                     hovertemplate="$%{y:,.0f}<extra>Cash</extra>",
                 ),
                 **top,
             )
 
-        # Assets line (green)
+        # Assets line (violet)
         if breakdown.get("assets"):
             fig.add_trace(
                 go.Scatter(
@@ -115,7 +115,7 @@ def equity_curve_chart(
                     y=breakdown["assets"],
                     mode="lines",
                     name="Assets",
-                    line=dict(color="#16a34a", width=1.5),
+                    line=dict(color="#a78bfa", width=1.5),
                     hovertemplate="$%{y:,.0f}<extra>Assets</extra>",
                 ),
                 **top,
@@ -1215,33 +1215,39 @@ def benchmark_category_chart(models: Sequence[BenchmarkModel], categories: Seque
         barmode="group",
         xaxis=dict(title="Score (%)", range=[0, 100]),
         yaxis=dict(autorange="reversed"),
-        legend=dict(orientation="h", y=-0.2),
-        height=380,
+        legend=dict(orientation="h", y=-0.35, yanchor="top"),  # under the x-axis title, one long model name per line
+        height=460,
     )
     return fig
 
 
 def benchmark_speed_quality_chart(models: Sequence[BenchmarkModel], title: str = "Quality vs speed") -> go.Figure:
-    """One labelled point per model: median run time (log x) against overall score."""
-    points = [(i, m) for i, m in enumerate(models) if m.median_run_s is not None and m.overall is not None]
-    fig = go.Figure(
-        go.Scatter(
-            x=[m.median_run_s for _, m in points],
-            y=[_pct(m.overall) for _, m in points],
-            mode="markers+text",
-            text=[m.display_name for _, m in points],
-            textposition="top center",
-            marker=dict(size=14, color=[MODEL_COLORS[i % len(MODEL_COLORS)] for i, _ in points]),
-            hovertemplate="%{text}<br>median run %{x:.1f} s<br>overall %{y:.0f}%<extra></extra>",
+    """One point per model, named in the legend: median run time (log x) against overall score."""
+    fig = go.Figure()
+    scores = []
+    for i, model in enumerate(models):
+        if model.median_run_s is None or model.overall is None:
+            continue
+        scores.append(cast(float, _pct(model.overall)))
+        fig.add_trace(
+            go.Scatter(
+                x=[model.median_run_s],
+                y=[scores[-1]],
+                mode="markers",
+                name=model.display_name,
+                marker=dict(size=14, color=MODEL_COLORS[i % len(MODEL_COLORS)]),
+                hovertemplate="median run %{x:.1f} s<br>overall %{y:.0f}%<extra>" + model.display_name + "</extra>",
+            )
         )
-    )
+    lowest = min(75, min(scores, default=80) - 5)  # zoomed on the usual scores, never cutting a weak model off
     fig.update_layout(
         title=title,
         template=CHART_TEMPLATE,
         xaxis=dict(title="Median run time (s, log scale)", type="log"),
-        yaxis=dict(title="Overall score (%)", range=[0, 105]),
-        showlegend=False,
-        height=380,
+        yaxis=dict(title="Overall score (%)", range=[lowest, 102]),
+        showlegend=True,
+        legend=dict(orientation="h", y=-0.35, yanchor="top"),  # under the x-axis title, one long model name per line
+        height=460,
     )
     return fig
 

@@ -185,3 +185,28 @@ def test_a_failed_save_shows_a_toast(results: Path, monkeypatch: pytest.MonkeyPa
 
     assert not at.exception
     assert "read-only file system" in at.toast[0].value
+
+
+def test_headline_cards_show_the_figure_large_and_the_model_name_under_it(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    summary_path = results / LATEST / "summary.json"
+    write_json(summary_path, [{**entry, "overall_all": 0.9} for entry in json.loads(summary_path.read_text())])
+
+    at = _app(results, monkeypatch)
+
+    cards = [m.value for m in at.markdown if 'class="metric-card"' in m.value]
+    assert len(cards) == 4
+    for card in cards:
+        assert '<div class="detail">' in card
+        assert " · " not in card
+
+
+def test_a_card_with_no_figure_names_no_model(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    summary_path = results / LATEST / "summary.json"
+    summary = [{**entry, "overall_all": None} for entry in json.loads(summary_path.read_text())]
+    write_json(summary_path, summary)
+
+    at = _app(results, monkeypatch)
+
+    (card,) = [m.value for m in at.markdown if "all categories" in m.value and 'class="metric-card"' in m.value]
+    assert ">—<" in card
+    assert 'class="detail"' not in card

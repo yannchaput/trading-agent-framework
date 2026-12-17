@@ -53,3 +53,15 @@ def test_a_card_without_a_spy_value_has_no_spy_line_and_no_blank_line() -> None:
     html = _card_html(None)
     assert "SPY" not in html
     assert "\n\n" not in html
+
+
+def test_a_detail_line_is_shown_under_the_value_and_escaped() -> None:
+    def script() -> None:
+        from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+
+        render_metric_card("Fastest", "173 tok/s", detail="Qwen <27B>")
+
+    at = AppTest.from_function(script, default_timeout=30).run()
+
+    assert not at.exception
+    assert '<div class="value ">173 tok/s</div><div class="detail">Qwen &lt;27B&gt;</div>' in at.markdown[0].value

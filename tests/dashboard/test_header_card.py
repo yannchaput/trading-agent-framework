@@ -3,7 +3,7 @@ from __future__ import annotations
 from streamlit.testing.v1 import AppTest
 
 
-def _markdown(parameters: dict | None) -> list[str]:
+def _markdown(parameters: dict | None, backtest_time: float = 0.0) -> list[str]:
     def script() -> None:
         import streamlit as st
 
@@ -17,10 +17,12 @@ def _markdown(parameters: dict | None) -> list[str]:
             period_start="2020-01-01",
             period_end="2025-12-31",
             parameters=st.session_state["parameters"],
+            backtest_time=st.session_state["backtest_time"],
         )
 
     at = AppTest.from_function(script, default_timeout=30)
     at.session_state["parameters"] = parameters
+    at.session_state["backtest_time"] = backtest_time
     at.run()
     assert not at.exception
     return [m.value for m in at.markdown]
@@ -46,3 +48,15 @@ def test_another_universe_mode_says_today_s_list() -> None:
 
 def test_a_malformed_universe_record_says_today_s_list() -> None:
     assert "**Universe:** today's list" in _markdown({"universe": "point_in_time"})
+
+
+def test_a_run_of_over_an_hour_shows_hours_and_minutes() -> None:
+    assert "**Time:** 11h 49m" in _markdown(None, backtest_time=42573)
+
+
+def test_a_run_of_under_an_hour_shows_minutes_and_seconds() -> None:
+    assert "**Time:** 11m 49s" in _markdown(None, backtest_time=709)
+
+
+def test_the_header_claims_no_status() -> None:
+    assert not any("Status" in line for line in _markdown(None))

@@ -18,6 +18,7 @@ THEME_CSS = """
 .metric-card .value {
     font-size: 1.4rem; font-weight: 600; color: #d1d4dc;
 }
+.metric-card .detail { font-size: 0.8rem; color: #8a8f98; }
 .metric-card .spy { font-size: 0.7rem; font-style: italic; color: #8a8f98; }
 .metric-card .value.positive { color: #22c55e; }
 .metric-card .value.negative { color: #ef4444; }
@@ -93,12 +94,13 @@ div[data-testid="stElementContainer"][class*="st-key-scorecard_table"] [data-tes
     height: 100% !important;
     max-height: none !important;
 }
-/* Same oversized default top padding (128px) on the Models page; unlike the scorecard, this
-   page just scrolls (many stacked charts), so only the padding needs trimming.
-   models_page_marker (models.py, wrapping just the page title) exists purely as a CSS hook:
+/* Same oversized default top padding (128px) on the Models and Run Detail pages; unlike the scorecard, these
+   pages just scroll (many stacked charts), so only the padding needs trimming.
+   models_page_marker and detail_page_marker (wrapping just the page title) exist purely as CSS hooks:
    a childless st.container() never reaches the DOM, and a plain st.dataframe's key (unlike
    st.data_editor's) isn't surfaced as an "st-key-" class either. */
-div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-models_page_marker"]) {
+div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-models_page_marker"]),
+div[data-testid="stMainBlockContainer"]:has(div[class*="st-key-detail_page_marker"]) {
     padding-top: 48px !important;
 }
 /* The run description (scorecard.py, text_area keyed "run_description"): light box with

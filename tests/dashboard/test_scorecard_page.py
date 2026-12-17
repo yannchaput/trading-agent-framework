@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -52,3 +53,19 @@ def test_strategy_picker_keeps_the_choice_across_tabs(logs: Path) -> None:
 
     assert not at.exception
     assert at.sidebar.multiselect[0].value == ["gamma"]
+
+
+def test_the_time_column_reads_like_the_run_header(logs: Path) -> None:
+    for settings in logs.glob("*/backtesting/*/settings.json"):
+        settings.write_text('{"backtest_time_seconds": 42573}', encoding="utf-8")
+
+    at = AppTest.from_function(_switching_script, default_timeout=30).run()
+
+    assert not at.exception
+    assert set(at.dataframe[0].value["Time"]) == {"11h 49m"}
+
+
+def test_the_budget_column_has_thousands_separators(logs: Path) -> None:
+    at = AppTest.from_function(_switching_script, default_timeout=30).run()
+
+    assert json.loads(at.dataframe[0].proto.columns)["Budget"]["type_config"]["format"] == "$%,.0f"

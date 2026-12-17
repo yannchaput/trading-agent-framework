@@ -101,7 +101,7 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
         "Strategy": st.column_config.TextColumn("Strategy"),
         "Run Date": st.column_config.TextColumn("Run Date"),
         "Mode": st.column_config.TextColumn("Mode"),
-        "Budget": st.column_config.NumberColumn("Budget", format="$%.0f"),
+        "Budget": st.column_config.NumberColumn("Budget", format="$%,.0f"),
         "Period": st.column_config.TextColumn("Period"),
         "CAGR%": st.column_config.NumberColumn("CAGR%", format="%.2f%%"),
         "Sharpe": st.column_config.NumberColumn("Sharpe", format="%.2f", help=SHARPE_HELP),
