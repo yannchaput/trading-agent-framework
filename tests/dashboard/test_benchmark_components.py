@@ -40,17 +40,28 @@ def test_category_chart_has_one_horizontal_bar_trace_per_model(results: Path) ->
 def test_speed_quality_chart_plots_run_time_against_overall_score(results: Path) -> None:
     fig = benchmark_speed_quality_chart(_run(results).models)
 
-    (points,) = fig.data
-    assert list(points.x) == [4.9, 29.7]
-    assert list(points.y) == [50.0, 83.0]
-    assert list(points.text) == ["GLM-4.7-Flash", "Qwen3.6-27B-AWQ"]
+    assert [(point.name, list(point.x), list(point.y)) for point in fig.data] == [("GLM-4.7-Flash", [4.9], [50.0]), ("Qwen3.6-27B-AWQ", [29.7], [83.0])]
     assert fig.layout.xaxis.type == "log"
+
+
+def test_speed_quality_chart_names_models_in_a_legend_not_on_the_points(results: Path) -> None:
+    fig = benchmark_speed_quality_chart(_run(results).models)
+
+    assert fig.layout.showlegend is True
+    assert {point.mode for point in fig.data} == {"markers"}
+
+
+def test_speed_quality_chart_zooms_on_the_scores_without_cutting_one_off(results: Path) -> None:
+    models = _run(results).models
+
+    assert tuple(benchmark_speed_quality_chart(models).layout.yaxis.range) == (45, 102)  # lowest score is 50
+    assert tuple(benchmark_speed_quality_chart(models[1:]).layout.yaxis.range) == (75, 102)  # 83 alone: still shows from 75
 
 
 def test_speed_quality_chart_skips_models_without_timings(results: Path) -> None:
     fig = benchmark_speed_quality_chart(_run(results, OLDER).models)
 
-    assert list(fig.data[0].text) == ["GLM-4.7-Flash"]
+    assert [point.name for point in fig.data] == ["GLM-4.7-Flash"]
 
 
 def test_heatmap_rows_are_scenarios_in_meta_order_and_cells_show_passed_over_runs(results: Path) -> None:

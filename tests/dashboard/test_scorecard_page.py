@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,9 @@ def test_the_time_column_reads_like_the_run_header(logs: Path) -> None:
 
     assert not at.exception
     assert set(at.dataframe[0].value["Time"]) == {"11h 49m"}
+
+
+def test_the_budget_column_has_thousands_separators(logs: Path) -> None:
+    at = AppTest.from_function(_switching_script, default_timeout=30).run()
+
+    assert json.loads(at.dataframe[0].proto.columns)["Budget"]["type_config"]["format"] == "$%,.0f"

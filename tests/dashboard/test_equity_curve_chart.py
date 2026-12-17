@@ -154,3 +154,11 @@ def test_monthly_heatmap_shows_a_run_shorter_than_two_months() -> None:
     fig = monthly_returns_heatmap([{"date": "2026-11-03", "value": 1010.0}], budget=1000.0)
 
     assert list(cast(Any, fig.data)[0].z[0]) == pytest.approx([1.0])
+
+
+def test_cash_and_assets_lines_avoid_the_gain_and_loss_colours() -> None:
+    fig = equity_curve_chart(EQUITY, breakdown=BREAKDOWN)
+
+    colors = {trace.name: trace.line.color for trace in fig.data}
+    assert colors["Cash"] == "#6b7280"
+    assert colors["Assets"] == "#a78bfa"
