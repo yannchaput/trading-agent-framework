@@ -70,7 +70,7 @@ def page_janus() -> None:
     rows = [asdict(row) for row, _ in slices]
     # What the account holds beyond the slices (cash no budget covers, price differences between the two sources): the value column then adds up to the account value.
     # The other columns are left out on purpose: pandas shows them empty.
-    unallocated = {"strategy": "Unallocated", "value": round(account_value - sum(row["value"] for row in rows), 2)}
+    unallocated = {"strategy": "Unallocated cash", "value": round(account_value - sum(row["value"] for row in rows), 2)}
     st.dataframe(
         pd.DataFrame([*rows, unallocated]),
         hide_index=True,
