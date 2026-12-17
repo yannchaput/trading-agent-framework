@@ -1,7 +1,5 @@
 # agents/ -- LangChain agents and their tools
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Decisions
 
 - **LangChain imports stay inside method bodies**, never at module level (same as `core/indicators.py`'s `pandas_ta_classic`): a strategy that never calls `self.agents.create(...)` never pays for LangChain. `AgentManager` does not know `Strategy`; it takes a `credentials_source` callable. `config.py`, `results.py`, `telemetry.py` are pure; `graph.py` and `submit.py` are import-light (no LangGraph import).
@@ -12,7 +10,6 @@
 - **Agent telemetry is opt-out in backtests, opt-in otherwise** (`Strategy.agent_telemetry`). It lives in its own `llm_stats.sqlite` so it can be deleted apart from `memory.sqlite`, with the same wipe rule as memory (first `strategy.agents` access of a backtest, never in paper/live). It is observational (a store failure only logs), rows carry the simulated `strategy.clock.now()`, and unreported token usage is `None`, never `0`.
 - **Every agent gets a tool-call-repair middleware, outermost.** A local model under long context sometimes writes its next tool call as JSON text in the message content, which LangChain takes for the final answer and silently drops. The middleware rewrites it into a real tool call only when `name` matches one of the agent's tools; the GLM template leak is parsed for GLM models only. Being outermost, telemetry still records what the model literally produced. The framework never writes a decision itself.
 - **`timeout_seconds=None` (no request timeout) is deliberate**: local reasoning models can legitimately take minutes. The cost: a hung LLM server blocks `on_trading_iteration()` and order-hook dispatch indefinitely. Pass an explicit timeout if a deployment needs one.
-- **`AgentRunResult.tool_calls[i].result` is a string**: LangChain stringifies tool returns into `ToolMessage.content`. Read the original object from the tool itself.
 - **Empty run with `finish_reason == "length"` = spent token window**, not a model that forgot the tool. Usage fields come from the run's LAST `AIMessage`.
 
 ## Opt-in run controls (`create(...)` / `AgentHandle.run(...)`)
@@ -20,8 +17,8 @@
 - **`final_tools`**: a successful call ends the run with no closing turn (a reasoning model can burn the window thinking there). Only for agents that hand one result over, never an order tool called repeatedly.
 - **`ToolBudget`**: counts only the agent's own non-exempt tools; past the budget a call is refused with `{"error": ...}`. A stated budget works as a target the model spends, so state one only when the cap is wanted.
 - **`compact_history`**: summarizes older messages at 80% of `profile["max_input_tokens"]` (from `LLM_MAX_INPUT_TOKENS`; no known window is a `ConfigurationError`). The summary call bypasses every `wrap_model_call` middleware (no telemetry, no repair, no output cap) and afterwards `AgentRunResult.tool_calls` holds only the kept messages. It guards long tool loops, not runaway reasoning; `max_output_tokens` is for that.
-- **`reasoning_effort`, `thinking_token_budget`**: a 400 naming the field is retried once without it, and the manager then drops it for every later call of every agent. Any other error propagates. A budget goes under both vLLM's and llama-server's keys through `extra_body` (each ignores the other's; the middleware merges the model's, the call's and the budget, because langchain_openai lets a call-level `extra_body` replace the model's). A cut turn reports slightly FEWER reasoning tokens than the budget, hence the margin in the "reached" warning.
-- **`max_steps`** sets `recursion_limit`, which counts supersteps: a tool call is a round trip of 3, so one call per turn needs `3 x calls + 5` steps plus 1 of slack.
+- **`reasoning_effort`, `thinking_token_budget`**: a 400 naming the field is retried once without it, and the manager then drops it for every later call of every agent. Any other error propagates. A budget goes under both vLLM's and llama-server's keys through `extra_body`, merged by the middleware because langchain_openai lets a call-level `extra_body` replace the model's.
+- **`max_steps`** sets `recursion_limit`, which counts supersteps: one tool call per turn needs `3 x calls + 6`.
 - The caller's middleware sits inside repair, forced choice, budget and final tools but outside the output cap, thinking budget and telemetry (order in `create()`), so a model call it makes is capped, budgeted and recorded like any other.
 
 ## Tools

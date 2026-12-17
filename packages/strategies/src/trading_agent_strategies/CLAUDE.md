@@ -1,13 +1,9 @@
 # trading_agent_strategies/ -- concrete strategies
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
+Paths in the nested `CLAUDE.md` files here are relative to `packages/strategies/src/trading_agent_strategies/`; a core module is named by its path under `src/trading_agent_framework/`. Each strategy's rules are in its own directory's `CLAUDE.md`.
 
-## Architecture
-
-- Concrete strategies, one directory each, in the optional `trading-agent-strategies` distribution (`packages/strategies/`); `builders.py` holds their builders and `packages/strategies/pyproject.toml` registers each one as a `trading_agent_framework.strategies` entry point.
-- The core's `utils/strategy_factory.py` lists the installed names (`available_strategies()`) and `build_strategy(name, broker, mode)` loads the entry point and builds one (`Strategy | None`: `None`, with a warning, when a universe strategy has no universe file).
-
-## Rules that live elsewhere (apply here too)
-
-- **Every strategy sizes buys from `Strategy.spendable_cash()`** (agents read it as `spendable` in `get_account_balance`), never its own cash formula, and keeps no cash buffer on top of the framework's 2% (`core/CLAUDE.md`, `common/CLAUDE.md`). A Rebalancer strategy's `cash_buffer` (bull_bear, bill_ackman, sector_pods) must be at least `BUY_BUFFER` (2%): it shrinks the target weights, and below it the targets would always be short of money and the trims would sell stocks to chase buys that cannot fit.
-- **A strategy's own rules are in its directory's `CLAUDE.md`**: `bill_ackman/`, `bull_bear/`, `congress_trades/`, `cross_momentum/`, `earnings_drift/`, `fallout_defensive_swing/`, `fallout_defensive_swing_leveraged/`, `insider_trades/`, `news_builtin/`, `ray_dalio/`, `sector_pods/`, `vwap_pullback/`.
+- `builders.py` holds the builders; `packages/strategies/pyproject.toml` registers each as a `trading_agent_framework.strategies` entry point. `build_strategy` returns `None`, with a warning, when a universe strategy has no universe file.
+- **Every strategy sizes buys from `Strategy.spendable_cash()`**, never its own cash formula, and keeps no cash buffer on top of the framework's 2% (`core/CLAUDE.md`). A Rebalancer strategy's `cash_buffer` must be at least `BUY_BUFFER` (2%): it shrinks the target weights, and below it the targets are always short of money and trims sell stocks to chase buys that cannot fit.
+- **`handoff.py` files have no `from __future__ import annotations`**: the agent layer reads real annotations from the tool closures.
+- **Backtests use today's universe file** (it holds today's winners) unless the strategy says it uses the point-in-time history (`common/CLAUDE.md`); results carry that bias.
+- **State is wiped in backtests only**: `StateStore(self.state_file(...), fresh=self.is_backtesting)`.

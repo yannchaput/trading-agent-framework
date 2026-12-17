@@ -1,7 +1,5 @@
 # brokers/ -- orders, trackers, fees, Alpaca, IBKR and Tastytrade
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Layering
 
 - `Broker` (`base.py`) is a template method (`_conform_order` then `_submit_order`) and never imports `alpaca`. `OrderTracker` (`tracker.py`) is the thread-safe order state machine, fed concurrently by stream and polling threads.
@@ -27,11 +25,10 @@
 
 - **Alpaca fractional orders**: MARKET, LIMIT, STOP, STOP_LIMIT, `DAY` only (never TRAIL); notional is MARKET only.
 - **Tastytrade has no trailing stops** (`TRAIL` rejected, so `earnings_drift` cannot trade there). Fractional quantity works on market orders of `is-fractional-quantity-eligible` stocks only; a fractional limit/stop is rejected (a floored stop would leave the remainder unprotected), other fractions are floored to whole shares with a warning. Missing flag = not eligible. The sandbox is no guide for fractional behaviour.
-- **Tastytrade sandbox**: resets daily, so `build_broker` refuses `BROKER=tastytrade` with `BROKER_API_IS_PAPER` not false (checked on the env the broker is built from, so a Janus run is judged by its Alpaca settings); it is for `scripts/tests/smoke_tastytrade_*.py` only. Its fills are not the documented synthetic ones. Its account streamer is down on Tastytrade's side, so the order smoke test reads statuses over REST (restore the stream check when it works).
+- **Tastytrade sandbox**: resets daily, so `build_broker` refuses `BROKER=tastytrade` with `BROKER_API_IS_PAPER` not false (checked on the env the broker is built from, so a Janus run is judged by its Alpaca settings); it is for `scripts/tests/smoke_tastytrade_*.py` only. Its fills are not the documented synthetic ones.
 - **Tastytrade margin check** refuses a margin account live; it only warns in the sandbox.
 - **IBKR margin check is a heuristic and runs live only**: buying power above ~1.05x cash is read as margin. Paper's simulator reports ~6.67x cash even on a genuine cash account, so the check there is guaranteed noise.
-- **IBKR blocks EU/EEA retail accounts from US-domiciled ETFs** (PRIIPs/KID): the order goes `Inactive` (error 201), and the real reason arrives only through `errorEvent`, which `_place_and_wait` captures. Smoke tests trade a plain stock for this reason.
-- **Unverified on Tastytrade**: fractional sells, `Notional Market` orders, order notifications from the account streamer. Re-check with `smoke_tastytrade_orders.py` in market hours.
+- **IBKR blocks EU/EEA retail accounts from US-domiciled ETFs** (PRIIPs/KID): the order goes `Inactive` (error 201), and the real reason arrives only through `errorEvent`, which `_place_and_wait` captures.
 
 ## Market data
 
@@ -41,17 +38,9 @@
 
 `--janus` wraps the real broker in `JanusBroker` (one budget slice per strategy, shared SQLite ledger per mode). Contracts:
 
-- **Under `--janus` the broker is built only from the Janus config's trading keys and the file's mode**, passed to `build_broker` as an env copy (never written to `os.environ`): one key set, one account for every Janus process. The strategy's own trading keys, `BROKER` and `BROKER_API_IS_PAPER` never connect, and there is no fallback to them.
-- **The tracker is shared with the real broker**, so the executor's order hooks and `Strategy.spendable_cash` see the real orders. The caller, not `JanusBroker`, closes the ledger.
-- **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly, or the slice and account checks are skipped.
-- **The stream thread never books fills** (it only feeds `OrderTracker`): the thread that reads the account or sends an order (the strategy thread or an agent worker thread) pulls them from the tracker under `write_lock()`.
-- **The ledger connection is shared across threads behind one `RLock`**: agent tools read the account from LangGraph worker threads.
-- **Multi-statement ledger writes refuse to run outside `write_lock()`**: a crash half way would leave an order or dividend half booked.
-- **The account check uses `buying_power` only, with no credit for open sells**: another process's open-order rows can be stale while it sleeps.
-- **Open sells, protective stops included, reserve their shares**: a slice cannot sell shares its stop already covers.
-- **`modify_order` re-checks the slice when a buy's limit rises**, since a higher limit costs more cash. After the replace it re-reads the old order at the broker before closing its row, so a fill still on its way to the tracker is booked.
-- **A budget edited at runtime is re-checked against the account** (as `supervise` does at startup) at the next buy; the buy is refused while the budgets do not fit.
-- **A dividend is split by the account's real position**: each slice gets its shares' part, shares no slice owns keep theirs unallocated. A strategy gets no part of a dividend paid before its first filled buy of that stock (the account's history before Janus is not its money). Dividends are fetched from the day before the last booked day (late postings), or from the ledger's first order day before any, and duplicates are ignored.
-- **Dividends are read outside `write_lock()`, then booked in a short one**: the lock blocks every process's orders, so no network wait under it. A failed read logs a warning and is retried at the next call; it never fails a read or an order.
-- **Shares no slice owns count in unallocated**, so budgets must fit inside the account value; `supervise` refuses to start otherwise.
-- **A strategy listed in the config refuses `--standalone`**: two processes would trade the same money.
+- **The broker is built only from the Janus config's trading keys and the file's mode** (an env copy, never written to `os.environ`): one account for every Janus process. The strategy's own trading keys, `BROKER` and `BROKER_API_IS_PAPER` never connect, with no fallback.
+- **Every order passes `JanusBroker.submit_order` inside `ledger.write_lock()`** (check, send, book as one step across processes); never send through `janus.real` directly. Multi-statement ledger writes refuse to run outside the lock.
+- **The tracker is shared with the real broker**, and the stream thread never books fills: the thread that reads the account or sends an order pulls them from the tracker under the lock. The ledger connection is shared across threads behind one `RLock`.
+- **The account check uses `buying_power` only**, with no credit for open sells (another process's open-order rows can be stale). Open sells, protective stops included, reserve their shares. `modify_order` re-checks the slice when a buy's limit rises.
+- **Shares no slice owns count in unallocated**, so budgets must fit inside the account value (`supervise` refuses otherwise; a budget edited at runtime is re-checked at the next buy). A strategy in the config refuses `--standalone`.
+- **Dividends** are split by the account's real position; a strategy gets none paid before its first filled buy of that stock. They are read outside `write_lock()` (no network wait under it) and booked in a short lock; a failed read warns and retries, never failing an order.

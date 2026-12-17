@@ -1,7 +1,5 @@
 # news_builtin/ -- news_binary LLM agent
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
-
 ## Decisions
 
 - **The grounding gate (`grounding.py`) grounds on the attempt, not on the content.** `search_news` must have been called with `include_content=True` this run, but an empty-content response still grounds it: some days' news has no body, and demanding one makes the model retry until its budget runs out with no decision. The prompt mirrors this (an empty result means decide on the headline).

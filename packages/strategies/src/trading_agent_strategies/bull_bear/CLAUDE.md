@@ -1,10 +1,8 @@
 # bull_bear/ -- bull vs bear debate
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `packages/strategies/src/trading_agent_strategies/` unless they start with `tests/`, `scripts/` or `docs/`; a core module is named by its path under `src/trading_agent_framework/` (`agents/submit.py`, `utils/errors.py`).
-
 ## Decisions
 
-- **The review is a LangGraph graph** (`graph.py`, spec `docs/superpowers/specs/2026-11-24-bull-bear-langgraph-design.md`). Each state slot has one writer. What an abandonment needs after a node raised stays on the review, not in the state, because a failed `invoke` returns no state. Plain `invoke`, so `execute` runs on the strategy thread. One `HandoffRecorder` is armed per stage, so the bull and the bear run one after the other.
+- **The review is a LangGraph graph** (`graph.py`). Each state slot has one writer. What an abandonment needs after a node raised stays on the review, not in the state, because a failed `invoke` returns no state. Plain `invoke`, so `execute` runs on the strategy thread. One `HandoffRecorder` is armed per stage, so the bull and the bear run one after the other.
 - **Once a week** (Tuesday 12:00 ET); a completed Tuesday is not rerun after a restart. Code ranks with `common/scoring.py` and cross_momentum's `CONFIG` (never duplicated). `max_volatility` gates new entries only. A holding ranked worse, unranked or in cooldown is a **forced exit**: sold by code, never shown to the agents, and only once execution is reached. No agent is told what is held, and no prompt may contain `held`, `weight_pct` or `forced`.
 - **Fundamentals are read by code for every candidate** as of `strategy.clock.now()`, counting only filings dated BEFORE the review day (company facts carry `filed` as a date only, so a same-day 10-Q would leak in a backtest). The researcher's SEC tools use `filed <= as_of`, so they can show a same-day filing the sheet hides. `runway_months` is computed by code because a prompt line alone did not stop the agents dividing cash by burn. A SEC failure gives that stock `fundamentals_unavailable` and never abandons the review.
 - **Agents**: a researcher per stock, then the bull and the bear independently from the same evidence, then the judge.
@@ -15,11 +13,11 @@
 - **A stage with no valid submission after the forced retry** (one fresh run, submit tool forced), unusable data, or no candidate **abandons the review with NO order, forced exits included**, so a data outage never liquidates the book. A `BrokerError`/`BacktestError` abandons it too: at stage `execution` orders may be out, so the verdicts and a cooldown per sell actually placed are stored and the day stays open (a stock sold that week is not bought back). Otherwise only the streak is stored. A backtest raises `FatalStrategyError` at 3 abandoned in a row.
 - **Every agent run is bounded in three layers** (thinking budget as a high safety net, output cap as the backstop for a server that ignores the budget, compaction for the researcher only), **and a failed run is never corrected in place**: the model re-sends the same text. Prompt plus output cap must fit the window, or the cap's fallback sends the call uncapped. A looping run (`AgentLoopError`) abandons the review for the bull, bear and judge, and gets the normal forced retry for the researcher.
 - **Every submitted text goes through a `LengthGate`** (`agents/CLAUDE.md`). The forced retry SHARES the first run's attempts. **Widen the hard cap, never the ask**: the model aims at the ask, so raising it moves every draft up with it.
-- **State** (`StateStore`, `STATE_VERSION` 3, accepts 1-3): older versions load without losing a verdict, and a version-1 file keeps its date and streak so a completed Tuesday is not rerun.
+- **State** (`STATE_VERSION` 3, accepts 1-3): older versions load without losing a verdict or rerunning a completed Tuesday.
 - **`reviews.jsonl`**: `dashboard/reviews_reader.py` reads `debate_set[].held`, `forced_exits`, `targets` and `orders`, so keep those keys.
 
 ## Gotchas
 
-- **Backtests debate the universe as it stood on each date**, as in cross_momentum (`cross_momentum/CLAUDE.md`): a holding that fell out of that month's list is unranked and force-sold. Paper/live keep the universe file.
+- **Backtests use the point-in-time universe** (`cross_momentum/CLAUDE.md`): a holding that fell out of that month's list is unranked and force-sold. Paper/live keep the universe file.
 - **Fails fast in every mode without a news source** (unless `research_news` is off): `initialize` turns any `ConfigurationError` into `FatalStrategyError`, because a backtest builds its Alpaca provider lazily and every note would otherwise be research-free. A misconfiguration surfacing DURING a review costs only that stock's note (`AgentHandle.run` wraps it as `AgentError`).
-- **The fact sheet's sector comes from yfinance today, even in a backtest**: a known look-ahead on a label, not a price.
+- **The fact sheet's sector is yfinance's today, even in a backtest**: a known look-ahead on a label.

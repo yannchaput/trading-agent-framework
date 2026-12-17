@@ -1,7 +1,5 @@
 # memory/ -- agent memory (SQLite)
 
-> Nested `CLAUDE.md`; project-wide rules are in the root `CLAUDE.md`. Paths are relative to `src/trading_agent_framework/` unless they start with `tests/`, `scripts/`, `docs/` or `packages/`.
-
 ## Decisions
 
 - **No LangChain here**: `MemoryStore` is the only SQLite code and the agent layer wraps `tools.py`. The tools deliberately have no `from __future__ import annotations` (the agent layer reads real annotations).
