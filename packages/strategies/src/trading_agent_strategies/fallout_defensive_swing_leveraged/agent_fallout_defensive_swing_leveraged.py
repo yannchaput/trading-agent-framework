@@ -101,12 +101,16 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
         params = VolParams(self.parameters["target_vol"], self.parameters["vol_length"], self.parameters["leverage_min"], self.parameters["leverage_max"])
         today = self.clock.now().astimezone(MARKET_TZ).date()
         weight = float(self.parameters["weight"])
-        held = self._rebalancer.current_weights()
-        weights: dict[str, float] = {}
+        readings: dict[str, Reading] = {}
         for name, sleeve in self.parameters["sleeves"].items():
             reading = self._reading(sleeve["signal"], today, params)
             if reading is None:
                 return
+            readings[name] = reading
+        held = self._rebalancer.current_weights()  # only once a trade is possible: it reads the account
+        weights: dict[str, float] = {}
+        for name, sleeve in self.parameters["sleeves"].items():
+            reading = readings[name]
             funds = sleeve_weights(reading.leverage, weight, sleeve["funds"])
             current = sum(multiple * held.get(symbol, 0.0) for multiple, symbol in sleeve["funds"].items()) / weight
             trade = abs(reading.leverage - current) > self.parameters["leverage_band"]
