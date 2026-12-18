@@ -136,13 +136,21 @@ def in_market_fall(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[
         raise ValueError("vix, vix3m and vixy must have the same length")
     if any(close <= 0 for series in (vix, vix3m, vixy) for close in series):
         raise ValueError("closes must be positive (NaN is read as missing)")
+    # Replay every session in order: the state (in a fall or not, and the calm streak) carries from one day to the next.
     in_fall, calm_sessions = False, 0
     for i in range(n):
+        # Stress ratio for this session: VIX relative to the 3-month VIX (above 1 means short-term fear is high).
         ratio = vix[i] / vix3m[i]
         if not in_fall:
+            # Trigger 2: VIXY up 10% or more over the last 5 sessions. Needs 5 earlier closes, so it is NaN before that.
             vixy_rise = vixy[i] / vixy[i - FALL_VIXY_SESSIONS] - 1 if i >= FALL_VIXY_SESSIONS else math.nan
+            # Step 1 (out of a fall): a fall starts on trigger 1 (ratio >= 0.95) or trigger 2. The calm count restarts
+            # at 0, so this session is not counted toward the 3 calm sessions that end the fall.
             in_fall, calm_sessions = ratio >= FALL_RATIO_ENTER or vixy_rise >= FALL_VIXY_ENTER, 0
         else:
+            # Step 2 (in a fall): a calm session (ratio below 0.90) adds 1 to the streak. Any other session resets it to 0,
+            # so a session between 0.90 and 0.95 keeps the fall going and restarts the count.
             calm_sessions = calm_sessions + 1 if ratio < FALL_RATIO_CALM else 0
+            # Step 3: the fall ends once the streak reaches FALL_CALM_SESSIONS (3) consecutive calm sessions.
             in_fall = calm_sessions < FALL_CALM_SESSIONS
     return in_fall
