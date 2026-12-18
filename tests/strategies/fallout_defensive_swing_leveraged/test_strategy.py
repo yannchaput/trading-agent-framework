@@ -150,6 +150,16 @@ def test_no_rebalance_when_an_index_has_no_reading(tmp_path: Path, caplog: pytes
     assert [record.message for record in caplog.records if record.levelname == "WARNING" and "QQQ" in record.message]
 
 
+def test_a_session_without_a_reading_does_not_read_the_holdings(tmp_path: Path) -> None:
+    _, strategy, _ = _setup(tmp_path, qqq=CALM[:9])
+    reads: list[None] = []
+    patch.object(strategy._rebalancer, "current_weights", lambda: reads.append(None) or {}).start()
+
+    strategy.on_trading_iteration()
+
+    assert reads == []
+
+
 def test_todays_partial_bar_is_left_out(tmp_path: Path) -> None:
     broker, strategy, calls = _setup(tmp_path, spy=CALM, qqq=CALM)
     partial_bar = broker.bar_frames["SPY"].iloc[[-1]].copy()
