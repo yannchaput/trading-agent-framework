@@ -4,7 +4,7 @@
 
 [ ] Set the plugins claude-api and build-evals to enable evals
 [ ] Set up a mlflow server for agent evaluation
-[ ] Inscription Marget data on massive.com
+[ ] Inscription Market data on massive.com
 * ~~Add a parameter start/stop date and time window to the CLI for the backtest~~
 * ~~Fix pyright errors (consume tokens)~~
 * ~~Update claude.md so that simplify skill is always run before commit as pony-tail. Check if a hook would be possible. Add documentation by default~~
@@ -44,8 +44,8 @@
 
 ## PEA Manager
 
-* ~~Tester Fable 5.2~~
-* ~~Utiliser Fable pour revoir le skill~~
+[x] ~~Tester Fable 5.2~~
+[x] ~~Utiliser Fable pour revoir le skill~~
 
 ## Tests
 
@@ -54,6 +54,8 @@
 * [Deep Agents tutorial](https://docs.langchain.com/oss/python/deepagents/data-analysis)
 
 ## Evolutions
+
+[ ] [Prediction Markets](https://alpaca.markets/blog/alpaca-launches-prediction-markets-for-paper-trading-on-trading-api/?utm_source=intercom&utm_medium=email&utm_campaign=alpaca-launches-prediction-markets-paper-trading) 
 
 ### Dashboard
 
