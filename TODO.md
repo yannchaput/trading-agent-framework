@@ -40,8 +40,7 @@
 [ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works.
 [ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
-[ ] Wait-what (mattpockock)
-* ~~poneytail~~
+[x] ~~poneytail~~
 
 ## PEA Manager
 

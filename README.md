@@ -357,6 +357,18 @@ News-driven trading through the framework's `search_news` tool (broker-agnostic 
 
 ### 📈 `cross_momentum` — Cross Sectional Momentum (Final Version)
 
+| Field | Value |
+| --- | --- |
+| **File** | `strategies/cross_momentum/agent_cross_momentum.py` (`CrossMomentumStrategy`) |
+| **Model** | none |
+| **Agents** | none |
+| **Tools** | none |
+| **Asset universe** | backtest: the top 1,200 US stocks as they stood each month (point-in-time); paper/live: the `batch-universe` file; parking sleeve GLD, IEF, SHV |
+| **Agent frequency** | one tick a session at 12:00 ET; the rebalance runs on Tuesdays only |
+| **Trading modes** | backtest, paper, live |
+| **Benchmark** | SPY |
+| **Env file** | `env/.env.cross_momentum.<mode>`: `BROKER`, `ALPACA_API_*`, `ALPACA_DATA_*` in paper/live |
+
 Final Version of the **cross_momentum** strategy is `V5` drawn from `V2.3c` and `V2` flavors. This strategy keeps a good tradeoff between risk appetence and performance (Sortino, CAGR) and loss (DrawDown).
 
 Capital the exposure legs take out of stocks is parked in a sleeve: GLD and IEF each take half of it while their last completed close is above their 200-day SMA, and SHV holds the rest (`parameters.py`, `parking`).
@@ -472,7 +484,19 @@ Run `uv run agent fallout_defensive_swing backtesting` (default window 3-25 Nove
 
 ### 📈 `fallout_defensive_swing_leveraged` — SPY and QQQ sleeves levered by volatility (no LLM)
 
-Two sleeves of 49% each hold SPY/SSO and QQQ/QLD. Once per session at 10:00 ET each sleeve's leverage is 28% divided by its index's 20-session realised volatility (from daily closes through yesterday), kept between 0.5x and 2x: above 1x it is split between the 1x and 2x funds, under 1x the unused part sits in SHV. A sleeve is traded (both its funds) only when its held leverage is more than 0.15x from that target; there are no stops. Orders are market orders through the shared rebalancer. Env file `env/.env.fallout_defensive_swing_leveraged.<mode>`: `BROKER=alpaca`, `ALPACA_API_*`, `ALPACA_DATA_*`. Use a dedicated account or `--janus`; holdings outside the four funds and SHV are never traded. Run `uv run agent fallout_defensive_swing_leveraged backtesting` (2025-01-06 to 2026-12-04, daily bars, which fill one session later than live). Leveraged ETFs are not protected against a fast crash, and the design accepts a drawdown of about -70% over long histories. Rule and reasons: the package `CLAUDE.md`.
+| Field | Value |
+| --- | --- |
+| **File** | `strategies/fallout_defensive_swing_leveraged/agent_fallout_defensive_swing_leveraged.py` (`FalloutDefensiveSwingLeveragedStrategy`) |
+| **Model** | none |
+| **Agents** | none |
+| **Tools** | none |
+| **Asset universe** | SPY/SSO and QQQ/QLD (two sleeves of 49%), SHV for the unused part |
+| **Agent frequency** | one tick a session at 10:00 ET |
+| **Trading modes** | backtest, paper, live (`BROKER=alpaca` in every mode) |
+| **Benchmark** | SPY |
+| **Env file** | `env/.env.fallout_defensive_swing_leveraged.<mode>`: `BROKER=alpaca`, `ALPACA_API_*`, `ALPACA_DATA_*` |
+
+Two sleeves of 49% each hold SPY/SSO and QQQ/QLD. Once per session at 10:00 ET each sleeve's leverage is 28% divided by its index's 20-session realised volatility (from daily closes through yesterday), kept between 0.5x and 2x: above 1x it is split between the 1x and 2x funds, under 1x the unused part sits in SHV. A sleeve is traded (both its funds) only when its held leverage is more than 0.15x from that target; there are no stops. Orders are market orders through the shared rebalancer. Env file `env/.env.fallout_defensive_swing_leveraged.<mode>`: `BROKER=alpaca`, `ALPACA_API_*`, `ALPACA_DATA_*`. Use a dedicated account or `--janus`; holdings outside the four funds and SHV are never traded. Run `uv run agent fallout_defensive_swing_leveraged backtesting`. Leveraged ETFs are not protected against a fast crash, and the design accepts a drawdown of about -70% over long histories.
 
 ### 📈 `congress_trades` — Copy Nancy Pelosi's disclosed stock holdings (researcher, portfolio manager, trader)
 
