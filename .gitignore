@@ -235,9 +235,6 @@ __marimo__/
 # Logs
 /logs/
 
-# docs
-/docs/
-
 # Strategy specific data files (data/<strategy>/<mode>/cross_momentum_ptf_history_*.json)
 /data/
 
