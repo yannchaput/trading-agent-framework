@@ -1,5 +1,6 @@
 {
   "enabledPlugins": {
-    "langchain-skills@langchain-skills": true
+    "langchain-skills@langchain-skills": true,
+    "frontend-design@anthropic-plugin-directory": true
   }
 }

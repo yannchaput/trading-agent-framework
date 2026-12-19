@@ -44,6 +44,7 @@
 
 ## PEA Manager
 
+[ ] Review Skill with "skill-creator" and create evals
 [x] ~~Tester Fable 5.2~~
 [x] ~~Utiliser Fable pour revoir le skill~~
 
