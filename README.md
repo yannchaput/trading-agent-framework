@@ -288,7 +288,7 @@ both sides). The run's totals are in
 
 Compare backtesting runs across all strategies, and the local vLLM models benchmarked for the agents, in a dark-themed Streamlit web app with two tabs.
 
-**Run:** `uv run dashboard` (Models tab reads `../benchmark-vllm-models/results` by default; override with `uv run dashboard --benchmark-dir PATH`)
+**Run:** `uv run dashboard` (Models tab reads `../benchmark-vllm-models/results/{trading,coding,media}` by default, only trading is supported yet; override with `uv run dashboard --benchmark-dir PATH`)
 
 **What it shows:**
 

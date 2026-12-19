@@ -32,8 +32,11 @@ def _load_scenario_runs(path: str, model_key: str, scenario_id: str) -> Scenario
     return br.load_scenario_runs(BenchmarkRunRef.from_path(Path(path)), model_key, scenario_id)
 
 
+KIND_LABELS = {"trading": "Trading", "coding": "Math & coding", "media": "Media"}
+
+
 def page_models() -> None:
-    """Benchmark run picker in the sidebar; scores, charts, heatmap and drill-down in the page."""
+    """Benchmark kind selector; only the trading kind has a view so far, the others say "Not supported yet"."""
     if st.sidebar.button("🔄 Refresh Data", width="stretch", key="models_refresh"):
         _load_run.clear()
         _load_scenario_runs.clear()
@@ -41,15 +44,33 @@ def page_models() -> None:
 
     with st.container(key="models_page_marker"):
         st.title("Model benchmark")
+    kind = st.segmented_control(
+        "Benchmark kind",
+        list(KIND_LABELS),
+        format_func=KIND_LABELS.__getitem__,
+        default="trading",
+        label_visibility="collapsed",
+        key="benchmark_kind",
+    )
+    if kind in (None, "trading"):  # None: the user clicked the selected option off
+        _render_trading()
+        return
+    st.subheader(KIND_LABELS[kind])
+    st.write("Not supported yet")
+    st.caption(f"Runs in `results/{kind}` will appear here.")
+
+
+def _render_trading() -> None:
+    """Run picker in the sidebar; scores, charts, heatmap and drill-down in the page."""
     try:
         results_dir = br.resolve_results_dir(sys.argv[1:])
     except ConfigurationError as exc:
         st.error(f"Cannot locate the benchmark results: {exc}")
         return
 
-    refs = br.scan_benchmark_runs(results_dir)
+    refs = br.scan_benchmark_runs(results_dir, "trading")
     if not refs:
-        st.info(f"No complete benchmark run found in `{results_dir}`. Run the benchmark, or point the dashboard at its results with `uv run dashboard --benchmark-dir PATH`.")
+        st.info(f"No complete benchmark run found in `{results_dir / 'trading'}`. Run the benchmark, or point the dashboard at its results with `uv run dashboard --benchmark-dir PATH`.")
         return
 
     loaded: dict[str, BenchmarkRun | br.BenchmarkReadError] = {}

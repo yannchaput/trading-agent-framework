@@ -1,6 +1,6 @@
 """Read-only access to vLLM benchmark results (sibling repo benchmark-vllm-models).
 
-Layout: <results>/<YYYYMMDD-HHMMSS>/ with meta.json, summary.json and one <model key>.jsonl per model.
+Layout: <results>/<kind>/<YYYYMMDD-HHMMSS>/ (kind: trading, coding or media) with meta.json, summary.json and one <model key>.jsonl per model.
 A run is complete once summary.json exists; until then it is not listed. Streamlit-free, like
 reader.py: the Models page adds the caching. Nothing in this module writes into the results directory; the one
 write is the Models page saving a run's ``description.json`` through ``reader.save_description``.
@@ -62,8 +62,9 @@ def resolve_results_dir(argv: Sequence[str], start: Path | None = None) -> Path:
     return (find_project_root(start) / DEFAULT_RESULTS_DIR).resolve()
 
 
-def scan_benchmark_runs(base: Path) -> list[BenchmarkRunRef]:
-    """Complete runs (meta.json and summary.json present) under `base`, newest first."""
+def scan_benchmark_runs(base: Path, kind: str) -> list[BenchmarkRunRef]:
+    """Complete runs (meta.json and summary.json present) under `base/kind`, newest first."""
+    base = base / kind
     if not base.is_dir():
         return []
     refs: list[BenchmarkRunRef] = []
