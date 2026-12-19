@@ -39,7 +39,6 @@
 
 [ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works.
 [ ] Implement a skill scanning the auto memory and session traces to get a finding
-[ ] Write a skill maintaining consistency and performance of the CLAUDE.md
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
 [x] ~~poneytail~~
 
@@ -116,6 +115,9 @@
 ### LLM benchmark
 
 [x] Upgrade Deepseek configuration once 128Gb of RAM installed
+[ ] Dataset intelligence, math and review coding
+[ ] Dataset Vision
+[ ] Test Muse Glimpse 1.5
 [ ] Qwen 4 A3 35B + upgrade hyperqwen
 [ ] Gemma 4 26B A4B MoE local second model on llama.cpp
 [x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
