@@ -20,7 +20,7 @@ from trading_agent_framework.dashboard.models import BenchmarkRunRef, Check, Sce
 
 @pytest.fixture
 def results(tmp_path: Path) -> Path:
-    return build_results_tree(tmp_path / "results")
+    return build_results_tree(tmp_path / "results" / "trading")
 
 
 def _ref(results: Path, run_id: str) -> BenchmarkRunRef:
@@ -31,7 +31,7 @@ def _ref(results: Path, run_id: str) -> BenchmarkRunRef:
 
 
 def test_scan_lists_only_complete_timestamped_runs_newest_first(results: Path) -> None:
-    refs = scan_benchmark_runs(results)
+    refs = scan_benchmark_runs(results.parent, "trading")
 
     assert [ref.run_id for ref in refs] == [LATEST, OLDER]
     assert IN_PROGRESS not in [ref.run_id for ref in refs]
@@ -39,7 +39,12 @@ def test_scan_lists_only_complete_timestamped_runs_newest_first(results: Path) -
 
 
 def test_scan_of_a_missing_directory_is_empty(tmp_path: Path) -> None:
-    assert scan_benchmark_runs(tmp_path / "nope") == []
+    assert scan_benchmark_runs(tmp_path / "nope", "trading") == []
+
+
+def test_scan_reads_only_the_requested_kind_folder(results: Path) -> None:
+    assert scan_benchmark_runs(results.parent, "coding") == []
+    assert scan_benchmark_runs(results, "trading") == []  # runs sit one level down, in <kind>/
 
 
 def test_run_ref_rejects_a_non_timestamp_folder(tmp_path: Path) -> None:

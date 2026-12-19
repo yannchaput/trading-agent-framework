@@ -18,7 +18,7 @@ def _models_script() -> None:
 
 def _app(results: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     # A real launch gets --benchmark-dir from cli.py after `--`, i.e. in sys.argv.
-    monkeypatch.setattr(sys, "argv", ["app.py", "--benchmark-dir", str(results)])
+    monkeypatch.setattr(sys, "argv", ["app.py", "--benchmark-dir", str(results.parent)])
     at = AppTest.from_function(_models_script, default_timeout=30)
     at.run()
     return at
@@ -26,7 +26,7 @@ def _app(results: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
 
 @pytest.fixture
 def results(tmp_path: Path) -> Path:
-    return build_results_tree(tmp_path / "results")
+    return build_results_tree(tmp_path / "results" / "trading")  # the page reads <results>/trading
 
 
 def test_models_page_renders_the_latest_run(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,6 +120,22 @@ def test_no_results_shows_where_it_looked(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert not at.exception
     assert any("--benchmark-dir" in info.value for info in at.info)
+
+
+@pytest.mark.parametrize(("kind", "label"), [("coding", "Math & coding"), ("media", "Media")])
+def test_unsupported_kinds_say_so_and_hide_the_run_picker(results: Path, monkeypatch: pytest.MonkeyPatch, kind: str, label: str) -> None:
+    at = _app(results, monkeypatch)
+    at.segmented_control[0].set_value(kind).run()
+
+    assert not at.exception
+    assert [h.value for h in at.subheader] == [label]
+    assert any(m.value == "Not supported yet" for m in at.markdown)
+    assert len(at.sidebar.selectbox) == 0
+    assert len(at.get("plotly_chart")) == 0
+
+
+def test_the_trading_kind_is_the_default(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _app(results, monkeypatch).segmented_control[0].value == "trading"
 
 
 def test_the_models_sidebar_has_no_backtesting_buttons(results: Path, monkeypatch: pytest.MonkeyPatch) -> None:
