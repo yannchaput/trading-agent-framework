@@ -88,6 +88,16 @@ Groups never fall back to each other; with one Alpaca key pair, repeat it in eac
 
 `CONGRESS_USER_AGENT` is needed by the `congress_trades` strategy (House Clerk financial disclosures). Same format: `"<app or project name> <contact email>"`.
 
+## 📈 Alpaca
+
+Alpaca is the default broker (`BROKER=alpaca`). It handles orders, account and positions with
+`ALPACA_API_KEY` and `ALPACA_API_SECRET`; `BROKER_API_IS_PAPER` picks paper (`true`, the default) or live.
+Market data, the calendar and news come from the `ALPACA_DATA_*` and `ALPACA_NEWS_*` groups.
+
+1. Use a paper account for forward tests: it is where the strategies running on the other brokers are checked.
+2. Live trading needs the live key pair and `BROKER_API_IS_PAPER=false` in the strategy's live env file.
+3. Several strategies can share one account through Janus (see below), each with its own budget.
+
 ## 📈 Interactive Brokers (IBKR)
 
 Set `BROKER=ibkr` in the strategy's paper/live env file. IBKR handles orders, account and
@@ -291,16 +301,6 @@ Compare backtesting runs across all strategies, and the local vLLM models benchm
 **Data sources:** Reads from `logs/` directory — auto-discovers backtesting runs by scanning for `*_tearsheet_metrics.json` files. No manual indexing needed.
 
 **Why:** Rapidly compare strategy performance, debug LLM agent behavior (token usage, latency, call counts), and validate that config changes (model, tools, prompts) produce measurable improvements.
-
-### Feedbacks 💰
-
-| Strategy        | status            | Observations                                   |
-|-----------------|-------------------|-------------------------------------------------|
-| macro_risk      | discarded              | Good balance between aggressive position (TQQQ) and defensive one (SHV). Very slow growth.<br>This strategy has too much latency: if TQQQ drops due to some signal, it's already too late to switch in defensive mode. The same the overway around. Too much inertia. |
-| m2_liquidity    | discarded             | m2_liquidity decide to buy TQQQ (risk on) or SHV (risk off) based on macro economic data: M2 money supply, employment, prices, etc. Opposite to macro_risk, its decisions are based on long term indicators not so frequently updated. Hence it is less sensible to day 2 day volatility. However could be risky if the stock drops durably. Long term strategy. Quite analogous to macro_risk on a longer timeframe. |
-| news_binary    | discarded          |  Strategy based on news sentiment analysis. The strategy buy QQQ or SPY if market regime is bullish. Defensive ETF otherwise. This strategy is more stable than benchmark SPY but also generate a lesser yield and globally underperform SPY and QQQ. |
-| cross sectional momentum (V5) | retained  | Best candidate so far: robut over a 10 year window and good metrics. Very sensitive to momentum. So either very high whne momentum is there or very low. |
-| opening range breakout | under study | Every day, select candidates breakouts. The rest of the day (or longer) detect sudden drops to sell the goods. This is a short term strategy with immediate earnings. |
 
 ## 📈 Strategies
 
