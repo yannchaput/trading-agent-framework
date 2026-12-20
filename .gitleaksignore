@@ -6,3 +6,6 @@ ee54a8bc23c7b684a575f976bbc0c97017f8bf3b:docs/superpowers/specs/2026-10-26-bull-
 72131e3d03f16b4a215fd5ee47d68982034079f3:docs/superpowers/plans/2026-10-13-dashboard-live-paper.md:generic-api-key:559
 d1ddbf27a1b25dcdab0614c95a0abe07b03e2614:docs/superpowers/plans/2026-10-13-dashboard-live-paper.md:generic-api-key:559
 7ac4d9887a67229ec814c676c23e7ddbce7621f4:tests/dashboard/test_account_reader.py:generic-api-key:12
+# Same two false positives, re-added when docs/ was versioned again (2026-12-20, commit 503eace)
+503eaceaf7929ab38a3a322a69443e8b87765b3f:docs/superpowers/specs/2026-10-26-bull-bear-thinking-budget-design.md:generic-api-key:16
+503eaceaf7929ab38a3a322a69443e8b87765b3f:docs/superpowers/plans/2026-10-13-dashboard-live-paper.md:generic-api-key:555
