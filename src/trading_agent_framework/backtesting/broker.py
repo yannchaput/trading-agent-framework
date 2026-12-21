@@ -143,7 +143,7 @@ class BacktestBroker(Broker):
     def _one_thread(self, *, write: bool) -> Generator[None]:
         """Let readers in together but a writer only alone; an overlap with another thread's write raises `BacktestError`.
 
-        Reads (`get_account`, `pull_positions`) may run on several threads at once: ray_dalio's analysts read the
+        Reads (`get_account`, `pull_positions`) may run on several threads at once: agents running in parallel may read the
         account in parallel and nothing changes meanwhile. A write (orders, fills) next to any other thread is the race
         (an account read iterated `_pending` while a submit added to it). Re-entering from the same thread is fine.
         The overlap is also remembered, and the next `on_advance` raises again: a tool that catches every exception

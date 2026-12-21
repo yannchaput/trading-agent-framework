@@ -1,6 +1,6 @@
 """The `submit_basket` tool: how the disagreement agent hands its basket to the code that trades it.
 
-The first backtest showed the trader agent ignoring the basket (it kept TMF in 50 of 103 sessions that left it out),
+The first backtest showed the trader agent ignoring the basket (it kept a fund in 50 of 103 sessions that left it out),
 so the basket is now a checked tool call and code, not an agent, trades it.
 """
 
