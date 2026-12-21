@@ -4,7 +4,6 @@ from trading_agent_strategies.ray_dalio.prompts import (
     ANALYSTS,
     CONTEXT,
     DISAGREEMENT,
-    LEVERAGE_RULE,
     SYSTEM_PROMPTS,
     TASK_PROMPTS,
     UNIVERSE,
@@ -23,8 +22,10 @@ def _context_strings() -> list[str]:
     return values
 
 
-def test_universe_is_lumibots_54_symbols_with_shv():
-    assert len(UNIVERSE) == 54 and list(UNIVERSE)[-1] == "SHV"
+def test_universe_is_the_official_etfs_plus_nine_with_shv_last():
+    official = {"SPY", "QQQ", "IWM", "VNQ", "EEM", "FXI", "TLT", "IEF", "TIP", "GLD", "DBC", "UUP", "SHV"}
+    added = {"HYG", "EMB", "XLP", "XLV", "XLU", "XLE", "EWJ", "INDA", "DBA"}
+    assert set(UNIVERSE) == official | added and list(UNIVERSE)[-1] == "SHV"
 
 
 def test_every_symbol_has_a_description_and_the_agents_get_them():
@@ -32,19 +33,21 @@ def test_every_symbol_has_a_description_and_the_agents_get_them():
     assert CONTEXT["universe"] == UNIVERSE
 
 
-def test_the_funds_the_agents_misread_are_described_right():
-    expected = {"TMF": "+3x", "TWM": "-2x", "UGL": "+2x", "GLL": "-2x", "SSO": "+2x", "UPRO": "+3x", "TQQQ": "+3x", "SHV": "1x"}
-    for symbol, leverage in expected.items():
-        assert UNIVERSE[symbol].startswith(leverage), symbol
+def test_nothing_the_agents_read_mentions_leverage():
+    texts = [*SYSTEM_PROMPTS.values(), *TASK_PROMPTS.values(), *_context_strings()]
+    for word in ("leverage", "3x", "2x", "inverse", "TQQQ", "UPRO", "TMF"):
+        assert all(word.lower() not in text.lower() for text in texts), word
 
 
-def test_every_inverse_fund_says_so():
-    for symbol, text in UNIVERSE.items():
-        assert text.startswith("-") == ("(inverse)" in text), symbol
+def test_analysts_are_asked_to_expose_weak_assumptions():
+    assert all("weak assumptions" in SYSTEM_PROMPTS[name] for name in ANALYSTS)
 
 
-def test_the_leverage_rule_points_at_the_descriptions():
-    assert "never from memory" in LEVERAGE_RULE
+def test_the_disagreement_agent_has_the_official_traders_duties():
+    text = SYSTEM_PROMPTS[DISAGREEMENT]
+    assert "override" in text and "variable weights" in text
+    for sleeve in ("growth", "duration", "inflation", "currency", "defensive"):
+        assert sleeve in text, sleeve
 
 
 def test_every_agent_has_a_system_and_a_task_prompt():

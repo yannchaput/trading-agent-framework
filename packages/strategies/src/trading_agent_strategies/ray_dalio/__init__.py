@@ -1,4 +1,4 @@
-"""ray_dalio: an LLM team that reads the macro regime and holds a basket of at least three leveraged ETFs."""
+"""ray_dalio: an LLM team that reads the macro regime and holds a basket of at least three macro ETFs."""
 
 from trading_agent_framework.utils import get_version
 from trading_agent_strategies.ray_dalio.agent_ray_dalio import RayDalioStrategy

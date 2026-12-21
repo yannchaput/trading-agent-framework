@@ -68,7 +68,7 @@ def _strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, news: bool = T
     monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "test test@example.com")
     broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)), strategy_name="ray_dalio")
     broker.news = FakeNewsProvider() if news else None
-    broker.last_prices = {symbol: Decimal(50) for symbol in UNIVERSE} | {"SHV": Decimal(100)}
+    broker.last_prices = {symbol: Decimal(50) for symbol in UNIVERSE} | {"SHV": Decimal(100), "TQQQ": Decimal(50)}  # TQQQ: a holding of the old leveraged version
     broker.positions = [Position(strategy_name="ray_dalio", asset=Asset(symbol), quantity=Decimal(shares), side=PositionSide.LONG) for symbol, shares in (held or {}).items()]
     invested = sum(shares * 50 for shares in (held or {}).values())
     broker.account = AccountBalances(cash=Decimal(10_000 - invested), portfolio_value=Decimal(10_000), buying_power=Decimal(1_000_000))
@@ -158,7 +158,7 @@ def test_an_analyst_error_stops_the_iteration_before_any_order(tmp_path: Path, m
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
     agents["inflation_agent"].error = AgentError("boom")
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
 
     with pytest.raises(AgentError, match="boom"):
         strategy.on_trading_iteration()
@@ -187,7 +187,7 @@ def test_backtesting_preloads_the_universe_and_spy(tmp_path: Path, monkeypatch: 
 def test_disagreement_and_rebalance_run_on_the_strategy_thread(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
     threads: list[int] = []
     rebalance = strategy._rebalancer.rebalance
     monkeypatch.setattr(strategy._rebalancer, "rebalance", lambda target: (threads.append(threading.get_ident()), rebalance(target))[1])
@@ -199,48 +199,58 @@ def test_disagreement_and_rebalance_run_on_the_strategy_thread(tmp_path: Path, m
 
 
 def test_a_holding_the_basket_leaves_out_is_sold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TMF": 40})  # 2,000 of TMF
+    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TLT": 40})  # 2,000 of TLT
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
 
     strategy.on_trading_iteration()
 
-    assert _sold(strategy) == {"TMF"}
+    assert _sold(strategy) == {"TLT"}
+
+
+def test_a_leveraged_fund_left_from_the_old_version_is_sold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TQQQ": 40})
+    strategy.initialize()
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
+
+    strategy.on_trading_iteration()
+
+    assert _sold(strategy) == {"TQQQ"}
 
 
 def test_the_basket_is_bought_and_the_rest_parked_in_shv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
 
     strategy.on_trading_iteration()
 
-    assert _bought(strategy) == {"TQQQ", "UPRO", "SHV"} and _sold(strategy) == set()
+    assert _bought(strategy) == {"SPY", "GLD", "SHV"} and _sold(strategy) == set()
 
 
 def test_shv_in_a_basket_is_the_remainder_not_a_stock_weight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.5, "UPRO": 0.4, "SHV": 0.3})  # with SHV counted as a stock this is 120% and the target is refused
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.5, "GLD": 0.4, "SHV": 0.3})  # with SHV counted as a stock this is 120% and the target is refused
 
     strategy.on_trading_iteration()
 
-    assert _bought(strategy) == {"TQQQ", "UPRO", "SHV"}
+    assert _bought(strategy) == {"SPY", "GLD", "SHV"}
 
 
 def test_an_accepted_basket_and_its_reason_are_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
 
     with caplog.at_level(logging.INFO):
         strategy.on_trading_iteration()
 
-    assert any("basket" in text and "TQQQ" in text and "test" in text for text in caplog.messages)  # `_submits` gives the reason "test"
+    assert any("basket" in text and "SPY" in text and "test" in text for text in caplog.messages)  # `_submits` gives the reason "test"
 
 
 def test_no_basket_means_no_order_and_a_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    strategy, _ = _strategy(tmp_path, monkeypatch, held={"TMF": 40})
+    strategy, _ = _strategy(tmp_path, monkeypatch, held={"TLT": 40})
     strategy.initialize()
 
     with caplog.at_level(logging.WARNING):
@@ -252,7 +262,7 @@ def test_no_basket_means_no_order_and_a_warning(tmp_path: Path, monkeypatch: pyt
 def test_a_basket_is_not_reused_the_next_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"TQQQ": 0.4, "UPRO": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
     strategy.on_trading_iteration()
     first_session = len(cast(FakeBroker, strategy.broker).submitted)
     agents[DISAGREEMENT].script = None  # the agent submits nothing this time
