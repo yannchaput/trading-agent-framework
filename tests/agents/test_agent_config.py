@@ -65,6 +65,8 @@ def test_from_env_missing_or_blank_api_key_falls_back_to_the_placeholder(api_key
         ("http://localhost:8005/v1/chat/completions", "http://localhost:8005/v1"),
         ("http://localhost:8005/v1/chat/completions/", "http://localhost:8005/v1"),
         ("http://localhost:8005/v1/", "http://localhost:8005/v1"),
+        ("http://localhost:18020/v1/responses", "http://localhost:18020/v1"),
+        ("http://localhost:18020//v1/responses/", "http://localhost:18020/v1"),
         ("http://localhost:8005//v1", "http://localhost:8005/v1"),
         ("  http://localhost:8005/v1  ", "http://localhost:8005/v1"),
         ("https://api.example.com/v1", "https://api.example.com/v1"),

@@ -298,14 +298,18 @@ class AgentManager:
             if ai_message is None or ai_message.tool_calls:
                 return response
             valid_names = {tool.name for tool in request.tools if hasattr(tool, "name")}
-            parsed = _parse_pseudo_tool_call(ai_message.content, valid_names)
+            parsed = _parse_pseudo_tool_call(ai_message.text, valid_names)
             if parsed is None and glm_format:
-                parsed = _parse_glm_tool_call(ai_message.content, valid_names)
+                parsed = _parse_glm_tool_call(ai_message.text, valid_names)
             if parsed is None:
                 return response
             name, arguments = parsed
             logger.log_warning(f"model wrote a {name!r} call as plain text instead of a real tool call; repairing it so it actually runs: {arguments}")
-            repaired = AIMessage(content="", tool_calls=[make_tool_call(name=name, args=arguments, id=uuid.uuid4().hex)])
+            # Responses mode: keep the turn's reasoning block, or it would not be sent back to the server.
+            reasoning: str | list[str | dict[Any, Any]] = ""
+            if isinstance(ai_message.content, list):
+                reasoning = [block for block in ai_message.content if isinstance(block, dict) and block.get("type") == "reasoning"]
+            repaired = AIMessage(content=reasoning, tool_calls=[make_tool_call(name=name, args=arguments, id=uuid.uuid4().hex)])
             return ModelResponse(result=[repaired], structured_response=response.structured_response)
 
         return repair_pseudo_tool_call
@@ -469,7 +473,7 @@ class AgentManager:
     def _reasoning_effort_middleware(self, effort: ReasoningEffort) -> Any:
         """A `wrap_model_call` that sends `reasoning_effort` with every agent turn, until the server refuses it.
 
-        A server that does not accept the value answers 400 with a message naming `reasoning_effort` (vLLM: "Input
+        A server that does not accept the value answers 400 with a message naming the field (vLLM: `reasoning.effort` on /v1/responses, "Input
         should be 'low', 'medium' or 'high'"); the call is then sent again without it and the manager drops the effort
         for every later call of every agent, so the refusal costs one extra request and one WARNING. Any other error
         propagates, and so does a refusal of the resend.
@@ -484,7 +488,7 @@ class AgentManager:
             try:
                 return handler(request.override(model_settings={**request.model_settings, "reasoning_effort": effort.value}))
             except Exception as exc:
-                if "reasoning_effort" not in str(exc):
+                if "effort" not in str(exc):
                     raise
                 self._reasoning_effort_refused = True
                 logger.log_warning(f"the server refused reasoning_effort={effort.value}: sent without it for the rest of the run ({exc})")
@@ -699,6 +703,7 @@ class AgentManager:
                 timeout=timeout_seconds,
                 temperature=temperature,
                 profile=profile,
+                use_responses_api=True,  # /v1/responses: langchain sends each turn's reasoning item back
             )
         except Exception as exc:
             raise AgentError(f"could not build chat model {model_id!r}: {exc}") from exc

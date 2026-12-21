@@ -268,7 +268,7 @@ def test_a_real_chat_openai_puts_the_budget_in_the_request_body() -> None:
     """The fakes only prove `model_settings` reaches `_generate`; this proves what ChatOpenAI then puts on the wire."""
     from langchain_openai import ChatOpenAI
 
-    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"), extra_body={"top_k": 20})
+    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"), extra_body={"top_k": 20}, use_responses_api=True)
     bound = chat.bind(extra_body={"top_k": 20, "thinking_token_budget": 500})
 
     payload = chat._get_request_payload([HumanMessage("hi")], **bound.kwargs)

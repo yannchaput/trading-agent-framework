@@ -280,7 +280,7 @@ def test_the_researcher_is_asked_for_the_note_length_not_the_hard_limit(tmp_path
 
     assert h.run().completed
 
-    assert all("at most 500 characters" in call["task"] for call in h.agents["researcher"].calls)
+    assert all(f"at most {BullBearParams().note_max_chars} characters" in call["task"] for call in h.agents["researcher"].calls)
 
 
 def test_the_review_log_records_the_whole_review_as_one_line(tmp_path: Path) -> None:
@@ -1420,7 +1420,8 @@ def test_abandoned_record_unchanged(name: str, tmp_path: Path, monkeypatch: pyte
 
 def test_a_researcher_run_ending_after_its_length_refusals_gets_the_forced_retry_whose_long_note_is_recorded_trimmed(tmp_path: Path) -> None:
     h = _harness(tmp_path)
-    long_note = "x" * 900
+    hard = BullBearParams().note_hard_max_chars
+    long_note = "x" * (hard + 100)
 
     def long_twice(tools: dict[str, Callable[..., dict[str, Any]]], ctx: Any) -> None:
         symbol = ctx["fact_sheet"]["symbol"]
@@ -1435,9 +1436,9 @@ def test_a_researcher_run_ending_after_its_length_refusals_gets_the_forced_retry
     assert h.run().completed
 
     _, retry = h.agents["researcher"].calls[:2]
-    assert retry["force_tool"] == "submit_note" and "note for S00 has 900 characters" in retry["task"]
+    assert retry["force_tool"] == "submit_note" and f"note for S00 has {hard + 100} characters" in retry["task"]
     seen = _notes_seen_by_the_bull(h)["S00"]
-    assert len(seen) <= 800 and seen.startswith("xxx")
+    assert len(seen) <= hard and seen.startswith("xxx")
     assert h.log_lines()[0]["notes"] == {"written": 15, "failed": []}
 
 

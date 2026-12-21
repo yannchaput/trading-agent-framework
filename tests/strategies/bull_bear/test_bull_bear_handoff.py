@@ -9,6 +9,12 @@ from trading_agent_strategies.bull_bear.handoff import BearCase, BullCase, Hando
 from trading_agent_strategies.bull_bear.parameters import BullBearParams
 
 DEBATE = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF"]
+P = BullBearParams()
+NOTE_ASK, NOTE_HARD = P.note_max_chars, P.note_hard_max_chars
+ARG, ARG_HARD = P.argument_max_chars, P.argument_hard_max_chars
+REASON, REASON_HARD = P.reason_max_chars, P.reason_hard_max_chars
+ARG_BETWEEN = (ARG + ARG_HARD) // 2  # over the ask, within the hard cap
+REASON_BETWEEN = (REASON + REASON_HARD) // 2
 
 
 def _tools() -> tuple[HandoffRecorder, dict[str, Any]]:
@@ -37,15 +43,15 @@ def test_a_note_up_to_the_hard_limit_is_recorded_though_the_researcher_is_asked_
     recorder.expect_note("AAA")
     params = BullBearParams()
 
-    assert params.note_max_chars < params.note_hard_max_chars == 800
-    assert recorder.submit("note", "AAA", "x" * 800) == {"status": "recorded"}  # the validator checks the hard cap; the gate is bypassed
+    assert params.note_max_chars < params.note_hard_max_chars == 900
+    assert recorder.submit("note", "AAA", "x" * 900) == {"status": "recorded"}  # the validator checks the hard cap; the gate is bypassed
 
 
 def test_the_validator_refuses_a_note_one_character_over_the_hard_limit() -> None:
     recorder, _ = _tools()
     recorder.expect_note("AAA")
 
-    assert recorder.submit("note", "AAA", "x" * 801) == {"error": "the note for AAA is 801 characters; a note is at most 800"}
+    assert recorder.submit("note", "AAA", "x" * (NOTE_HARD + 1)) == {"error": f"the note for AAA is {NOTE_HARD + 1} characters; a note is at most {NOTE_HARD}"}
 
 
 def test_a_note_for_the_armed_symbol_is_recorded_stripped() -> None:
@@ -71,35 +77,35 @@ def test_an_empty_note_is_refused() -> None:
     assert "empty" in tools["submit_note"]("AAA", "   ")["error"]
 
 
-def test_an_over_long_note_is_refused_with_its_count_then_recorded_trimmed_at_800_on_the_third_attempt() -> None:
+def test_an_over_long_note_is_refused_with_its_count_then_recorded_trimmed_at_the_hard_cap_on_the_third_attempt() -> None:
     recorder, tools = _tools()
     recorder.expect_note("AAA")
-    note = ("Fact 2025-10-27: revenue $1.58B. " * 40)[:900]
+    note = ("Fact 2025-10-27: revenue $1.58B. " * 40)[: NOTE_HARD + 100]
 
     for _ in range(2):
-        assert "note for AAA has 900 characters (limit 800)" in tools["submit_note"]("AAA", note)["error"]
+        assert f"note for AAA has {NOTE_HARD + 100} characters (limit {NOTE_HARD})" in tools["submit_note"]("AAA", note)["error"]
     assert tools["submit_note"]("AAA", note) == {"status": "recorded"}
 
-    assert 0 < len(recorder.submission.note) <= 800
+    assert 0 < len(recorder.submission.note) <= NOTE_HARD
 
 
-def test_a_note_over_the_ask_but_within_800_is_recorded_at_once() -> None:
+def test_a_note_over_the_ask_but_within_the_hard_cap_is_recorded_at_once() -> None:
     # the 2026-11-16 backtest: refused above the 500 asked, 66% of first drafts were refused (median draft 528)
     recorder, tools = _tools()
     recorder.expect_note("AAA")
 
-    assert tools["submit_note"]("AAA", "x" * 800) == {"status": "recorded"}
-    assert len(recorder.submission.note) == 800
+    assert tools["submit_note"]("AAA", "x" * NOTE_HARD) == {"status": "recorded"}
+    assert len(recorder.submission.note) == NOTE_HARD
 
 
 def test_arming_the_next_stock_gives_the_note_gate_its_attempts_back() -> None:
     recorder, tools = _tools()
     recorder.expect_note("AAA")
     for _ in range(2):
-        tools["submit_note"]("AAA", "x" * 900)
+        tools["submit_note"]("AAA", "x" * (NOTE_HARD + 100))
     recorder.expect_note("BBB")
 
-    assert "note for BBB has 900 characters (limit 800)" in tools["submit_note"]("BBB", "x" * 900)["error"]
+    assert f"note for BBB has {NOTE_HARD + 100} characters (limit {NOTE_HARD})" in tools["submit_note"]("BBB", "x" * (NOTE_HARD + 100))["error"]
 
 
 def test_a_refusal_for_another_rule_spends_no_attempt() -> None:
@@ -108,14 +114,14 @@ def test_a_refusal_for_another_rule_spends_no_attempt() -> None:
     weak_in = _verdicts(DEBATE)
     weak_in[0]["strength"] = "weak"
     long_reason = _verdicts(DEBATE)
-    long_reason[0]["reason"] = "r" * 310
+    long_reason[0]["reason"] = "r" * (REASON + 10)
 
     # a weak "in" passes the length gate (a count, not a spent attempt) and is refused by the validator, twice
     assert "is weak" in tools["submit_verdicts"](weak_in)["error"]
     assert "is weak" in tools["submit_verdicts"](weak_in)["error"]
 
-    assert "reason for AAA has 310 characters (limit 300)" in tools["submit_verdicts"](long_reason)["error"]
-    assert "reason for AAA has 310 characters (limit 300)" in tools["submit_verdicts"](long_reason)["error"]
+    assert f"reason for AAA has {REASON + 10} characters (limit {REASON})" in tools["submit_verdicts"](long_reason)["error"]
+    assert f"reason for AAA has {REASON + 10} characters (limit {REASON})" in tools["submit_verdicts"](long_reason)["error"]
 
 
 # --- bull and bear ------------------------------------------------------------------------------
@@ -139,7 +145,7 @@ def test_a_bull_case_covering_every_stock_once_is_recorded_with_normalised_value
         (_bull([*DEBATE, "AAA"]), "AAA appears twice"),
         (_bull([*DEBATE, "ZZZ"]), "ZZZ is not in the debate"),
         (_bull(DEBATE, conviction="huge"), "conviction for AAA must be one of low, medium, high"),
-        ([{"symbol": "AAA", "conviction": "high", "argument": "x" * 301}, *_bull(DEBATE[1:])], "argument for AAA has 301 characters (limit 300)"),
+        ([{"symbol": "AAA", "conviction": "high", "argument": "x" * (ARG + 1)}, *_bull(DEBATE[1:])], f"argument for AAA has {ARG + 1} characters (limit {ARG})"),
         ("not a list", "cases must be a list"),
     ],
 )
@@ -246,7 +252,7 @@ def test_verdicts_and_symbols_are_normalised_like_the_debaters_cases() -> None:
         (_verdicts([*DEBATE, "AAA"]), "AAA appears twice"),
         ([{"symbol": "AAA", "verdict": "keep", "reason": "x", "strength": "standard"}, *_verdicts([], DEBATE[1:])], "the verdict for AAA must be one of in, out"),
         ([{"symbol": "AAA", "verdict": "in", "reason": " ", "strength": "standard"}, *_verdicts([], DEBATE[1:])], "AAA has no reason"),
-        ([{"symbol": "AAA", "verdict": "in", "reason": "x" * 301, "strength": "standard"}, *_verdicts([], DEBATE[1:])], "reason for AAA has 301 characters (limit 300)"),
+        ([{"symbol": "AAA", "verdict": "in", "reason": "x" * (REASON + 1), "strength": "standard"}, *_verdicts([], DEBATE[1:])], f"reason for AAA has {REASON + 1} characters (limit {REASON})"),
         (_verdicts(DEBATE[:3], DEBATE[3:]), "3 stocks in: put at most 2 in and the others out"),
     ],
 )
@@ -317,20 +323,20 @@ def test_an_over_long_argument_names_the_stock_and_counts() -> None:
     recorder, tools = _tools()
     recorder.expect_bull(DEBATE)
     cases = _bull(DEBATE)
-    cases[0]["argument"] = "a" * 320
+    cases[0]["argument"] = "a" * (ARG + 20)
 
-    assert "argument for AAA has 320 characters (limit 300)" in tools["submit_bull_case"](cases)["error"]
+    assert f"argument for AAA has {ARG + 20} characters (limit {ARG})" in tools["submit_bull_case"](cases)["error"]
 
 
 def test_an_argument_between_stated_and_hard_is_recorded_on_the_last_attempt() -> None:
     recorder, tools = _tools()
     recorder.expect_bear(DEBATE)
     cases = _bear(DEBATE)
-    cases[0]["argument"] = "a" * 420
+    cases[0]["argument"] = "a" * ARG_BETWEEN
 
     assert "error" in tools["submit_bear_case"](cases) and "error" in tools["submit_bear_case"](cases)
     assert tools["submit_bear_case"](cases) == {"status": "recorded"}
-    assert recorder.submission[0].argument == "a" * 420
+    assert recorder.submission[0].argument == "a" * ARG_BETWEEN
 
 
 def test_a_reason_and_what_changed_between_stated_and_hard_are_recorded_on_the_last_attempt() -> None:
@@ -338,24 +344,24 @@ def test_a_reason_and_what_changed_between_stated_and_hard_are_recorded_on_the_l
     recorder.expect_verdicts(DEBATE[:2], max_in=6, previous={"AAA": "out"})
     raw = _verdicts(DEBATE[:2])
     for verdict in raw:
-        verdict["reason"] = "r" * 420
-    raw[0]["what_changed"] = "w" * 420
+        verdict["reason"] = "r" * REASON_BETWEEN
+    raw[0]["what_changed"] = "w" * REASON_BETWEEN
 
     for _ in range(2):
-        assert "reason for AAA has 420 characters (limit 300)" in tools["submit_verdicts"](raw)["error"]
+        assert f"reason for AAA has {REASON_BETWEEN} characters (limit {REASON})" in tools["submit_verdicts"](raw)["error"]
     assert tools["submit_verdicts"](raw) == {"status": "recorded"}
-    assert [v.reason for v in recorder.submission.verdicts] == ["r" * 420] * 2
-    assert recorder.submission.verdicts[0].what_changed == "w" * 420
+    assert [v.reason for v in recorder.submission.verdicts] == ["r" * REASON_BETWEEN] * 2
+    assert recorder.submission.verdicts[0].what_changed == "w" * REASON_BETWEEN
 
 
 def test_the_judge_gate_measures_reason_and_only_the_what_changed_given() -> None:
     recorder, tools = _tools()
     recorder.expect_verdicts(DEBATE, max_in=6, previous={"AAA": "in"})
-    raw = [{"symbol": "AAA", "verdict": "out", "reason": "x", "strength": "weak", "what_changed": "y" * 310}, *_verdicts(DEBATE[1:])]
+    raw = [{"symbol": "AAA", "verdict": "out", "reason": "x", "strength": "weak", "what_changed": "y" * (REASON + 10)}, *_verdicts(DEBATE[1:])]
 
     error = tools["submit_verdicts"](raw)["error"]
 
-    assert "what_changed for AAA has 310 characters (limit 300)" in error
+    assert f"what_changed for AAA has {REASON + 10} characters (limit {REASON})" in error
     assert "BBB" not in error
 
 

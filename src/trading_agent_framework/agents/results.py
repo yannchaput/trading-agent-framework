@@ -37,8 +37,8 @@ class AgentRunResult:
     Attributes:
         output: The model's final answer.
         tool_calls: Every tool call made, in order.
-        finish_reason: How the run's last model call ended (`stop`, `tool_calls` or `length`); None where the provider
-            reports nothing. `length` means the output cap or context window was hit, so a reasoning model may have spent
+        finish_reason: How the run's last model call ended (langchain's `normalized_finish_reason`: `stop`, `tool_call`, `length`, ...); None where the
+            provider reports nothing. `length` means the output cap or context window was hit, so a reasoning model may have spent
             everything on thinking.
         input_tokens: Prompt tokens of that last call.
         output_tokens: Completion tokens of that call, which the output cap bounds.
@@ -49,7 +49,7 @@ class AgentRunResult:
     output: str
     tool_calls: list[ToolCallRecord]
     # How the run's last model call ended, `None` where the provider reports nothing: `finish_reason` is "stop",
-    # "tool_calls" or "length" (the output cap or context window was hit, so a reasoning model may have spent
+    # "tool_call" or "length" (the output cap or context window was hit, so a reasoning model may have spent
     # everything on thinking); the token counts are that call's: prompt (`input_tokens`), completion (`output_tokens`,
     # which the output cap bounds), its reasoning share, and prompt + completion (`total_tokens`).
     finish_reason: str | None = None
@@ -95,7 +95,7 @@ def parse_agent_messages(messages: Sequence[Any]) -> AgentRunResult:
     if last_ai is None:
         return AgentRunResult(output=output, tool_calls=tool_calls)
     usage = usage_from_message(last_ai)
-    finish_reason = (getattr(last_ai, "response_metadata", None) or {}).get("finish_reason")
+    finish_reason = (getattr(last_ai, "response_metadata", None) or {}).get("normalized_finish_reason")
     return AgentRunResult(
         output=output,
         tool_calls=tool_calls,

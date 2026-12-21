@@ -9,6 +9,7 @@ several lines of mock configuration.
 from __future__ import annotations
 
 import dataclasses
+import json
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
@@ -719,6 +720,48 @@ def db_rows(db_path: Path, sql: str) -> list[tuple[Any, ...]]:
     """Rows of one query on a SQLite file, on a connection that is closed afterwards."""
     with closing(sqlite3.connect(db_path)) as conn:
         return conn.execute(sql).fetchall()
+
+
+def responses_reply(
+    text: str = "",
+    *,
+    reasoning: str = "",
+    tool_calls: Sequence[tuple[str, dict[str, Any]]] = (),
+    status: str = "completed",
+    incomplete_reason: str | None = None,
+    reasoning_tokens: int = 0,
+) -> Any:
+    """The `AIMessage` langchain builds from a real `/v1/responses` body: reasoning, text and tool-call blocks in `content`."""
+    from langchain_openai.chat_models.base import _construct_lc_result_from_responses_api
+    from openai.types.responses import Response
+
+    output: list[dict[str, Any]] = []
+    if reasoning:
+        output.append({"type": "reasoning", "id": "rs_1", "summary": [], "content": [{"type": "reasoning_text", "text": reasoning}]})
+    if text:
+        output.append({"type": "message", "id": "msg_1", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": text, "annotations": []}]})
+    for index, (name, arguments) in enumerate(tool_calls):
+        output.append({"type": "function_call", "id": f"fc_{index}", "call_id": f"call_{index}", "name": name, "arguments": json.dumps(arguments), "status": "completed"})
+    body = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 0,
+        "model": "m",
+        "status": status,
+        "incomplete_details": {"reason": incomplete_reason} if incomplete_reason else None,
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+        "output": output,
+        "usage": {
+            "input_tokens": 10,
+            "output_tokens": 20,
+            "total_tokens": 30,
+            "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            "output_tokens_details": {"reasoning_tokens": reasoning_tokens},
+        },
+    }
+    return _construct_lc_result_from_responses_api(Response.model_validate(body), output_version=None).generations[0].message
 
 
 class FakeToolCallingChatModel(GenericFakeChatModel):

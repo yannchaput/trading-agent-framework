@@ -3,7 +3,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+from tests.fakes import responses_reply
+
 from trading_agent_framework.agents.results import AgentRunResult, ToolCallRecord, parse_agent_messages
+
+_CAP_STOP = {"finish_reason": "incomplete", "normalized_finish_reason": "length"}
+_TOOL_TURN = {"finish_reason": "completed", "normalized_finish_reason": "tool_call"}
 
 
 def _human(content: str) -> SimpleNamespace:
@@ -153,7 +158,7 @@ def test_list_content_uses_the_text_property_not_the_raw_content() -> None:
 def test_the_last_ai_message_gives_the_stop_reason_and_token_counts() -> None:
     messages = [
         _human("judge"),
-        _ai("", response_metadata={"finish_reason": "length"}, usage_metadata={"input_tokens": 10069, "output_tokens": 22699, "total_tokens": 32768, "output_token_details": {"reasoning": 22699}}),
+        _ai("", response_metadata=_CAP_STOP, usage_metadata={"input_tokens": 10069, "output_tokens": 22699, "total_tokens": 32768, "output_token_details": {"reasoning": 22699}}),
     ]
 
     result = parse_agent_messages(messages)
@@ -170,11 +175,34 @@ def test_a_run_whose_messages_report_no_stop_reason_or_usage_leaves_them_none() 
 def test_the_stop_reason_is_the_last_ai_messages_not_an_earlier_tool_call_turn() -> None:
     messages = [
         _human("research"),
-        _ai("", tool_calls=[{"name": "search_news", "args": {}, "id": "call_1"}], response_metadata={"finish_reason": "tool_calls"}, usage_metadata={"total_tokens": 9000}),
+        _ai("", tool_calls=[{"name": "search_news", "args": {}, "id": "call_1"}], response_metadata=_TOOL_TURN, usage_metadata={"total_tokens": 9000}),
         _tool_result("call_1", "{}"),
-        _ai("", response_metadata={"finish_reason": "length"}, usage_metadata={"total_tokens": 32768}),
+        _ai("", response_metadata=_CAP_STOP, usage_metadata={"total_tokens": 32768}),
     ]
 
     result = parse_agent_messages(messages)
 
     assert (result.finish_reason, result.total_tokens) == ("length", 32768)
+
+
+def test_a_cap_stop_from_a_responses_reply_reads_length_with_its_reasoning_tokens() -> None:
+    reply = responses_reply(reasoning="thinking", status="incomplete", incomplete_reason="max_output_tokens", reasoning_tokens=15)
+
+    result = parse_agent_messages([_human("go"), reply])
+
+    assert (result.finish_reason, result.reasoning_tokens) == ("length", 15)
+
+
+def test_a_cap_stop_on_a_tool_calling_turn_still_reads_length() -> None:
+    reply = responses_reply(tool_calls=[("lookup", {"q": 1})], status="incomplete", incomplete_reason="max_output_tokens")
+
+    assert parse_agent_messages([_human("go"), reply]).finish_reason == "length"
+
+
+def test_a_finished_tool_calling_turn_reads_tool_call() -> None:
+    assert parse_agent_messages([_human("go"), responses_reply(tool_calls=[("lookup", {})])]).finish_reason == "tool_call"
+
+
+def test_reasoning_never_reaches_the_output() -> None:
+    assert parse_agent_messages([_human("go"), responses_reply(reasoning="secret")]).output == ""
+    assert parse_agent_messages([_human("go"), responses_reply("hi", reasoning="secret")]).output == "hi"

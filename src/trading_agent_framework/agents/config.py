@@ -13,7 +13,7 @@ from trading_agent_framework.utils.errors import ConfigurationError
 # The OpenAI SDK needs a non-blank key to build a client; local servers (vLLM, llama.cpp) ignore it.
 PLACEHOLDER_API_KEY = "not-needed"
 
-_CHAT_COMPLETIONS_SUFFIX = "/chat/completions"
+_ENDPOINT_SUFFIXES = ("/chat/completions", "/responses")
 
 
 class ReasoningEffort(StrEnum):
@@ -26,12 +26,12 @@ class ReasoningEffort(StrEnum):
 
 
 def normalize_base_url(url: str) -> str:
-    """Reduce a pasted OpenAI-compatible endpoint to the base URL `ChatOpenAI` expects (e.g. `http://host:8005/v1`)."""
+    """Reduce a pasted OpenAI-compatible endpoint (`.../v1/responses`, `.../v1/chat/completions`) to the base URL `ChatOpenAI` expects (e.g. `http://host:8005/v1`)."""
     cleaned = url.strip()
     scheme, separator, rest = cleaned.partition("://")
     cleaned = f"{scheme}{separator}{re.sub(r'/{2,}', '/', rest)}".rstrip("/")
-    if cleaned.endswith(_CHAT_COMPLETIONS_SUFFIX):
-        cleaned = cleaned[: -len(_CHAT_COMPLETIONS_SUFFIX)]
+    for suffix in _ENDPOINT_SUFFIXES:
+        cleaned = cleaned.removesuffix(suffix)
     return cleaned.rstrip("/")
 
 

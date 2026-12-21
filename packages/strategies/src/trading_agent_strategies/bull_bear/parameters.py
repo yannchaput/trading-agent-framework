@@ -68,18 +68,20 @@ class BullBearParams:
     # call for ever. LangGraph supersteps: a tool call is a round trip of 3, a run takes 3 x calls + 5 at worst, so a normal run
     # needs a limit of at most 35 (the researcher using its 7 searches, both statements and its submit, 10 calls); a rejected resubmission adds 3.
     max_agent_steps: int = 60
-    note_max_chars: int = 500  # the length the researcher is asked for in a submitted note
+    note_max_chars: int = 600  # the length the researcher is asked for in a submitted note
     # the length the recorder refuses above: a model cannot count characters (10-31 run on vLLM: 11.8% of drafts over 600, 1.9% over 700;
     # 2026-11-13 on HyperQwen, whose notes run longer: 14% of researcher runs refused at 700, the refused drafts a median of 741, 6 of 61 still over 800)
-    note_hard_max_chars: int = 800
-    argument_max_chars: int = 300  # the bull's and the bear's submitted argument
-    argument_hard_max_chars: int = 450  # the length the validator refuses above, and where the last attempt is cut
-    reason_max_chars: int = 300  # the judge's submitted reason per verdict, and its what_changed
-    reason_hard_max_chars: int = 450
+    note_hard_max_chars: int = 900
+    argument_max_chars: int = 400  # the bull's and the bear's submitted argument
+    argument_hard_max_chars: int = 550  # the length the validator refuses above, and where the last attempt is cut
+    reason_max_chars: int = 400  # the judge's submitted reason per verdict, and its what_changed
+    reason_hard_max_chars: int = 550
     max_submit_attempts: int = 3  # submissions refused for length before the last one is cut and recorded
     reentry_cooldown_reviews: int = 4  # completed reviews a stock the judge sold stays out of the candidates
     max_consecutive_abandoned: int = 3  # abandoned reviews in a row that abort a backtest
-    agent_temperature: float | None = 0.3  # all four agents; None leaves the LLM server's default
+    # All four agents. None sends no sampling settings, so the server applies the model's own generation_config: Qwen4's
+    # recommended thinking-mode sampling (temperature 1.0, top_p 0.95, top_k 20), the same for Qwen3.8 on HyperQwen.
+    agent_temperature: float | None = None
     # Reasoning tokens per model call for the researcher, bull and bear (None: no budget), sent to the server, which cuts the
     # reasoning there and lets the model write its answer. A safety net set high on purpose: a healthy turn never reaches it
     # (the 10-25 run, Qwen 3.8 at effort medium, peaked at 11.6k output tokens), and a budget below normal use would cut good
@@ -89,14 +91,15 @@ class BullBearParams:
     judge_thinking_token_budget: int | None = 36864
     # Output tokens per model call, reasoning included (the researcher, bull and bear; None: no cap). Each cap is its budget plus
     # 8,192: the room left after a cut for the submission. One run per review covers every stock (up to about 25): the judge's
-    # reason (up to 300 characters per stock) plus what_changed (up to 300 on each flip) come to about 15,000 characters, 4-5k
-    # tokens, at most; the bull's and the bear's argument is up to 300 per stock; the rest is margin for text written after the cut.
+    # reason (up to 400 characters per stock) plus what_changed (up to 400 on each flip) come to about 20,000 characters, 5-6k
+    # tokens, at most; the bull's and the bear's argument is up to 400 per stock; the rest is margin for text written after the cut.
     # The cap is the backstop for an answer that runs on and for a server that ignores the budget: it counts every output token,
     # and a call that spends it all on reasoning stops with finish_reason=length.
     max_output_tokens: int | None = 36864
     # The judge's own cap (researcher, bull and bear keep max_output_tokens); None: NO cap for the judge, not max_output_tokens.
     # Window check: the judge's prompt peaked at 17.4k tokens in the 10-25 run and 20.5k in the 10-23 run, so 20k + 45,056 is
-    # about 65k of the 81,920 window (a prompt plus the cap above the window makes output_cap's fallback send the call uncapped).
+    # about 65k of Qwen4's 98,304 window, leaving ~33k for the past turns' reasoning sent back on /v1/responses (a prompt plus
+    # the cap above the window makes output_cap's fallback send the call uncapped).
     judge_max_output_tokens: int | None = 45056
     rebalance_time: str = "12:00"  # market time (ET) of the weekly review
     rebalance_weekday: int = 1  # 0 = Monday ... 4 = Friday; 1 = Tuesday, as cross_momentum
