@@ -1,4 +1,4 @@
-"""Where a strategy's daily bars come from: one Yahoo batch in paper/live, the backtest gate otherwise.
+"""Where a strategy's daily bars come from: one Yahoo batch in paper/live, the backtest gate otherwise (ray_dalio uses the gate class in every mode).
 
 Paper/live read Yahoo, as cross_momentum does: the backtest's own source (the choice dates from when Alpaca's daily
 bars were IEX, ~5% of consolidated volume; they are SIP now). Both sources hand the strategy completed sessions only (the bar
@@ -142,7 +142,7 @@ class YahooBars:
 
 
 class GateBars:
-    """Backtests: each symbol through `Strategy.get_historical_prices`, the no-look-ahead gate.
+    """Each symbol through `Strategy.get_historical_prices`: the no-look-ahead gate in a backtest, the broker's bars in paper/live (ray_dalio only).
 
     A `BrokerError` for one symbol skips it (as cross_momentum does); a `BacktestError` propagates and abandons the
     review.

@@ -92,7 +92,7 @@ class RayDalioStrategy(OrderLoggingStrategy):
         """Read-only tools, new instances on every call (the news tool keeps a per-instance run memo); no account tools: the analysts must not see what is held."""
         return [*macro_tools(self), *news_tools(self), *fundamentals_tools(self), *market_data_tools(self), *indicator_tools(self)]
 
-    def _node(self, name: str, slot: str | None, upstream: tuple[str, ...]):
+    def _node(self, name: str, slot: str, upstream: tuple[str, ...]):
         """A graph node that runs agent `name` on the date, the fixed context and the `upstream` slots and writes `slot`."""
 
         def run(state: DalioState) -> dict[str, Any]:
@@ -100,7 +100,7 @@ class RayDalioStrategy(OrderLoggingStrategy):
             context = {"date": values["date"], **CONTEXT, **{key: values[key] for key in upstream}}
             result = self.agents[name].run(TASK_PROMPTS[name], context=context)
             self.log_info(f"[{name}] {result.output}")
-            return {} if slot is None else {slot: result.output}
+            return {slot: result.output}
 
         return run
 
