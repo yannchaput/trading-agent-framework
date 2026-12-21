@@ -159,6 +159,6 @@ class RayDalioStrategy(OrderLoggingStrategy):
         return {symbol: trend_label(bars[symbol].closes) if symbol in bars else NO_HISTORY for symbol in symbols}
 
     def run_backtesting(self, **overrides: Any) -> BacktestResult:
-        """Backtest on Yahoo daily bars, the universe and SPY preloaded."""
-        defaults: dict[str, Any] = dict(preload_assets=[Asset(symbol=symbol) for symbol in (*UNIVERSE, "SPY")], timestep="day", agent_telemetry=True)
+        """Backtest on Yahoo daily bars, the universe (SPY, the benchmark, is in it) preloaded."""
+        defaults: dict[str, Any] = dict(preload_assets=[Asset(symbol=symbol) for symbol in UNIVERSE], timestep="day", agent_telemetry=True)
         return super().run_backtesting(**{**defaults, **overrides})

@@ -227,14 +227,14 @@ def test_initialize_fails_without_a_news_provider(tmp_path: Path, monkeypatch: p
         strategy.initialize()
 
 
-def test_backtesting_preloads_the_universe_and_spy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_backtesting_preloads_each_etf_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, _ = _strategy(tmp_path, monkeypatch)
     seen: dict[str, Any] = {}
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: seen.update(kwargs))
 
     strategy.run_backtesting()
 
-    assert [a.symbol for a in seen["preload_assets"]] == [*UNIVERSE, "SPY"]
+    assert [a.symbol for a in seen["preload_assets"]] == list(UNIVERSE)  # SPY, the benchmark, is in it
     assert seen["timestep"] == "day" and seen["agent_telemetry"] is True
 
 

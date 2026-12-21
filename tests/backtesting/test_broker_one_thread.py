@@ -101,7 +101,7 @@ def test_one_thread_at_a_time_is_fine_even_from_different_threads() -> None:
 
 
 def test_parallel_readers_are_fine() -> None:
-    # ray_dalio's three analysts run in parallel and each may read the account: reads alone never race.
+    # Agents running in parallel (ray_dalio's analysts, say) may each read the broker: reads alone never race.
     broker, _, source = _broker()
     worker = _hold_inside(broker, source)
     source.block = False  # only the worker stays parked

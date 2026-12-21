@@ -71,7 +71,7 @@ def build_bull_bear(broker: Broker, mode: TradingMode, parameters: Mapping[str, 
 
 
 def build_ray_dalio(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
-    """Build the ray_dalio strategy (a fixed leveraged-ETF universe: no universe file)."""
+    """Build the ray_dalio strategy (a fixed macro ETF universe: no universe file)."""
     return RayDalioStrategy(broker=broker, mode=mode, parameters=parameters)
 
 
