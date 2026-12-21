@@ -34,4 +34,4 @@ Layered, broker-agnostic:
 - **Credential groups never fall back**: `ALPACA_API_*` (trading), `ALPACA_DATA_*` (market data and calendar for every broker), `ALPACA_NEWS_*`, `TASTYTRADE_*`. `ALPACA_IS_PAPER` is rejected (renamed `BROKER_API_IS_PAPER`). Env files: `env/.env.{strategy}.{mode}` (`README.md`).
 - **ANSI colour codes stay in log files on purpose** (read with VS Code's "ANSI Colors" plugin). Don't strip them or switch to `termcolor`.
 - `strategy.name` is `broker.strategy_name`: it prefixes every `client_order_id` and decides which open orders `sync_open_orders` adopts after a restart.
-- **Tests** use hand-written fakes (`tests/fakes.py`) built from real SDK objects, not `MagicMock`, and never touch the network. `tests/conftest.py` resets package logging after each test (`setup_strategy_logging` disables propagation).
+- **Tests** use hand-written fakes (`tests/fakes.py`) built from real SDK objects, and never touch the network. No new `MagicMock`: only a few Alpaca client and stream tests still use it. `tests/conftest.py` resets package logging after each test (`setup_strategy_logging` disables propagation).

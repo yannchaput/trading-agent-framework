@@ -12,5 +12,5 @@
   - An unusable batch (lookup fails, under half the UNIVERSE covered, or a HELD universe stock missing, since an unranked holding would be sold) is fetched again after 60 s and 180 s through `fetch_usable_batch`, then the scan is skipped ("holding current positions"): a transient 429 must not cost the week's only rebalance.
   - `min_market_cap` is not enforced by `apply_filters` (the universe batch pre-filters it); don't add a gate without a decision.
 - **Long positions only**: `_rebalance_book` drops any position whose `side` is not LONG with a warning (IBKR and Tastytrade report a short as a positive quantity).
-- **`BrokerUncertainError`** (`brokers/CLAUDE.md`) is caught first at each of the five submission sites and never resent; a buy keeps its cost deducted, a sell adds no proceeds, neither triggers the buying-power resync. The next rebalance counts the order through `in_flight_quantities`.
+- **`BrokerUncertainError`** (`brokers/CLAUDE.md`) is caught first in `_send`, the one submission path, and never resent; a buy keeps its cost deducted, a sell adds no proceeds, neither triggers the buying-power resync. The next rebalance counts the order through `in_flight_quantities`.
 - **`min_price`/`min_dollar_volume` read the traded close and volume**, not the adjusted ones (`common/CLAUDE.md`).
