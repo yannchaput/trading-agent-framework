@@ -306,7 +306,9 @@ class AgentManager:
             name, arguments = parsed
             logger.log_warning(f"model wrote a {name!r} call as plain text instead of a real tool call; repairing it so it actually runs: {arguments}")
             # Responses mode: keep the turn's reasoning block, or it would not be sent back to the server.
-            reasoning = [block for block in ai_message.content if isinstance(block, dict) and block.get("type") == "reasoning"] if isinstance(ai_message.content, list) else ""
+            reasoning: str | list[str | dict[Any, Any]] = ""
+            if isinstance(ai_message.content, list):
+                reasoning = [block for block in ai_message.content if isinstance(block, dict) and block.get("type") == "reasoning"]
             repaired = AIMessage(content=reasoning, tool_calls=[make_tool_call(name=name, args=arguments, id=uuid.uuid4().hex)])
             return ModelResponse(result=[repaired], structured_response=response.structured_response)
 
@@ -471,7 +473,7 @@ class AgentManager:
     def _reasoning_effort_middleware(self, effort: ReasoningEffort) -> Any:
         """A `wrap_model_call` that sends `reasoning_effort` with every agent turn, until the server refuses it.
 
-        A server that does not accept the value answers 400 with a message naming `reasoning_effort` (vLLM: "Input
+        A server that does not accept the value answers 400 with a message naming the field (vLLM: `reasoning.effort` on /v1/responses, "Input
         should be 'low', 'medium' or 'high'"); the call is then sent again without it and the manager drops the effort
         for every later call of every agent, so the refusal costs one extra request and one WARNING. Any other error
         propagates, and so does a refusal of the resend.
@@ -486,7 +488,7 @@ class AgentManager:
             try:
                 return handler(request.override(model_settings={**request.model_settings, "reasoning_effort": effort.value}))
             except Exception as exc:
-                if "reasoning_effort" not in str(exc):
+                if "effort" not in str(exc):
                     raise
                 self._reasoning_effort_refused = True
                 logger.log_warning(f"the server refused reasoning_effort={effort.value}: sent without it for the rest of the run ({exc})")

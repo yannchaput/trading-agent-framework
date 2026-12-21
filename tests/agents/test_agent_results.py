@@ -7,6 +7,9 @@ from tests.fakes import responses_reply
 
 from trading_agent_framework.agents.results import AgentRunResult, ToolCallRecord, parse_agent_messages
 
+_CAP_STOP = {"finish_reason": "incomplete", "normalized_finish_reason": "length"}
+_TOOL_TURN = {"finish_reason": "completed", "normalized_finish_reason": "tool_call"}
+
 
 def _human(content: str) -> SimpleNamespace:
     return SimpleNamespace(type="human", content=content)
@@ -155,7 +158,7 @@ def test_list_content_uses_the_text_property_not_the_raw_content() -> None:
 def test_the_last_ai_message_gives_the_stop_reason_and_token_counts() -> None:
     messages = [
         _human("judge"),
-        _ai("", response_metadata={"finish_reason": "incomplete", "normalized_finish_reason": "length"}, usage_metadata={"input_tokens": 10069, "output_tokens": 22699, "total_tokens": 32768, "output_token_details": {"reasoning": 22699}}),
+        _ai("", response_metadata=_CAP_STOP, usage_metadata={"input_tokens": 10069, "output_tokens": 22699, "total_tokens": 32768, "output_token_details": {"reasoning": 22699}}),
     ]
 
     result = parse_agent_messages(messages)
@@ -172,9 +175,9 @@ def test_a_run_whose_messages_report_no_stop_reason_or_usage_leaves_them_none() 
 def test_the_stop_reason_is_the_last_ai_messages_not_an_earlier_tool_call_turn() -> None:
     messages = [
         _human("research"),
-        _ai("", tool_calls=[{"name": "search_news", "args": {}, "id": "call_1"}], response_metadata={"finish_reason": "completed", "normalized_finish_reason": "tool_call"}, usage_metadata={"total_tokens": 9000}),
+        _ai("", tool_calls=[{"name": "search_news", "args": {}, "id": "call_1"}], response_metadata=_TOOL_TURN, usage_metadata={"total_tokens": 9000}),
         _tool_result("call_1", "{}"),
-        _ai("", response_metadata={"finish_reason": "incomplete", "normalized_finish_reason": "length"}, usage_metadata={"total_tokens": 32768}),
+        _ai("", response_metadata=_CAP_STOP, usage_metadata={"total_tokens": 32768}),
     ]
 
     result = parse_agent_messages(messages)

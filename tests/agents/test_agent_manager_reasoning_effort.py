@@ -88,6 +88,24 @@ def test_a_prebuilt_model_gets_no_reasoning_effort() -> None:
     assert "reasoning_effort" not in model.calls[0]
 
 
+# The same refusal on /v1/responses names the field `reasoning.effort`.
+_RESPONSES_EFFORT_REFUSAL = (
+    "Error code: 400 - {'object': 'error', 'message': \"1 validation error for ResponsesRequest\\nreasoning.effort\\n"
+    "  Input should be 'low', 'medium' or 'high'\", 'type': 'BadRequestError', 'code': 400}"
+)
+
+
+def test_a_responses_refusal_of_the_effort_is_resent_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    model = _RefusingModel(messages=iter([AIMessage(content="done")]), error=ValueError(_RESPONSES_EFFORT_REFUSAL))
+    manager = _manager(ReasoningEffort.XHIGH)
+    _with_model(manager, model, monkeypatch)
+
+    result = manager.create(name="a", system_prompt="x", tools=[_lookup]).run("go")
+
+    assert _efforts(model) == ["xhigh", None]
+    assert result.output == "done"
+
+
 def test_a_refusal_naming_reasoning_effort_is_resent_without_it(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     model = _RefusingModel(messages=iter([AIMessage(content="done")]), error=ValueError(_EFFORT_REFUSAL))
     manager = _manager(ReasoningEffort.XHIGH)

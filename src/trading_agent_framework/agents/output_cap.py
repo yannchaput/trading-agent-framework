@@ -2,8 +2,9 @@
 
 A reasoning model can think until the context window is full (no text, no tool call): tens of thousands of tokens
 and minutes of generation for nothing. Compaction cannot help, it only runs between model calls. The cap sends
-`max_tokens` (LangChain's OpenAI client sends it as `max_completion_tokens`) with every agent turn, so such a call
-stops at `finish_reason="length"` once the cap is spent. Not capped: compaction's summary call, which calls the model
+`max_tokens` (LangChain's OpenAI client sends it as `max_output_tokens` on /v1/responses) with every agent turn, so such a call
+stops at `finish_reason="length"` once the cap is spent. vLLM's /v1/responses shortens an oversized cap instead of refusing it, so the
+retry below only fires on servers that refuse. Not capped: compaction's summary call, which calls the model
 directly, outside every `wrap_model_call` middleware.
 """
 
