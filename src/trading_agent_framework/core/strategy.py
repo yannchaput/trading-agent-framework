@@ -48,7 +48,14 @@ from trading_agent_framework.utils.errors import (
     OrderValidationError,
     RegimeDataError,
 )
-from trading_agent_framework.utils.helpers import BUY_BUFFER, in_market_fall
+from trading_agent_framework.utils.helpers import (
+    BUY_BUFFER,
+    FALL_CALM_SESSIONS,
+    FALL_RATIO_CALM,
+    FALL_RATIO_ENTER,
+    FALL_VIXY_ENTER,
+    market_fall_state,
+)
 from trading_agent_framework.utils.log import ColorLogger, setup_strategy_logging
 
 if TYPE_CHECKING:
@@ -401,7 +408,7 @@ class Strategy:
             reading = classify_regime(series.spy, series.vix, series.vix3m, params)
             # VIXY is optional: a non-positive close counts as missing and must not stop the regime (VIX and VIX3M stay strict)
             vixy = tuple(v if v > 0 else math.nan for v in series.vixy) if series.vixy else (math.nan,) * len(series)
-            market_fall = in_market_fall(series.vix, series.vix3m, vixy) if reading else None
+            market_fall, calm_sessions, fall_started = market_fall_state(series.vix, series.vix3m, vixy) if reading else (None, 0, False)
         except (RegimeDataError, ValueError) as exc:
             self.log_warning(f"Market regime not refreshed (still {self.regime}): {exc}")
             return
@@ -422,10 +429,19 @@ class Strategy:
             f"VIX {reading.vix:.2f} vs VIX3M {reading.vix3m:.2f}, "
             f"VIX {reading.vix / reading.vix_median:.2f}x its {params.vix_median_window}-day median{episode}"
         )
-        # Fall detection: VIX/VIX3M inverted or VIXY jumped up (VIXY is optional, so a missing close does not stop the regime)
+        # Fall detection: VIX/VIX3M inverted or VIXY jumped up (VIXY is optional, so a missing close does not stop the regime).
+        # The entry readings decide only out of a fall (or on the session that started it); in a fall only the exit counts.
+        ratio = reading.vix / reading.vix3m
         vixy_change = vixy[-1] / vixy[-6] - 1 if len(vixy) > 5 else math.nan
-        vixy_text = "" if math.isnan(vixy_change) else f", VIXY {vixy_change:+.1%} over 5 sessions"
-        message = f"Market fall warning {'ON' if self.market_fall else 'OFF'} (VIX/VIX3M {reading.vix / reading.vix3m:.2f}{vixy_text})"
+        vixy_text = "" if math.isnan(vixy_change) else f", VIXY {vixy_change:+.1%} over 5 sessions (>= {FALL_VIXY_ENTER:+.0%})"
+        entry = f" | Entry condition: VIX/VIX3M {ratio:.2f} (>= {FALL_RATIO_ENTER:.2f}){vixy_text}"
+        calm = f"calm session {calm_sessions}/{FALL_CALM_SESSIONS}"
+        if not market_fall:
+            message = f"Market fall warning OFF{entry}"
+        elif fall_started:
+            message = f"Market fall warning ON{entry} | Exit condition: VIX/VIX3M < {FALL_RATIO_CALM:.2f}, {calm}"
+        else:
+            message = f"Market fall warning ON | Exit condition: VIX/VIX3M {ratio:.2f} (< {FALL_RATIO_CALM:.2f}), {calm}"
         # ON is a warning so a run's log shows when the strategy is in defensive mode
         (self.log_warning if self.market_fall else self.log_info)(message)
         self.add_line(REGIME_LINE, reading.regime, color="#d1d4dc", plot_name=REGIME_LINE)

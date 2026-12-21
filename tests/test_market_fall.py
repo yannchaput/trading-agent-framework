@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from trading_agent_framework.utils.helpers import in_market_fall
+from trading_agent_framework.utils.helpers import in_market_fall, market_fall_state
 
 CALM = 0.80  # VIX / VIX3M well under the 0.90 calm line
 FLAT = 10.0  # a flat VIXY close
@@ -102,3 +102,25 @@ def test_a_non_positive_close_is_rejected_with_a_clear_error(series: str, bad: f
 
 def test_nan_closes_are_missing_data_not_an_error() -> None:
     assert in_market_fall([math.nan] * 7, [25.0] * 7, [math.nan] * 7) is False
+
+
+def state(ratios: list[float], vixy: list[float] | None = None) -> tuple[bool, int, bool]:
+    """`market_fall_state` on VIX / VIX3M ratios, like `fall`."""
+    return market_fall_state([r * 100 for r in ratios], [100.0] * len(ratios), vixy if vixy is not None else [FLAT] * len(ratios))
+
+
+def test_the_state_counts_the_calm_sessions_of_an_ongoing_fall() -> None:
+    stressed = [CALM] * 6 + [1.0]
+    assert state(stressed + [CALM]) == (True, 1, False)
+    assert state(stressed + [CALM] * 2) == (True, 2, False)
+    assert state(stressed + [CALM, 0.92]) == (True, 0, False)  # an in-between session resets the count
+
+
+def test_the_state_flags_a_fall_that_started_on_the_last_session() -> None:
+    assert state([CALM] * 6 + [1.0]) == (True, 0, True)
+    assert state([CALM] * 6 + [1.0, 1.0]) == (True, 0, False)  # still stressed, but the fall started a session earlier
+
+
+def test_the_state_out_of_a_fall_has_no_calm_count() -> None:
+    assert state([CALM] * 10) == (False, 0, False)
+    assert state([CALM] * 6 + [1.0] + [CALM] * 3) == (False, 0, False)  # the fall just ended
