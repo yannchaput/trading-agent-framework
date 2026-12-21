@@ -98,7 +98,8 @@ class BullBearParams:
     max_output_tokens: int | None = 36864
     # The judge's own cap (researcher, bull and bear keep max_output_tokens); None: NO cap for the judge, not max_output_tokens.
     # Window check: the judge's prompt peaked at 17.4k tokens in the 10-25 run and 20.5k in the 10-23 run, so 20k + 45,056 is
-    # about 65k of the 81,920 window (a prompt plus the cap above the window makes output_cap's fallback send the call uncapped).
+    # about 65k of Qwen4's 98,304 window, leaving ~33k for the past turns' reasoning sent back on /v1/responses (a prompt plus
+    # the cap above the window makes output_cap's fallback send the call uncapped).
     judge_max_output_tokens: int | None = 45056
     rebalance_time: str = "12:00"  # market time (ET) of the weekly review
     rebalance_weekday: int = 1  # 0 = Monday ... 4 = Friday; 1 = Tuesday, as cross_momentum

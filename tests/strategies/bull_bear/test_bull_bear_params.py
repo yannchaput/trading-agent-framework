@@ -27,7 +27,7 @@ def test_the_defaults_are_the_specs_and_valid() -> None:
     assert (params.reason_max_chars, params.reason_hard_max_chars) == (400, 550)
     assert params.agent_temperature is None  # the model's own default sampling (Qwen4: temperature 1.0, top_p 0.95, top_k 20)
     assert params.max_output_tokens == 36864  # the thinking budget plus 8,192 for the submission
-    assert params.judge_max_output_tokens == 45056  # the judge's own cap: its budget plus 8,192; ~20k prompt + 45,056 fits the 81,920 window
+    assert params.judge_max_output_tokens == 45056  # the judge's own cap: its budget plus 8,192; ~20k prompt + 45,056 fits Qwen4's 98,304 window
     assert params.thinking_token_budget == 28672  # a safety net set high on purpose: a healthy turn never reaches it
     assert params.judge_thinking_token_budget == 36864  # the judge's own budget
     assert params.max_output_tokens - params.thinking_token_budget == 8192  # room after a cut for the submission
