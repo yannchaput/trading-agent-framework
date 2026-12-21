@@ -99,7 +99,12 @@ def parse_insufficient_buying_power(error: Exception) -> float | None:
 
 
 def in_market_fall(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[float]) -> bool:
-    """Whether the market is in a fall (defensive posture) at the next open, by the "VIX alone" rule.
+    """Whether the market is in a fall at the next open: `market_fall_state`'s first value (the rule is described there)."""
+    return market_fall_state(vix, vix3m, vixy)[0]
+
+
+def market_fall_state(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[float]) -> tuple[bool, int, bool]:
+    """The market fall state (defensive posture) at the next open, by the "VIX alone" rule, with its calm count.
 
     This indicator does not provide the direction of trading within the day: only the trend on an extended time window.
     It can not be used for intraday trading.
@@ -122,8 +127,10 @@ def in_market_fall(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[
             VIXY leg for that session; the ratio rule still applies.
 
     Returns:
-        True when the market is in a fall, to be acted on at the next open. The caller must pass only closes that are
-        known when it decides: a close from the session being traded would be look-ahead.
+        `(in_fall, calm_sessions, started)`: `in_fall` is True when the market is in a fall, to be acted on at the next
+        open; `calm_sessions` is the current calm streak toward the FALL_CALM_SESSIONS that end it (0 out of a fall);
+        `started` is True when the fall began on the last session. The caller must pass only closes that are known when
+        it decides: a close from the session being traded would be look-ahead.
 
     Raises:
         ValueError: If a series is empty, the three series differ in length (a silent misalignment would read the
@@ -131,13 +138,13 @@ def in_market_fall(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[
     """
     n = len(vix)
     if n == 0:
-        raise ValueError("in_market_fall needs at least one session of closes")
+        raise ValueError("market_fall_state needs at least one session of closes")
     if len(vix3m) != n or len(vixy) != n:
         raise ValueError("vix, vix3m and vixy must have the same length")
     if any(close <= 0 for series in (vix, vix3m, vixy) for close in series):
         raise ValueError("closes must be positive (NaN is read as missing)")
     # Replay every session in order: the state (in a fall or not, and the calm streak) carries from one day to the next.
-    in_fall, calm_sessions = False, 0
+    in_fall, calm_sessions, started = False, 0, False
     for i in range(n):
         # Stress ratio for this session: VIX relative to the 3-month VIX (above 1 means short-term fear is high).
         ratio = vix[i] / vix3m[i]
@@ -147,10 +154,12 @@ def in_market_fall(vix: Sequence[float], vix3m: Sequence[float], vixy: Sequence[
             # Step 1 (out of a fall): a fall starts on trigger 1 (ratio >= 0.95) or trigger 2. The calm count restarts
             # at 0, so this session is not counted toward the 3 calm sessions that end the fall.
             in_fall, calm_sessions = ratio >= FALL_RATIO_ENTER or vixy_rise >= FALL_VIXY_ENTER, 0
+            started = in_fall
         else:
             # Step 2 (in a fall): a calm session (ratio below 0.90) adds 1 to the streak. Any other session resets it to 0,
             # so a session between 0.90 and 0.95 keeps the fall going and restarts the count.
             calm_sessions = calm_sessions + 1 if ratio < FALL_RATIO_CALM else 0
             # Step 3: the fall ends once the streak reaches FALL_CALM_SESSIONS (3) consecutive calm sessions.
-            in_fall = calm_sessions < FALL_CALM_SESSIONS
-    return in_fall
+            in_fall, started = calm_sessions < FALL_CALM_SESSIONS, False
+            calm_sessions = calm_sessions if in_fall else 0
+    return in_fall, calm_sessions, started

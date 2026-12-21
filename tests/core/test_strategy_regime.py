@@ -170,6 +170,33 @@ def test_the_vixy_change_is_logged(caplog: pytest.LogCaptureFixture) -> None:
     assert "VIXY +12.5% over 5 sessions" in caplog.text
 
 
+def _fall_message(caplog: pytest.LogCaptureFixture, series: RegimeSeries) -> str:
+    strategy, _, _, _ = _strategy(series)
+    with caplog.at_level(logging.INFO):
+        strategy._refresh_regime()
+    message = next(r.getMessage() for r in caplog.records if "Market fall warning" in r.getMessage())
+    return message[message.index("Market fall warning") :].removesuffix("\x1b[0m")  # drop the logger's ANSI colour codes
+
+
+def test_an_off_warning_logs_the_entry_readings_against_their_thresholds(caplog: pytest.LogCaptureFixture) -> None:
+    vixy = [20.0] * (ROWS - 1) + [19.0]
+    message = _fall_message(caplog, _series(CALM_SPY, vixy=vixy))
+    assert message == "Market fall warning OFF | Entry condition: VIX/VIX3M 0.83 (>= 0.95), VIXY -5.0% over 5 sessions (>= +10%)"
+
+
+def test_a_fall_started_on_the_last_session_logs_entry_and_exit(caplog: pytest.LogCaptureFixture) -> None:
+    vixy = [20.0] * (ROWS - 1) + [22.5]
+    message = _fall_message(caplog, _series(CALM_SPY, vixy=vixy))
+    assert message == "Market fall warning ON | Entry condition: VIX/VIX3M 0.83 (>= 0.95), VIXY +12.5% over 5 sessions (>= +10%) | Exit condition: VIX/VIX3M < 0.90, calm session 0/3"
+
+
+def test_an_ongoing_fall_logs_only_the_exit_condition_and_the_calm_count(caplog: pytest.LogCaptureFixture) -> None:
+    base = _series(CALM_SPY)
+    vix = (15.0,) * (ROWS - 3) + (30.0, 14.0, 15.48)  # stressed, then two calm sessions (0.78 and 0.86)
+    message = _fall_message(caplog, RegimeSeries(base.sessions, base.spy, vix, base.vix3m, ()))
+    assert message == "Market fall warning ON | Exit condition: VIX/VIX3M 0.86 (< 0.90), calm session 2/3"
+
+
 def test_a_data_failure_keeps_the_previous_flag_and_reading() -> None:
     strategy, source, _, _ = _strategy(BEAR)
     strategy._refresh_regime()
