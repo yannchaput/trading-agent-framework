@@ -67,3 +67,8 @@ def test_only_the_disagreement_agent_is_told_to_submit_a_basket():
     for name in ANALYSTS:
         assert "submit_basket" not in SYSTEM_PROMPTS[name] and "submit_basket" not in TASK_PROMPTS[name]
     assert all("submit_order" not in text for text in (*SYSTEM_PROMPTS.values(), *TASK_PROMPTS.values()))
+
+
+def test_every_prompt_explains_the_trends_and_only_the_disagreement_one_the_holdings():
+    assert all("`trends`" in text for text in SYSTEM_PROMPTS.values())
+    assert [name for name, text in SYSTEM_PROMPTS.items() if "holdings" in text] == [DISAGREEMENT]

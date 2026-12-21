@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
+from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, make_bars_frame
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.results import AgentRunResult
@@ -18,12 +19,15 @@ from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import PositionSide
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import AgentError, ConfigurationError
+from trading_agent_framework.utils.errors import AgentError, BrokerError, ConfigurationError
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.ray_dalio.prompts import ANALYSTS, CONTEXT, DISAGREEMENT, SYSTEM_PROMPTS, TASK_PROMPTS, UNIVERSE
 
 _NAMES = (*ANALYSTS, DISAGREEMENT)
 _TOOLS = ("get_fred_snapshot", "get_fred_latest", "get_fred_series", "search_news", "get_account_balance", "get_positions", "get_last_price", "submit_basket")
+
+
+_RISING = "above its 200-day average, up over 3 months"
 
 
 class _FakeHandle:
@@ -72,6 +76,7 @@ def _strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, news: bool = T
     broker.positions = [Position(strategy_name="ray_dalio", asset=Asset(symbol), quantity=Decimal(shares), side=PositionSide.LONG) for symbol, shares in (held or {}).items()]
     invested = sum(shares * 50 for shares in (held or {}).values())
     broker.account = AccountBalances(cash=Decimal(10_000 - invested), portfolio_value=Decimal(10_000), buying_power=Decimal(1_000_000))
+    broker.bar_frames["SPY"] = make_bars_frame(range(1, 251), start=et(2025, 1, 1))  # the only ETF with a price history
     strategy = RayDalioStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path)
     agents = _FakeAgents()
     strategy._agents = cast(AgentManager, agents)
@@ -118,6 +123,14 @@ def test_only_the_disagreement_agent_can_submit_a_basket(tmp_path: Path, monkeyp
     assert not any("submit_order" in agent_tools for agent_tools in tools.values())
 
 
+def test_the_analysts_cannot_read_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    tools = _tools(agents)
+
+    assert [name for name in _NAMES if {"get_positions", "get_account_balance"} & set(tools[name])] == [DISAGREEMENT]
+
+
 def test_each_agent_gets_its_own_news_and_macro_tool_instances(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
@@ -144,14 +157,55 @@ def test_an_iteration_runs_analysts_then_disagreement(tmp_path: Path, monkeypatc
 
     strategy.on_trading_iteration()
 
-    base = {"date": "2026-09-14", **CONTEXT}
+    trends = {symbol: "no price history" for symbol in UNIVERSE if symbol != "SHV"} | {"SPY": _RISING}
+    base = {"date": "2026-09-14", **CONTEXT, "trends": trends}
     views = {"growth": "growth_agent view", "inflation": "inflation_agent view", "liquidity": "debt_liquidity_agent view"}
     for name in _NAMES:
         assert len(agents[name].runs) == 1 and agents[name].runs[0][0] == TASK_PROMPTS[name]
     for name in ANALYSTS:
         assert agents[name].runs[0][1] == base
-    assert agents[DISAGREEMENT].runs[0][1] == {**base, **views}
+    assert agents[DISAGREEMENT].runs[0][1] == {**base, "holdings": {}, **views}
     assert agents.order[-1] == DISAGREEMENT and set(agents.order[:3]) == set(ANALYSTS)
+
+
+def test_todays_partial_bar_does_not_change_the_trend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    frame = make_bars_frame([*range(1, 251), 1], start=et(2026, 9, 14) - timedelta(days=250))  # the last bar is dated today and crashed
+    cast(FakeBroker, strategy.broker).bar_frames["SPY"] = frame
+    strategy.initialize()
+
+    strategy.on_trading_iteration()
+
+    assert agents["growth_agent"].runs[0][1]["trends"]["SPY"] == _RISING
+
+
+def test_a_failed_price_fetch_costs_only_that_label(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    cast(FakeBroker, strategy.broker).bar_frames["GLD"] = make_bars_frame(range(1, 251), start=et(2025, 1, 1))
+    fetch = strategy.get_historical_prices
+
+    def failing_for_spy(symbol: str, *args: Any) -> Any:
+        if symbol == "SPY":
+            raise BrokerError("no data")
+        return fetch(symbol, *args)
+
+    monkeypatch.setattr(strategy, "get_historical_prices", failing_for_spy)
+    strategy.initialize()
+
+    strategy.on_trading_iteration()
+
+    trends = agents[DISAGREEMENT].runs[0][1]["trends"]
+    assert trends["SPY"] == "no price history" and trends["GLD"] == _RISING
+
+
+def test_only_the_disagreement_agent_sees_the_holdings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TLT": 40})  # 2,000 of 10,000
+    strategy.initialize()
+
+    strategy.on_trading_iteration()
+
+    assert agents[DISAGREEMENT].runs[0][1]["holdings"] == {"TLT": 0.2}
+    assert all("holdings" not in agents[name].runs[0][1] for name in ANALYSTS)
 
 
 def test_an_analyst_error_stops_the_iteration_before_any_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

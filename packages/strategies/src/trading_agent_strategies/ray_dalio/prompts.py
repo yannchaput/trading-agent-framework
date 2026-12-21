@@ -55,7 +55,10 @@ _BASKET_RULE = (  # the basket is traded by code, not by an agent (see basket.py
     "every holding you leave out is sold, and whatever the weights leave unallocated is parked in SHV. "
     "If submit_basket returns an error, fix the basket and call it again."
 )
-_ANALYST_RULES = "Be direct and expose weak assumptions. " + DATA_USAGE_RULE + " " + DIVERSIFICATION_RULE
+_TREND_RULE = "`trends` gives each ETF's price trend, computed from completed sessions; weigh it with the macro evidence."
+_HOLDINGS_RULE = "`holdings` is the current portfolio as fractions, without SHV; change a position when the evidence changed, and say what changed."
+_ANALYST_RULES = " ".join(("Be direct and expose weak assumptions.", DATA_USAGE_RULE, DIVERSIFICATION_RULE, _TREND_RULE))
+_DISAGREEMENT_RULES = " ".join((_BASKET_RULE, _HOLDINGS_RULE, DATA_USAGE_RULE, DIVERSIFICATION_RULE, _TREND_RULE))
 
 SYSTEM_PROMPTS = {
     "growth_agent": ("Argue which ETFs win if growth improves. Inspect FRED growth, liquidity, and rates context and relevant news before answering. " + _ANALYST_RULES),
@@ -69,7 +72,7 @@ SYSTEM_PROMPTS = {
     "thoughtful_disagreement": (
         "Challenge all views with thoughtful disagreement. Identify the best diversified basket after stress testing. "
         "Check whether the upstream agents actually used FRED and news evidence. Do not re-call tools unless upstream "
-        "evidence is entirely absent; if you must, make only one short FRED call and one search_news call with limit <= 5. " + _BASKET_RULE + " " + DATA_USAGE_RULE + " " + DIVERSIFICATION_RULE
+        "evidence is entirely absent; if you must, make only one short FRED call and one search_news call with limit <= 5. " + _DISAGREEMENT_RULES
     ),
 }
 
