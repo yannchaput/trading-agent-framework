@@ -22,7 +22,7 @@
 
 ## Testing
 
-- [ ] `uv sync --extra dashboard` run
+- [ ] `uv sync --all-packages --extra dashboard` run
 - [ ] `uv run ruff check` passes
 - [ ] `uv run ruff format --check` passes
 - [ ] `uv run pytest --cov` passes, coverage >= 80%
