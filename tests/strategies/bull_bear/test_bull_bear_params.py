@@ -22,7 +22,10 @@ def test_the_defaults_are_the_specs_and_valid() -> None:
     assert params.research_news is True
     assert params.research_tool_budget == 7  # counts only search_news: the statements and submit_note are exempt
     assert params.max_agent_steps == 60  # the worst normal run, a researcher using its 7 searches, both statements and its submit, needs a limit of 35; each rejected resubmission adds 3
-    assert (params.note_max_chars, params.note_hard_max_chars) == (500, 800)  # the researcher is asked for 500, a note up to 800 is kept
+    assert (params.note_max_chars, params.note_hard_max_chars) == (600, 900)  # the researcher is asked for 600, a note up to 900 is kept
+    assert (params.argument_max_chars, params.argument_hard_max_chars) == (400, 550)
+    assert (params.reason_max_chars, params.reason_hard_max_chars) == (400, 550)
+    assert params.agent_temperature is None  # the model's own default sampling (Qwen4: temperature 1.0, top_p 0.95, top_k 20)
     assert params.max_output_tokens == 36864  # the thinking budget plus 8,192 for the submission
     assert params.judge_max_output_tokens == 45056  # the judge's own cap: its budget plus 8,192; ~20k prompt + 45,056 fits the 81,920 window
     assert params.thinking_token_budget == 28672  # a safety net set high on purpose: a healthy turn never reaches it

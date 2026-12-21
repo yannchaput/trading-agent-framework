@@ -163,7 +163,7 @@ def test_the_length_gate_settings_are_recorded_in_settings_json(tmp_path: Path) 
     strategy, _ = _strategy(tmp_path)
 
     parameters = strategy.parameters
-    assert (parameters["argument_hard_max_chars"], parameters["reason_hard_max_chars"], parameters["max_submit_attempts"]) == (450, 450, 3)
+    assert (parameters["argument_hard_max_chars"], parameters["reason_hard_max_chars"], parameters["max_submit_attempts"]) == (550, 550, 3)
 
 
 def test_a_judge_budget_of_none_means_no_budget_not_the_shared_one(tmp_path: Path) -> None:
