@@ -101,6 +101,10 @@ def test_the_env_window_reaches_a_resolved_chat_model() -> None:
     assert chat_model.profile["max_input_tokens"] == 32768
 
 
+def test_a_resolved_chat_model_uses_the_responses_api() -> None:
+    assert _manager()._resolve_model(None, None).use_responses_api is True
+
+
 def test_without_an_env_window_a_resolved_chat_model_keeps_its_own_profile() -> None:
     chat_model = _manager()._resolve_model(None, None)
 

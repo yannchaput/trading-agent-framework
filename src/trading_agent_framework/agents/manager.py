@@ -699,6 +699,7 @@ class AgentManager:
                 timeout=timeout_seconds,
                 temperature=temperature,
                 profile=profile,
+                use_responses_api=True,  # /v1/responses: langchain sends each turn's reasoning item back
             )
         except Exception as exc:
             raise AgentError(f"could not build chat model {model_id!r}: {exc}") from exc

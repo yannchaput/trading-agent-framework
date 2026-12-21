@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolCall
 from pydantic import SecretStr
-from tests.fakes import RecordingToolCallingChatModel
+from tests.fakes import RecordingToolCallingChatModel, responses_reply
 
 from trading_agent_framework.agents.config import LLMCredentials, ReasoningEffort
 from trading_agent_framework.agents.manager import AgentManager
@@ -170,16 +170,39 @@ def test_the_telemetry_summary_shows_no_effort_after_a_refusal(monkeypatch: pyte
     assert manager.telemetry_summary()["a"]["reasoning_effort"] is None
 
 
-def test_a_real_chat_openai_puts_reasoning_effort_at_the_top_level_of_the_chat_completions_payload() -> None:
+def test_a_real_chat_openai_sends_reasoning_effort_as_a_reasoning_object() -> None:
     """The fakes only prove `model_settings` reaches `_generate`; this proves what ChatOpenAI then puts on the wire."""
     from langchain_openai import ChatOpenAI
 
-    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"))
+    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"), use_responses_api=True)
     # `create_agent` binds `model_settings` to the model, which hands them to `_generate` as kwargs.
     bound = chat.bind(reasoning_effort="xhigh")
 
     payload = chat._get_request_payload([HumanMessage("hi")], **bound.kwargs)
 
-    assert payload["reasoning_effort"] == "xhigh"
-    assert "reasoning" not in payload
-    assert chat._use_responses_api(payload) is False  # the Responses API path is the one that rewrites it into `reasoning={"effort": ...}`
+    assert payload["reasoning"] == {"effort": "xhigh"}
+    assert "reasoning_effort" not in payload
+
+
+def test_a_real_chat_openai_renames_the_output_cap_for_the_responses_api() -> None:
+    from langchain_openai import ChatOpenAI
+
+    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"), use_responses_api=True)
+
+    payload = chat._get_request_payload([HumanMessage("hi")], **chat.bind(max_tokens=5).kwargs)
+
+    assert payload["max_output_tokens"] == 5
+    assert "max_tokens" not in payload
+    assert "max_completion_tokens" not in payload
+
+
+def test_a_real_chat_openai_sends_the_reasoning_of_a_past_turn_back() -> None:
+    from langchain_openai import ChatOpenAI
+
+    chat = ChatOpenAI(model="qwen3-8b", base_url="http://localhost:1/v1", api_key=SecretStr("k"), use_responses_api=True)
+    past = responses_reply("hello", reasoning="think hard")
+
+    payload = chat._get_request_payload([HumanMessage("hi"), past, HumanMessage("and then?")])
+
+    sent = [item for item in payload["input"] if item.get("type") == "reasoning"]
+    assert [item["content"] for item in sent] == [[{"type": "reasoning_text", "text": "think hard"}]]
