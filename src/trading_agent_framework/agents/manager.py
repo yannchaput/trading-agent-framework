@@ -298,14 +298,16 @@ class AgentManager:
             if ai_message is None or ai_message.tool_calls:
                 return response
             valid_names = {tool.name for tool in request.tools if hasattr(tool, "name")}
-            parsed = _parse_pseudo_tool_call(ai_message.content, valid_names)
+            parsed = _parse_pseudo_tool_call(ai_message.text, valid_names)
             if parsed is None and glm_format:
-                parsed = _parse_glm_tool_call(ai_message.content, valid_names)
+                parsed = _parse_glm_tool_call(ai_message.text, valid_names)
             if parsed is None:
                 return response
             name, arguments = parsed
             logger.log_warning(f"model wrote a {name!r} call as plain text instead of a real tool call; repairing it so it actually runs: {arguments}")
-            repaired = AIMessage(content="", tool_calls=[make_tool_call(name=name, args=arguments, id=uuid.uuid4().hex)])
+            # Responses mode: keep the turn's reasoning block, or it would not be sent back to the server.
+            reasoning = [block for block in ai_message.content if isinstance(block, dict) and block.get("type") == "reasoning"] if isinstance(ai_message.content, list) else ""
+            repaired = AIMessage(content=reasoning, tool_calls=[make_tool_call(name=name, args=arguments, id=uuid.uuid4().hex)])
             return ModelResponse(result=[repaired], structured_response=response.structured_response)
 
         return repair_pseudo_tool_call

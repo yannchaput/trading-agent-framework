@@ -17,7 +17,7 @@ import logging
 
 import pytest
 from langchain_core.messages import AIMessage, ToolCall
-from tests.fakes import FakeToolCallingChatModel
+from tests.fakes import FakeToolCallingChatModel, responses_reply
 
 from trading_agent_framework.agents.config import LLMCredentials
 from trading_agent_framework.agents.manager import AgentManager, _is_glm_model, _parse_glm_tool_call
@@ -264,3 +264,33 @@ def test_a_glm_model_still_gets_the_json_repair() -> None:
     handle.run("decide")
 
     assert _recorded == ["KEEP"]
+
+
+_PSEUDO_CALL = '{"name": "remember_decision", "arguments": {"text": "KEEP risk_on"}}'
+
+
+def test_a_pseudo_tool_call_in_a_responses_text_block_is_repaired_and_runs() -> None:
+    handle = _manager().create(
+        name="trader",
+        system_prompt="x",
+        tools=[remember_decision],
+        model=_fake_model([responses_reply(_PSEUDO_CALL, reasoning="plan"), AIMessage(content="Recorded.")]),
+    )
+
+    handle.run("go")
+
+    assert _recorded == ["KEEP risk_on"]
+
+
+def test_the_repaired_turn_keeps_its_reasoning_block_so_it_is_sent_back() -> None:
+    handle = _manager().create(
+        name="trader",
+        system_prompt="x",
+        tools=[remember_decision],
+        model=_fake_model([responses_reply(_PSEUDO_CALL, reasoning="plan"), AIMessage(content="Recorded.")]),
+    )
+
+    messages = handle._agent.invoke({"messages": [("user", "go")]})["messages"]
+
+    repaired = next(m for m in messages if isinstance(m, AIMessage) and m.tool_calls)
+    assert repaired.content == [{"type": "reasoning", "id": "rs_1", "summary": [], "content": [{"type": "reasoning_text", "text": "plan"}]}]
