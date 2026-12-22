@@ -3,20 +3,24 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from alpaca.data.enums import Adjustment, DataFeed
-from tests.fakes import ET, et, weekday_sessions
+from alpaca.data.enums import Adjustment, CorporateActionsType, DataFeed
+from alpaca.data.models.corporate_actions import CorporateActionsSet
+from tests.fakes import ET, FakeCorporateActionsClient, et, weekday_sessions
 
 from trading_agent_framework.brokers.alpaca.market_data import (
     MAX_NEWS_LIMIT,
     MAX_SYMBOLS_PER_REQUEST,
+    EndedSymbol,
     bars_feed,
     bars_start,
     build_bars_request,
+    build_ended_request,
     build_latest_quote_request,
     build_latest_trade_request,
     build_news_request,
     calendar_lookback_start,
     chunk_assets,
+    parse_ended,
     parse_timestep,
     sessions_needed,
 )
@@ -192,3 +196,51 @@ def test_build_news_request_without_a_sort_leaves_the_field_unset() -> None:
 def test_build_news_request_rejects_an_unknown_sort() -> None:
     with pytest.raises(ValueError, match="sort"):
         build_news_request(["AAPL"], start=None, end=_END, limit=5, include_content=False, sort="newest")
+
+
+def test_bars_request_defaults_are_unchanged() -> None:
+    request = build_bars_request([Asset("AAPL")], "day", datetime(2024, 1, 2, tzinfo=UTC), datetime(2024, 1, 3, tzinfo=UTC))
+
+    assert request.adjustment is Adjustment.ALL
+    assert request.asof is None
+
+
+def test_bars_request_raw_as_of_a_date() -> None:
+    request = build_bars_request([Asset("BIG")], "day", datetime(2024, 1, 2, tzinfo=UTC), datetime(2024, 1, 3, tzinfo=UTC), feed="sip", adjustment="raw", asof=date(2022, 12, 7))
+
+    assert request.adjustment is Adjustment.RAW
+    assert request.asof == "2022-12-07"
+
+
+def test_ended_request_asks_only_for_endings() -> None:
+    request = build_ended_request(date(2024, 1, 1), date(2024, 1, 31), ["BRK-B"])
+
+    assert set(request.types or []) == {
+        CorporateActionsType.CASH_MERGER,
+        CorporateActionsType.STOCK_MERGER,
+        CorporateActionsType.STOCK_AND_CASH_MERGER,
+        CorporateActionsType.WORTHLESS_REMOVAL,
+        CorporateActionsType.NAME_CHANGE,
+    }
+    assert request.symbols == ["BRK.B"]
+    assert (request.start, request.end, request.limit) == (date(2024, 1, 1), date(2024, 1, 31), None)
+
+
+def test_parse_ended() -> None:
+    client = FakeCorporateActionsClient()
+    client.add_merger("ATVI", date(2023, 10, 13))
+    client.add_worthless("SIVBQ", date(2024, 11, 8))
+    for old, new in [("BIG", "BIGGQ"), ("SAVE", "SAVEQ"), ("FB", "META")]:
+        client.add_rename(old, new, date(2024, 9, 10))
+    response = client.get_corporate_actions(build_ended_request(date(2023, 1, 1), date(2024, 12, 31)))
+
+    assert parse_ended(response) == [
+        EndedSymbol("ATVI", date(2023, 10, 13), "merger"),
+        EndedSymbol("SIVBQ", date(2024, 11, 8), "worthless"),
+        EndedSymbol("BIG", date(2024, 9, 10), "bankrupt_rename"),
+        EndedSymbol("SAVE", date(2024, 9, 10), "bankrupt_rename"),
+    ]
+
+
+def test_parse_ended_without_any_action_is_empty() -> None:
+    assert parse_ended(CorporateActionsSet({})) == []

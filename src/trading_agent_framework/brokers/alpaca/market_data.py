@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol, cast
 from zoneinfo import ZoneInfo
 
 import pandas as pd
-from alpaca.data.enums import Adjustment, DataFeed
+from alpaca.data.enums import Adjustment, CorporateActionsType, DataFeed
 from alpaca.data.requests import (
+    CorporateActionsRequest,
     NewsRequest,
     StockBarsRequest,
     StockLatestQuoteRequest,
@@ -24,7 +26,7 @@ from alpaca.data.requests import (
 from alpaca.data.timeframe import TimeFrame
 
 from trading_agent_framework.brokers.alpaca.orders import _field, _to_decimal
-from trading_agent_framework.brokers.alpaca.symbols import to_alpaca_symbol
+from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol, to_alpaca_symbol
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.entities.quote import Quote
@@ -35,6 +37,7 @@ if TYPE_CHECKING:
     from alpaca.data.models import BarSet
     from alpaca.data.models import Quote as AlpacaQuote
     from alpaca.data.models import Trade as AlpacaTrade
+    from alpaca.data.models.corporate_actions import CorporateActionsSet
     from alpaca.data.models.news import NewsSet
 
 MARKET_TZ = ZoneInfo("America/New_York")
@@ -74,6 +77,14 @@ class AlpacaNewsClient(Protocol):
 
     def get_news(self, request_params: NewsRequest) -> NewsSet:
         """Fetch news articles for the request."""
+        ...
+
+
+class AlpacaCorporateActionsClient(Protocol):
+    """What this project calls on a `CorporateActionsClient` (or a test fake)."""
+
+    def get_corporate_actions(self, request_params: CorporateActionsRequest) -> CorporateActionsSet:
+        """Fetch the corporate actions for the request, every page."""
         ...
 
 
@@ -136,10 +147,16 @@ def _symbols(assets: Sequence[Asset]) -> list[str]:
 
 
 _FEEDS = {"iex": DataFeed.IEX, "sip": DataFeed.SIP}
+_ADJUSTMENTS = {"all": ADJUSTMENT, "raw": Adjustment.RAW}
 
 
-def build_bars_request(assets: Sequence[Asset], timestep: str, start: datetime, end: datetime, *, feed: str = "iex") -> StockBarsRequest:
-    """`feed` is `"iex"` (one exchange, real time) or `"sip"` (all exchanges, but never data under 15 minutes old)."""
+def build_bars_request(assets: Sequence[Asset], timestep: str, start: datetime, end: datetime, *, feed: str = "iex", adjustment: str = "all", asof: date | None = None) -> StockBarsRequest:
+    """A bars request for the assets.
+
+    `feed` is `"iex"` (one exchange, real time) or `"sip"` (all exchanges, but never data under 15 minutes old). `adjustment`
+    is `"all"` (splits and dividends) or `"raw"` (the prices paid then). `asof` reads each ticker as the company that used it
+    on that day: without it Alpaca answers for the company using it today.
+    """
     if feed not in _FEEDS:
         raise ValueError(f"unknown feed {feed!r}: expected one of {sorted(_FEEDS)}")
     return StockBarsRequest(
@@ -148,7 +165,26 @@ def build_bars_request(assets: Sequence[Asset], timestep: str, start: datetime, 
         start=start,
         end=end,
         feed=_FEEDS[feed],
-        adjustment=ADJUSTMENT,
+        adjustment=_ADJUSTMENTS[adjustment],
+        asof=asof.isoformat() if asof is not None else None,
+    )
+
+
+_MERGERS = {
+    "cash_mergers": CorporateActionsType.CASH_MERGER,
+    "stock_mergers": CorporateActionsType.STOCK_MERGER,
+    "stock_and_cash_mergers": CorporateActionsType.STOCK_AND_CASH_MERGER,
+}
+
+
+def build_ended_request(start: date, end: date, symbols: Sequence[str] | None = None) -> CorporateActionsRequest:
+    """The corporate actions in `[start, end]` that end a stock's listing, for `symbols` or for every stock."""
+    return CorporateActionsRequest(
+        symbols=[to_alpaca_symbol(symbol) for symbol in symbols] if symbols is not None else None,
+        types=[*_MERGERS.values(), CorporateActionsType.WORTHLESS_REMOVAL, CorporateActionsType.NAME_CHANGE],
+        start=start,
+        end=end,
+        limit=None,  # every page
     )
 
 
@@ -211,6 +247,37 @@ def parse_bars(
         df = df.iloc[-length:]
         if not df.empty:
             result[asset] = Bars(asset=asset, timestep=timestep, df=df)
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class EndedSymbol:
+    """A corporate action that ended a stock's listing.
+
+    Attributes:
+        symbol: The ticker that ended.
+        day: Alpaca's processing date.
+        kind: `merger`, `worthless` or `bankrupt_rename` (moved to an over-the-counter `...Q` ticker).
+    """
+
+    symbol: str
+    day: date
+    kind: str
+
+
+def parse_ended(response: object) -> list[EndedSymbol]:
+    """The listings ended by a corporate-actions response; an ordinary rename is left out."""
+    data = cast(Mapping[str, Sequence[object]], _field(response, "data") or {})
+
+    def ended(row: object, field: str, kind: str) -> EndedSymbol:
+        return EndedSymbol(from_alpaca_symbol(str(_field(row, field))), cast(date, _field(row, "process_date")), kind)
+
+    result = [ended(row, "acquiree_symbol", "merger") for name in _MERGERS for row in data.get(name, [])]
+    result += [ended(row, "symbol", "worthless") for row in data.get("worthless_removals", [])]
+    for row in data.get("name_changes", []):
+        new = str(_field(row, "new_symbol"))
+        if len(new) == 5 and new.endswith("Q") and new.startswith(str(_field(row, "old_symbol"))):
+            result.append(ended(row, "old_symbol", "bankrupt_rename"))
     return result
 
 

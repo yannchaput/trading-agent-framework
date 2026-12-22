@@ -19,6 +19,7 @@ from trading_agent_framework.config.env import AlpacaCredentials
 
 if TYPE_CHECKING:
     from alpaca.data.historical import StockHistoricalDataClient
+    from alpaca.data.historical.corporate_actions import CorporateActionsClient
     from alpaca.data.historical.news import NewsClient
     from alpaca.trading.client import TradingClient
     from alpaca.trading.stream import TradingStream
@@ -80,6 +81,13 @@ def build_stock_data_client(creds: AlpacaCredentials) -> StockHistoricalDataClie
     from alpaca.data.historical import StockHistoricalDataClient
 
     return _with_timeout(StockHistoricalDataClient(api_key=creds.api_key, secret_key=creds.api_secret))
+
+
+def build_corporate_actions_client(creds: AlpacaCredentials) -> CorporateActionsClient:
+    """Corporate actions come from the market-data endpoint, so they use the market-data credentials."""
+    from alpaca.data.historical.corporate_actions import CorporateActionsClient
+
+    return _with_timeout(CorporateActionsClient(api_key=creds.api_key, secret_key=creds.api_secret))
 
 
 def build_news_client(creds: AlpacaCredentials) -> NewsClient:

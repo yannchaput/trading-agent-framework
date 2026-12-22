@@ -29,7 +29,9 @@ import alpaca.trading.models as alpaca_models
 import ib_async
 import pandas as pd
 from alpaca.common.exceptions import APIError
+from alpaca.data.models.corporate_actions import CorporateActionsSet
 from alpaca.data.requests import (
+    CorporateActionsRequest,
     NewsRequest,
     StockBarsRequest,
     StockLatestQuoteRequest,
@@ -430,6 +432,39 @@ def make_alpaca_news_article(**overrides: object) -> dict[str, object]:
         "content": "",
     }
     return payload | overrides
+
+
+class FakeCorporateActionsClient:
+    """A stand-in for alpaca-py's `CorporateActionsClient`: answers real `CorporateActionsSet`s, filtered like Alpaca by date and symbol."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, dict[str, object]]] = []
+        self.requests: list[CorporateActionsRequest] = []
+        self.error: Exception | None = None
+
+    def _add(self, kind: str, day: date, **fields: object) -> None:
+        self.rows.append((kind, {"id": str(uuid4()), "process_date": day.isoformat(), **fields}))
+
+    def add_merger(self, symbol: str, day: date) -> None:
+        self._add("cash_mergers", day, acquiree_symbol=symbol, acquiree_cusip="1", rate=1.0, effective_date=day.isoformat())
+
+    def add_worthless(self, symbol: str, day: date) -> None:
+        self._add("worthless_removals", day, symbol=symbol, cusip="1")
+
+    def add_rename(self, old: str, new: str, day: date) -> None:
+        self._add("name_changes", day, old_symbol=old, old_cusip="1", new_symbol=new, new_cusip="2")
+
+    def get_corporate_actions(self, request_params: CorporateActionsRequest) -> CorporateActionsSet:
+        self.requests.append(request_params)
+        if self.error is not None:
+            raise self.error
+        assert request_params.start is not None and request_params.end is not None
+        found: dict[str, list[dict[str, object]]] = {}
+        for kind, row in self.rows:
+            symbols = {row.get(field) for field in ("symbol", "acquiree_symbol", "old_symbol", "new_symbol")}
+            if request_params.start.isoformat() <= str(row["process_date"]) <= request_params.end.isoformat() and (not request_params.symbols or symbols & set(request_params.symbols)):
+                found.setdefault(kind, []).append(row)
+        return CorporateActionsSet(found)
 
 
 class FakeNewsClient:
