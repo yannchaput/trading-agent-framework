@@ -28,7 +28,7 @@ Usage:
     uv run batch-universe --output-dir /custom/path
     uv run batch-universe --history --start 2023-01 --end 2024-12
   Without market caps (Diamonds):
-    uv run batch-universe --all-stocks --env-file env/.env.diamonds_in_the_rough.backtesting
+    uv run batch-universe --all-stocks
     uv run --no-sync --env-file env/.env.diamonds_in_the_rough.backtesting batch-universe --all-stocks --history --start 2022-06 --end 2026-12
 """
 
