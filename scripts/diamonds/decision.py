@@ -12,7 +12,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -133,18 +133,19 @@ def basket(
         min_dollars: Leave out stocks trading less per day.
 
     Returns:
-        Its value at each close, from 1, and the number of stocks per month.
+        Its value at each close, after the 1 it starts from, and the number of stocks per month.
     """
     months: dict[str, list[date]] = {}
     for day in window:
         months.setdefault(f"{day:%Y-%m}", []).append(day)
     starts = [days[0] for days in months.values()][1:]
     value, held, terms = 1.0, {}, {}  # dollars per company at the last open seen; price and volume to cost its sale
-    curve: dict[date, float] = {}
+    curve = {window[0] - timedelta(days=1): 1.0}  # what was paid, so the first session counts
     sizes: list[int] = []
     for (month, days), end in zip(months.items(), [*starts, None], strict=True):
         first = days[0]
-        past = {key: frame.iloc[max(0, at - YEAR - 1) : at] for key in members.get(month, ()) if (at := frames[key].index.searchsorted(first)) for frame in (frames[key],)}
+        listed = {key: frames[key] for key in members.get(month, ()) if key in frames}
+        past = {key: frame.iloc[max(0, at - YEAR - 1) : at] for key, frame in listed.items() if (at := frame.index.searchsorted(first))}
         newest = max((frame.index[-1] for frame in past.values()), default=None)
         rows = {key: pool_row(key, frame, params) for key, frame in past.items() if frame.index[-1] == newest and first in frames[key].index}
         chosen = {key: row for key, row in rows.items() if row is not None and row.dollars_per_day >= min_dollars}
@@ -171,10 +172,8 @@ def basket(
     return pd.Series(curve), sizes
 
 
-def figures(curve: pd.Series, start: float | None = None) -> Figures:
-    """Return, deepest fall and Sharpe ratio (252 sessions, no interest) of a value curve, from `start` when it moved before its first close."""
-    if start is not None:
-        curve = pd.concat([pd.Series([start]), curve])
+def figures(curve: pd.Series) -> Figures:
+    """Return, deepest fall and Sharpe ratio (252 sessions, no interest) of a value curve."""
     returns = curve.pct_change().dropna()
     spread = returns.std()
     return {"return": curve.iloc[-1] / curve.iloc[0] - 1, "drawdown": (curve / curve.cummax() - 1).min(), "sharpe": returns.mean() / spread * 252**0.5 if spread > 0 else 0.0}
@@ -261,15 +260,15 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
     share, mix = spy_mix(strategy, spy)
     run = {
         "strategy": figures(strategy),
-        "basket": figures(strict, 1.0),
+        "basket": figures(strict),
         "strategy_liquid": figures(strategy_liquid),
-        "basket_liquid": figures(strict_liquid, 1.0),
+        "basket_liquid": figures(strict_liquid),
         "mix": figures(mix),
     }
 
     print(f"\n=== {run_dir.name}: {days[0]} to {days[-1]}, {len(fills)} trades, basket of {np.mean(sizes):.0f} stocks")
     _show("Strict costs", pd.DataFrame(run | {"SPY": figures(spy)}).T.rename({"mix": f"SPY x {share:.2f} and cash"}))
-    _show("The backtest's own costs", pd.DataFrame({"strategy": figures(own), "basket": figures(cheap, 1.0)}).T)
+    _show("The backtest's own costs", pd.DataFrame({"strategy": figures(own), "basket": figures(cheap)}).T)
     curves = {"strategy": strategy, "basket": strict, "SPY": spy}
     _show("Per half-year, strict costs", by_half_year(curves))
     if known_until is not None:

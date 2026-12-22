@@ -87,6 +87,7 @@ def test_the_basket_buys_the_pool_at_each_months_first_open() -> None:
     both, sizes = decision.basket(frames, members, window, DiamondsParams(), lambda key: 0.0, cost=lambda price, dollars: 0.0)
     liquid, _ = decision.basket(frames, members, window, DiamondsParams(), lambda key: 0.0, cost=lambda price, dollars: 0.0, min_dollars=1e6)
 
+    assert both.iloc[0] == 1.0 and both.index[0] < window[0]  # what was paid, before the first close
     assert sizes == [2, 0]  # in October GOOD no longer rises: the basket is in cash
     assert both[date(2024, 9, 10)] == pytest.approx(1.0)
     assert both.iloc[-1] == pytest.approx(0.5)  # DEAD paid nothing
@@ -98,7 +99,9 @@ def test_the_basket_pays_for_what_it_changes() -> None:
     before = sum(day < date(2024, 9, 2) for day in days)
     frame = _frame(days, [100.0] * (before - 60) + [30 + i / 10 for i in range(60)] + [40.0] * (len(days) - before), 1e7)
 
-    curve, _ = decision.basket({"GOOD": frame}, {"2024-09": {"GOOD"}}, [day for day in days if day >= date(2024, 9, 2)], DiamondsParams(), lambda key: 1.0, cost=lambda price, dollars: 0.01)
+    curve, _ = decision.basket(
+        {"GOOD": frame}, {"2024-09": {"GOOD", "NO_BARS_YET"}}, [day for day in days if day >= date(2024, 9, 2)], DiamondsParams(), lambda key: 1.0, cost=lambda price, dollars: 0.01
+    )
 
     assert curve.iloc[-1] == pytest.approx(0.99)
 
@@ -117,8 +120,6 @@ def test_figures_of_a_curve() -> None:
     figures = decision.figures(pd.Series([100.0, 120, 90, 110]))
 
     assert (figures["return"], figures["drawdown"]) == (pytest.approx(0.10), pytest.approx(-0.25))
-
-    assert decision.figures(pd.Series([90.0, 110]), 100.0)["drawdown"] == pytest.approx(-0.10)
 
 
 def test_half_years_chain_from_one_to_the_next() -> None:
