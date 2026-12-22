@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import html
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -561,6 +561,12 @@ def parse_filers(text: str) -> tuple[list[Filer], int]:
         if match:
             filers.append(Filer(cik, row["name"], match.group(1).upper(), row["sic"], datetime.strptime(row["filed"], "%Y%m%d").date()))
     return filers, len(companies - {filer.cik for filer in filers})
+
+
+def parse_filer_names(text: str) -> Iterator[tuple[str, date, str]]:
+    """Zero-padded CIK, day and company name of every filing of a `sub.txt` table: the name a company had then."""
+    for row in csv.DictReader(text.split("\n"), delimiter="\t", quoting=csv.QUOTE_NONE):
+        yield f"{int(row['cik']):010d}", datetime.strptime(row["filed"], "%Y%m%d").date(), row["name"]
 
 
 _INDEX_ROW = re.compile(r"^(\S.*?)\s{2,}.*\s(\d+)\s+\d{8}\s+edgar/data/\S+\s*$")  # form, company, CIK, date, path

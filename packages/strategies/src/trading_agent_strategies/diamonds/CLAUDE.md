@@ -1,0 +1,20 @@
+# diamonds/ -- Lumibot's "Diamonds in the Rough"
+
+A researcher looks for US stocks that fell hard and are turning around, a trader buys them. Code sets the rules and does the arithmetic; the agents judge.
+
+## Decisions
+
+- **Every holding waits for a dated milestone** (`milestones.py`). A story can always be stretched, a date cannot: without a verdict a few sessions after the date, code sells. "Met" needs a source newer than the milestone, a pending milestone cannot be replaced, and a date moves once.
+- **Code sells, only the trader buys.** Sales the research or the deadline rule requires are placed even if the trader skips them or its model fails. A purchase the trader refuses stays refused.
+- **The state file is the truth, the thesis is the reasoning.** Dates and cooldowns live in `data/diamonds_state_<mode>.json`; the text lives in the memory's theses. Code opens or closes a thesis the trader forgot, so a holding always has exactly one.
+- **State is saved right after the orders**, before any model is asked again: a crash must never send a sale twice.
+- **Orders still open count as done** (`_held`). A backtest on daily bars books a session's orders at the next close, after the next session's iteration: read plainly, yesterday's purchase looks refused and yesterday's sale looks unsold.
+- **No limit on size, price or volume**, on purpose. Results on the smallest stocks are optimistic: the backtest fills any quantity at the open.
+- **The pool must come from the point-in-time universe of all stocks.** Fallen stocks picked from today's survivors look far better than they were.
+
+## Contracts with other modules
+
+- **Prices shown to an agent are those really traded that day** (`traded_close`). `close` is adjusted for later splits and would show the future; percentages use it. Never give these agents `market_data_tools` or `indicator_tools`.
+- **Company names are those of the day** (`companies.py`), from the SEC's quarterly tables: a later name ("... Bitcoin Treasury") tells the future.
+- **A source must be something a tool returned in this run**: a new research tool has to go through `tracked()` or register in `Sources`, or the researcher cannot cite it.
+- A stock whose last bar is older than the others' is halted or gone and is left out of the pool; a dead company stays on its last month's list.

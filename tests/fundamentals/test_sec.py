@@ -609,6 +609,21 @@ def test_parse_filers_reads_the_ticker_and_counts_the_unreadable() -> None:
     assert unreadable == 1
 
 
+def test_parse_filer_names_keeps_every_form_and_a_file_name_without_ticker() -> None:
+    text = "\n".join(
+        [
+            "cik\tname\tform\tfiled\tinstance",
+            "1158114\tAPPLIED OPTOELECTRONICS, INC.\t10-Q\t20250807\taaoi20250630_10q_htm.xml",
+            "1500217\tATA CREATIVITY GLOBAL\t20-F\t20250430\taacg-20241231.xml",
+        ]
+    )
+
+    assert list(sec.parse_filer_names(text)) == [
+        ("0001158114", date(2025, 8, 7), "APPLIED OPTOELECTRONICS, INC."),
+        ("0001500217", date(2025, 4, 30), "ATA CREATIVITY GLOBAL"),
+    ]
+
+
 def test_parse_filers_does_not_count_a_company_readable_in_another_filing() -> None:
     text = _SUB + "d\t768835\tBIG LOTS INC\t5331\t10-K\t20221208\tform10-k_htm.xml\n"
 

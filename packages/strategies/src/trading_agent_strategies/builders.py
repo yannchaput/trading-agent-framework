@@ -13,9 +13,12 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
 from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy
+from trading_agent_strategies.common.all_stocks.build import LIVE_FILE
+from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy
 from trading_agent_strategies.cross_momentum.utils import load_cross_momentum_universe
+from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
@@ -68,6 +71,14 @@ def build_bill_ackman(broker: Broker, mode: TradingMode, parameters: Mapping[str
 def build_bull_bear(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
     """Build the bull/bear strategy over the point-in-time universe."""
     return _build_with_universe(BullBearStrategy, broker, mode, point_in_time=True, parameters=parameters)
+
+
+def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the diamonds strategy; None (with a warning) in paper/live while the list of all stocks was never built."""
+    if mode is not TradingMode.BACKTESTING and not (default_output_dir() / LIVE_FILE).exists():
+        logger.warning("Stock list not found — run `uv run batch-universe --all-stocks` before executing this strategy.")
+        return None
+    return DiamondsStrategy(broker=broker, mode=mode, parameters=parameters)
 
 
 def build_ray_dalio(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
