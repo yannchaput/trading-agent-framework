@@ -74,7 +74,8 @@ Daily, at 11:00 ET **(call)**. A daily-bar backtest fills at the next session's 
 3. **The researcher** reviews every holding and looks for new candidates, then submits one structured answer.
 4. **Code checks the answer** and turns it into an order sheet.
 5. **The trader** works through the sheet, and records theses and decisions in memory.
-6. **Code compares** the book, the open theses and the sheet, and repairs what is missing.
+6. **Code compares** the book, the open theses and the sheet. It places the sales and trims to the maximum weight that the
+   trader left out, and repairs missing theses. It never adds a purchase.
 
 If the researcher never submits a valid answer (one forced retry), nothing is bought or sold that day except by step 2. If a
 model call fails, the error leaves `on_trading_iteration`; the next session starts again.
@@ -85,13 +86,17 @@ Every holding has a **milestone**: a dated event that will show whether the turn
 positive free cash flow").
 
 - A purchase needs a milestone due within **60 sessions**, and a source for it (a filing or a news title).
-- When the milestone is met, the researcher sets the next one, again within 60 sessions, or sells.
+- When the milestone is met, the researcher sets the next one, again within 60 sessions, or sells. "Met" needs a source
+  dated after the milestone was set. Until then the milestone cannot be replaced by another one.
 - When it is missed, the stock is sold.
-- It may be moved **once**, by at most **20 sessions**, and only when the company published a new date. The researcher must
+- Each milestone may be moved **once**, by at most **20 sessions**, and only when the company published a new date. The researcher must
   name the filing or article.
 - When the date passes and the researcher has not said "met", "missed" or "moved" by the third session after it
   **(call: results are often published in the evening)**, **code sells**.
 - A sold stock cannot be bought again for **20 sessions**, whatever the reason of the sale.
+
+A source is a filing or a news title that the researcher's own tools returned in that run; code checks that. There is no
+limit on the total holding time **(call)**: a company that keeps meeting dated milestones is the kind this strategy looks for.
 
 Sessions are trading days. All four numbers are settings. The dates, extensions and cooldowns are kept in the strategy's
 state file, because code must be able to act on them; the reasoning is in the thesis. The thesis id links the two.
@@ -145,13 +150,15 @@ It receives the order sheet, not raw account figures: for each stock, the curren
 or `leave alone`, and the exact number of shares. Local models get this arithmetic wrong.
 
 Tools: `submit_order`, `close_position`, `get_orders`, `cancel_order`, and the memory tools. The order tools are the framework's,
-with a guard in front. The trader may do less than the sheet and must record why. It cannot do more:
+with a guard in front. The trader may skip or reduce a purchase, or a trim back to target, and must record why. It cannot refuse a sale or a trim to
+the maximum weight **(call)**: code places those if it does not. It cannot do more than the sheet:
 
 - no stock that is not on the sheet, no short sale;
 - no buy above the sheet's quantity, no buy when the maximum number of positions is reached;
 - no sale of a stock the sheet says to keep.
 
-Sells come first. In a backtest their cash arrives at the next open, so a purchase that needs it waits for the next session.
+Sells come first, and purchases are sized from the framework's `spendable_cash()`, which already counts sales on their way. In
+paper and live, code waits for the sales to fill before the purchases are allowed. Only market orders are used.
 
 ## `search_fallen_stocks`
 
@@ -182,8 +189,11 @@ The order sheet's share counts are in the backtest's own units.
   wrong company, and not at all for a dead one.
 - The backtest news source can be given the company name of a ticker at a date, for the same reason.
 - `SecEdgarClient` reads the daily index of filings.
+- **SEC statements stop leaking the same day.** They show the figures of a report from midnight of its filing date. Of 3,949
+  10-K and 10-Q reports checked, 2,859 were filed later than 11:00 that day. Figures will count from the day after the filing
+  date, for every strategy **(to be confirmed by the user: it changes the backtests of strategies that read statements)**.
 
-Existing strategies pass nothing new and behave as before.
+Apart from the last point, existing strategies behave as before.
 
 ## Settings
 
@@ -211,22 +221,33 @@ reviews and sells. Prices come from the broker's daily bars. The account must ho
 Qwen4 may remember how a 2025 or 2026 turnaround ended. Names cannot be hidden, because the agents read filings and news. So
 the backtest is a **one-sided test**: a bad result is a reliable no, a good one only earns paper trading. The report shows
 the result per half-year; an edge that disappears in the latest months is a sign of memory. Before the full run, the model
-is asked about 40 known stock events from 2024 to 2026, to see from which month it stops knowing them.
+is asked about 40 known stock events from 2024 to 2026, to see from which month it stops knowing them. That month goes in the
+report, and the result after it is shown apart. It does not change the window or the pass mark.
 
 ## The decision
 
 - **Window:** 2 September 2024 to 4 December 2026, the 2-year window of the other strategies **(call)**.
-- **First, two weeks**, to read every decision and measure the time. If the full window needs more than about a day, it is
-  shortened from the start, keeping the most recent months.
+- **First, two weeks**, to read every decision and measure the time. If one full run needs more than about a day, the window is
+  shortened from the start, down to 12 months at the least. If even that is too long, the user chooses between a longer
+  run and searching for new stocks once a week, with holdings still reviewed daily.
 - **Compared with**, over the same window and with the same costs: the plain basket of the pool (equal weights,
   monthly), and SPY.
+- **Costs are shown at two levels (call).** The backtest charges the framework's 0.05% per trade, which is far too little for a
+  $0.50 stock. The report applies stricter costs to the same trades, and to the basket: 0.05% above $50 million traded a day,
+  0.25% above $1 million, 1% below, and never less than half a cent per share.
+- The account starts with $10,000, the framework's default, so orders stay small even in thin stocks.
 - **Two full runs**, because two runs with the same settings differ.
 - **Reported:** return, maximum drawdown, Sharpe; how much of the return comes from stocks trading under $1 million a day;
   how holdings ended (met, missed, forced, delisted); how often the trader left the sheet; correlation with the daily
   returns of the user's `bull_bear` runs.
 
-**Pass mark (call), fixed now:** both runs beat the basket on return with no deeper drawdown, and the return stays above the
-basket's when the stocks trading under $1 million a day are left out. A pass means paper trading, not the portfolio.
+**Pass mark (call), fixed now, with the stricter costs.** Both runs must:
+
+1. return more than the basket, with no deeper drawdown;
+2. still return more than the basket without thin stocks: purchases of stocks that traded under $1 million a day are
+   replaced by cash in the strategy, and left out of the basket.
+
+A pass means paper trading, not the portfolio.
 
 ## Left to the builder
 
