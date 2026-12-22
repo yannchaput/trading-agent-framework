@@ -117,6 +117,34 @@ def test_a_killed_download_resumes(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert client.requested() == [(["MSFT"], None)]
 
 
+def test_a_price_file_that_was_removed_is_downloaded_again(tmp_path: Path) -> None:
+    client = FakeBarsClient(END, [Company("AAPL", START, END)])
+    _ensure(tmp_path, client, [AAPL])
+    (tmp_path / "bars" / "AAPL.parquet").unlink()
+
+    assert _ensure(tmp_path, client, [AAPL]) == []
+
+    assert not read_bars(tmp_path, "AAPL").empty
+
+
+def test_a_crash_while_a_file_is_replaced_does_not_leave_the_older_prices_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = FakeBarsClient(END, [Company("AAPL", date(2023, 1, 2), END)])
+    _ensure(tmp_path, client, [AAPL])
+
+    def disk_full(self: pd.DataFrame, *args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_parquet", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            _ensure(tmp_path, client, [AAPL], start=date(2023, 6, 1))
+    client.companies[0].adjusted = 50.0
+
+    _ensure(tmp_path, client, [AAPL])  # the window the older file covered
+
+    assert set(read_bars(tmp_path, "AAPL")["close"]) == {50.0}
+
+
 def test_no_bars_is_reported_and_leaves_no_older_file(tmp_path: Path) -> None:
     client = FakeBarsClient(END, [Company("AAPL", START, END)])
     _ensure(tmp_path, client, [AAPL])
