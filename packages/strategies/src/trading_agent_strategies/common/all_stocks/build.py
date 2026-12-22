@@ -16,6 +16,7 @@ from typing import Any, cast
 
 import pandas as pd
 
+from trading_agent_framework.backtesting.delistings import HALT_SESSIONS
 from trading_agent_framework.brokers.alpaca import account, market_data
 from trading_agent_framework.brokers.alpaca.client import build_corporate_actions_client, build_stock_data_client, build_trading_client
 from trading_agent_framework.config import find_project_root
@@ -27,7 +28,7 @@ from trading_agent_framework.utils.errors import FundamentalsNotFoundError, Univ
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars
 from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates
-from trading_agent_strategies.common.universe_history import _MAX_STALE_SESSIONS, UniverseHistory, _month_keys, monthly_lists
+from trading_agent_strategies.common.universe_history import UniverseHistory, _month_keys, monthly_lists
 
 logger = logging.getLogger(__name__)
 
@@ -98,10 +99,10 @@ def ensure_all_stocks(
     Raises:
         UniverseHistoryError: If a source fails, or too many of today's stocks have no bars. Nothing is saved then.
     """
-    output_dir = output_dir or batch.default_output_dir()
+    path = (output_dir or batch.default_output_dir()) / HISTORY_FILE
     cache_dir = cache_dir or find_project_root() / "cache" / "universe_all_stocks"
     with batch._build_lock(cache_dir):
-        saved = UniverseHistory.load(output_dir / HISTORY_FILE)
+        saved = UniverseHistory.load(path)
         if saved is not None and saved.covers(start, end):
             return _load(saved, cache_dir)
         months = sorted({*(saved.months if saved is not None else ()), *_month_keys(start, end)})
@@ -110,16 +111,16 @@ def ensure_all_stocks(
             raise UniverseHistoryError(f"{months[0]} needs prices from {WARMUP_DAYS} days before, and Alpaca has none before {FIRST_ALPACA_DAY}")
         try:
             return _build(
-                first,
-                last,
-                output_dir / HISTORY_FILE,
-                cache_dir,
-                today(),
-                pool,
-                edgar or default_client(find_project_root()),
-                bars_client or cast(market_data.AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data())),
-                actions_client or cast(market_data.AlpacaCorporateActionsClient, build_corporate_actions_client(AlpacaCredentials.for_data())),
-                calendar_client or build_trading_client(AlpacaCredentials.for_data()),
+                first=first,
+                last=last,
+                path=path,
+                cache_dir=cache_dir,
+                now=today(),
+                pool=pool,
+                edgar=edgar or default_client(find_project_root()),
+                bars_client=bars_client or cast(market_data.AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data())),
+                actions_client=actions_client or cast(market_data.AlpacaCorporateActionsClient, build_corporate_actions_client(AlpacaCredentials.for_data())),
+                calendar_client=calendar_client or build_trading_client(AlpacaCredentials.for_data()),
             )
         except UniverseHistoryError:
             raise
@@ -128,6 +129,7 @@ def ensure_all_stocks(
 
 
 def _build(
+    *,
     first: date,
     last: date,
     path: Path,
@@ -150,8 +152,9 @@ def _build(
     sessions = account.parse_calendar(calendar_client.get_calendar(filters=account.build_calendar_request(bars_start, bars_end)), MARKET_TZ)
     days = [session.open.date() for session in sessions]
     without_bars = set(ensure_bars(candidates, bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions))
-    live_without = sorted(candidate.key for candidate in candidates if candidate.asof is None and candidate.key in without_bars)
-    dead_without = sorted(without_bars - set(live_without))
+    live_keys = {candidate.key for candidate in candidates if candidate.asof is None}
+    live_without = sorted(without_bars & live_keys)
+    dead_without = sorted(without_bars - live_keys)
     if len(live_without) > batch.MAX_ABSENT_FRACTION * len(live.symbols):
         raise UniverseHistoryError(f"Alpaca has no bars for {len(live_without)} of {len(live.symbols)} stocks of today (e.g. {', '.join(live_without[:20])})")
     if without_bars:
@@ -172,7 +175,7 @@ def _build(
         unanswered=tuple(live.unanswered),
         bars_absent=tuple(live_without),
     )
-    dead = sum("@" in listing.key for listing in listings)
+    dead = sum(listing.key not in live_keys for listing in listings)
     counts = {"live": len(listings) - dead, "dead": dead, "dead_without_bars": len(dead_without), "filers_without_ticker": without_ticker}
     content = {"counts": counts, "dead_without_bars": dead_without, "listings": [asdict(listing) for listing in listings]}
     temporary = cache_dir / "listings.json.tmp"
@@ -216,7 +219,7 @@ def _filers(edgar: SecEdgarClient, first: date, last: date, now: date) -> tuple[
 
 def _listings(candidates: Sequence[Candidate], cache_dir: Path, days: Sequence[date]) -> tuple[list[Listing], dict[str, pd.DataFrame]]:
     """The listings of the candidates with bars, one owner per ticker at a time, and the prices each is ranked on."""
-    still_trading = days[-_MAX_STALE_SESSIONS - 1]  # a last bar on or after this day is at most a halt
+    still_trading = days[-HALT_SESSIONS - 1]  # a last bar on or after this day is at most a halt
     frames: dict[str, pd.DataFrame] = {}
     by_ticker: dict[str, list[Candidate]] = {}
     for candidate in candidates:

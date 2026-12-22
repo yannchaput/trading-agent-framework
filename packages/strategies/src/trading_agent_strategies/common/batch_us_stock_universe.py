@@ -836,6 +836,32 @@ def _write_frame(frame: pd.DataFrame, path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _is_cached(bars_dir: Path, index: dict[str, tuple[date, date]], key: str, start: date, end: date) -> bool:
+    """True when the file of `key` exists and was downloaded over a window covering [start, end]."""
+    return key in index and index[key][0] <= start and index[key][1] >= end and (bars_dir / f"{key}.parquet").exists()
+
+
+def _store_batch(bars_dir: Path, index: dict[str, tuple[date, date]], frames: dict[str, pd.DataFrame], window: tuple[date, date]) -> list[str]:
+    """Replace the cached file of every key in `frames`, downloaded over `window`; returns the keys whose frame is empty.
+
+    The index entries are dropped and saved BEFORE any file is overwritten or removed, and re-added after the files are
+    written: a crash leaves a file without an entry (downloaded again), never an entry claiming a window its file does
+    not hold.
+    """
+    for key in frames:
+        index.pop(key, None)
+    _save_bars_index(bars_dir, index)
+    for key, frame in frames.items():
+        path = bars_dir / f"{key}.parquet"
+        if frame.empty:
+            path.unlink(missing_ok=True)  # never rank on an older download of it
+        else:
+            _write_frame(frame, path)
+            index[key] = window
+    _save_bars_index(bars_dir, index)
+    return [key for key, frame in frames.items() if frame.empty]
+
+
 def _download_symbols(
     todo: list[str],
     window_start: date,
@@ -846,30 +872,13 @@ def _download_symbols(
     *,
     empty_is_failure: bool,
 ) -> list[str]:
-    """Download `todo` in batches over [window_start, download_end] into the cache; returns the symbols with no data.
-
-    Per batch, the index entries of its symbols are dropped and saved BEFORE any file is overwritten or removed,
-    and re-added after the files are written: a crash leaves a file without an entry (downloaded again), never an
-    entry claiming a window its file does not hold.
-    """
+    """Download `todo` in batches over [window_start, download_end] into the cache; returns the symbols with no data."""
     absent: list[str] = []
     for offset in range(0, len(todo), HISTORY_BATCH_SIZE):
         batch_symbols = todo[offset : offset + HISTORY_BATCH_SIZE]
-        for symbol in batch_symbols:
-            index.pop(symbol, None)
-        _save_bars_index(bars_dir, index)
         raw = download_batch(download, batch_symbols, window_start, download_end, empty_is_failure=empty_is_failure)
-        for symbol in batch_symbols:
-            frame = extract_ticker_frame(raw, symbol)
-            frame = frame.dropna(how="all") if not frame.empty else frame
-            path = bars_dir / f"{symbol}.parquet"
-            if frame.empty:
-                absent.append(symbol)
-                path.unlink(missing_ok=True)  # never rank on an older download of it
-                continue
-            _write_frame(frame, path)
-            index[symbol] = (window_start, download_end)
-        _save_bars_index(bars_dir, index)
+        frames = {symbol: extract_ticker_frame(raw, symbol) for symbol in batch_symbols}
+        absent += _store_batch(bars_dir, index, {symbol: frame if frame.empty else frame.dropna(how="all") for symbol, frame in frames.items()}, (window_start, download_end))
         console.print(f"  Downloaded {min(offset + HISTORY_BATCH_SIZE, len(todo))}/{len(todo)}")
     return absent
 
@@ -893,7 +902,7 @@ def _ensure_bars(
     bars_dir = cache_dir / "bars"
     bars_dir.mkdir(parents=True, exist_ok=True)
     index = _load_bars_index(bars_dir)
-    todo = [symbol for symbol in symbols if symbol not in index or index[symbol][0] > window_start or index[symbol][1] < window_end or not (bars_dir / f"{symbol}.parquet").exists()]
+    todo = [symbol for symbol in symbols if not _is_cached(bars_dir, index, symbol, window_start, window_end)]
     console.print(f"  Bars: {len(symbols) - len(todo)} symbols cached, {len(todo)} to download")
     absent = _download_symbols(todo, window_start, download_end, bars_dir, index, download, empty_is_failure=True)
     if absent:

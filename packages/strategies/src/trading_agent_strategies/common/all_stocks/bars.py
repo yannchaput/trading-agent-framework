@@ -23,13 +23,9 @@ from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.listings import Candidate
 
 
-def _bars_file(cache_dir: Path, key: str) -> Path:
-    return cache_dir / "bars" / f"{key}.parquet"
-
-
 def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
     """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`."""
-    return pd.read_parquet(_bars_file(cache_dir, key))
+    return pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
 
 
 def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cache_dir: Path, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> list[str]:
@@ -50,13 +46,10 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
     bars_dir.mkdir(parents=True, exist_ok=True)
     index = batch._load_bars_index(bars_dir)
 
-    def cached(key: str) -> bool:
-        return key in index and index[key][0] <= start and index[key][1] >= end and _bars_file(cache_dir, key).exists()
-
     # Live stocks in one group; dead ones by the month of `asof`, since a request has a single `asof`.
     groups: dict[str, list[Candidate]] = {}
     for candidate in candidates:
-        if not cached(candidate.key):
+        if not batch._is_cached(bars_dir, index, candidate.key, start, end):
             groups.setdefault("" if candidate.asof is None else f"{candidate.asof:%Y-%m}", []).append(candidate)
     total = sum(len(group) for group in groups.values())
     batch.console.print(f"  Bars: {len(candidates) - total} stocks cached, {total} to download")
@@ -68,19 +61,7 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
         asof = min((candidate.asof for candidate in group if candidate.asof is not None), default=None)
         for assets in chunk_assets(by_asset):
             frames = _download(assets, start, end, asof, client, sessions)
-            keys = {asset: by_asset[asset].key for asset in assets}
-            # The entries go before the files change: a crash leaves a file to download again, never a wrong window.
-            for key in keys.values():
-                index.pop(key, None)
-            batch._save_bars_index(bars_dir, index)
-            for asset, key in keys.items():
-                if asset in frames:
-                    batch._write_frame(frames[asset], _bars_file(cache_dir, key))
-                    index[key] = (start, end)
-                else:
-                    absent.append(key)
-                    _bars_file(cache_dir, key).unlink(missing_ok=True)
-            batch._save_bars_index(bars_dir, index)
+            absent += batch._store_batch(bars_dir, index, {by_asset[asset].key: frames.get(asset, pd.DataFrame()) for asset in assets}, (start, end))
             done += len(assets)
             batch.console.print(f"  Downloaded {done}/{total}")
     return sorted(absent)

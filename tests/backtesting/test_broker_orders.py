@@ -22,7 +22,7 @@ def _broker(budget: Decimal = Decimal(10000)) -> BacktestBroker:
     df = make_close_indexed_frame([150.0, 151.0, 152.0], start=NOW)
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=NOW, sessions=[])
-    return BacktestBroker("momentum", data_source=source, clock=clock, budget=budget)
+    return BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=budget)
 
 
 def test_submitting_a_market_order_tracks_it_as_new_and_pending() -> None:

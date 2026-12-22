@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+HALT_SESSIONS = 10  # a stock without bars for more sessions than this stopped trading; fewer can be a halt
 # The -55% that Shumway and Warther (Journal of Finance, 1999) estimate for missing returns of Nasdaq performance delistings.
 UNKNOWN_PAYOUT = Decimal("0.45")
 EVIDENCE_BEFORE = timedelta(days=30)
@@ -94,7 +96,7 @@ class EndingLookup:
         if ending != UNKNOWN:  # evidence of a recent ending may still be published
             cached[key] = {"reason": ending.reason, "payout": str(ending.payout)}
             self._cache_file.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self._cache_file.with_name(self._cache_file.name + ".tmp")
+            temporary = self._cache_file.with_name(f"{self._cache_file.name}.{os.getpid()}.tmp")  # several backtests can run at once
             temporary.write_text(json.dumps(cached, indent=2, sort_keys=True))
             temporary.replace(self._cache_file)
         return ending

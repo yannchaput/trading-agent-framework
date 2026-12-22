@@ -11,7 +11,7 @@ from decimal import Decimal
 import pandas as pd
 import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
-from tests.fakes import ET, FakeStockHistoricalDataClient, FakeTradingClient, bar_payload, make_alpaca_calendar
+from tests.fakes import ET, FakeStockHistoricalDataClient, FakeTradingClient, bar_payload, make_alpaca_calendar, weekday_sessions
 
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.clock import BacktestClock
@@ -22,12 +22,11 @@ from trading_agent_framework.backtesting.delistings import BANKRUPTCY, LOOKUP_FA
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import OrderValidationError
 
 BIG = Asset("BIG")
-DAYS = [day.date() for day in pd.bdate_range("2024-08-26", periods=30)]
-SESSIONS = [MarketSession(datetime.combine(day, time(9, 30), ET), datetime.combine(day, time(16), ET)) for day in DAYS]
+SESSIONS = weekday_sessions(date(2024, 8, 26), 30)
+DAYS = [session.open.date() for session in SESSIONS]
 LAST = 9  # position of BIG's last session, 2024-09-06
 
 

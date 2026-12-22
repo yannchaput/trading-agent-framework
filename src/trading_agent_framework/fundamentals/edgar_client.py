@@ -31,6 +31,7 @@ SEC_DATA_BASE_URL = "https://data.sec.gov"
 SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 
 SEC_FILERS_URL = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/{year}q{quarter}.zip"
+REQUEST_TIMEOUT_SECONDS = 30.0
 FILERS_TIMEOUT_SECONDS = 120.0  # the zip is about 110 MB
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.=-]+")
@@ -72,7 +73,7 @@ class SecEdgarClient:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.min_request_interval_seconds = max(float(min_request_interval_seconds), 0.0)
         self._last_request_at = 0.0
-        self._client = httpx.Client(transport=transport, timeout=30.0)
+        self._client = httpx.Client(transport=transport, timeout=REQUEST_TIMEOUT_SECONDS)
 
     def close(self) -> None:
         """Close the underlying `httpx.Client` and its connection pool."""
@@ -102,19 +103,27 @@ class SecEdgarClient:
             time.sleep(self.min_request_interval_seconds - elapsed)
         self._last_request_at = time.monotonic()
 
-    def fetch_json(self, url: str) -> dict[str, Any]:
-        """One uncached request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
+    def _get(self, url: str, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> httpx.Response:
+        """One rate-limited request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
         self._rate_limit()
         try:
-            response = self._client.get(url, headers=self._headers())
+            response = self._client.get(url, headers=self._headers(), timeout=timeout)
             response.raise_for_status()
-            return response.json()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise FundamentalsNotFoundError(f"Not found: {url}") from exc
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            # ValueError also covers json.JSONDecodeError: SEC's fair-access throttling
+        except httpx.HTTPError as exc:
+            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
+        return response
+
+    def fetch_json(self, url: str) -> dict[str, Any]:
+        """One uncached request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
+        response = self._get(url)
+        try:
+            return response.json()
+        except ValueError as exc:
+            # Also covers json.JSONDecodeError: SEC's fair-access throttling
             # sometimes serves an HTML block page with a 2xx status instead of JSON.
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
 
@@ -205,17 +214,11 @@ class SecEdgarClient:
         if cache_path.exists():
             return cache_path.read_text(encoding="utf-8")
         url = SEC_FILERS_URL.format(year=year, quarter=quarter)
-        self._rate_limit()
+        response = self._get(url, timeout=FILERS_TIMEOUT_SECONDS)
         try:
-            response = self._client.get(url, headers=self._headers(), timeout=FILERS_TIMEOUT_SECONDS)
-            response.raise_for_status()
             with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                 text = archive.read("sub.txt").decode("utf-8", errors="replace")
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 404:
-                raise FundamentalsNotFoundError(f"Not found: {url}") from exc
-            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
-        except (httpx.HTTPError, zipfile.BadZipFile, KeyError) as exc:
+        except (zipfile.BadZipFile, KeyError) as exc:
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = cache_path.with_name(cache_path.name + ".tmp")

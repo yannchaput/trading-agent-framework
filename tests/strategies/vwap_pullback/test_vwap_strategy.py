@@ -112,7 +112,7 @@ def test_a_backtest_waits_in_one_minute_slices_so_the_stop_follows_the_entry_bar
 
     clock = BacktestClock(start=TEN_AM, sessions=[make_session(DAY)])
     frames = {("AAA", "minute"): minute_ohlc(et(2026, 9, 1, 9, 31), ROWS)}
-    broker = BacktestBroker("vwap_pullback_continuation", data_source=FrameDataSource(frames), clock=clock, budget=Decimal("100000"), timestep="minute")
+    broker = BacktestBroker("vwap_pullback_continuation", data_source=FrameDataSource(frames), clock=clock, sessions=[], budget=Decimal("100000"), timestep="minute")
     clock.on_advance = broker.on_advance
     strategy = VwapPullbackStrategy(broker, mode=TradingMode.BACKTESTING, universe=["AAA"], project_root=tmp_path)
     strategy.initialize()

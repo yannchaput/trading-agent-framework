@@ -23,7 +23,7 @@ def _broker(now) -> BacktestBroker:
     frame = pd.concat([minute_ohlc(et(2026, 9, 1, 15, 56), [ROW] * 10), minute_ohlc(et(2026, 9, 2, 9, 26), [ROW] * 10)])
     frames = {("AAA", "minute"): frame, ("AAA", "day"): frame}
     clock = BacktestClock(start=now, sessions=SESSIONS)
-    return BacktestBroker("vwap", data_source=FrameDataSource(frames, sessions=SESSIONS), clock=clock, budget=Decimal(1000), timestep="minute")
+    return BacktestBroker("vwap", data_source=FrameDataSource(frames, sessions=SESSIONS), clock=clock, sessions=[], budget=Decimal(1000), timestep="minute")
 
 
 def _times(broker: BacktestBroker, length: int, timestep: str = "minute", **kwargs) -> list:

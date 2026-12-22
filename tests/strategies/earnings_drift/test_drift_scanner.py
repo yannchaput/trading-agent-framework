@@ -102,6 +102,7 @@ def _scanner(
         "earnings_drift",
         data_source=FrameDataSource(frames or FRAMES, SESSIONS),
         clock=clock,
+        sessions=[],
         budget=D("100000"),
         timestep="day",
         news_source=news if news is not None else FakeNewsProvider(NEWS),  # type: ignore[arg-type]

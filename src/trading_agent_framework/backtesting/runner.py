@@ -258,12 +258,12 @@ def _run(
         name,
         data_source=data_source,
         clock=clock,
+        sessions=sessions,
         budget=budget,
         timestep=timestep,
         fees=fees,
         slippage=slippage,
         news_source=news_source,
-        sessions=sessions,
     )
     clock.on_advance = broker.on_advance
 

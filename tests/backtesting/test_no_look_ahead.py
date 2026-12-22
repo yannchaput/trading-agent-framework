@@ -80,7 +80,7 @@ def test_strategy_never_observes_a_bar_that_has_not_closed_yet(tmp_path: Path) -
     source.set_bars(AAPL, _close_indexed_bars(sessions, closes))
 
     clock = BacktestClock(start=sessions[0].open - timedelta(hours=1), sessions=sessions)
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
 
     strategy = RecordingStrategy(broker, mode=TradingMode.BACKTESTING, project_root=tmp_path)
@@ -132,7 +132,7 @@ def _leaky_broker(sessions: list[MarketSession], closes: list[float]) -> Backtes
     # `now` sits before the last session's close, so the frame's last row is a bar
     # that has NOT closed yet -- a row past the cutoff.
     clock = BacktestClock(start=sessions[0].close, sessions=sessions)
-    return BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    return BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
 
 
 def test_the_gate_rejects_a_source_row_closing_after_the_cutoff() -> None:
@@ -172,7 +172,7 @@ def test_the_gate_accepts_rows_at_exactly_the_cutoff() -> None:
     source.set_sessions(sessions)
     source.set_bars(AAPL, _close_indexed_bars(sessions, [150.0, 151.0, 152.0]))
     clock = BacktestClock(start=sessions[-1].close, sessions=sessions)
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
 
     assert broker.get_last_price(AAPL) == Decimal("152.0")
 
@@ -213,7 +213,7 @@ def test_full_simulated_session_dispatches_hooks_in_order_and_fills_next_bar(tmp
     source.set_bars(AAPL, _close_indexed_bars(sessions, closes))
 
     clock = BacktestClock(start=sessions[0].open - timedelta(hours=1), sessions=sessions)
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
 
     strategy = OrderPlacingStrategy(broker, mode=TradingMode.BACKTESTING, project_root=tmp_path)

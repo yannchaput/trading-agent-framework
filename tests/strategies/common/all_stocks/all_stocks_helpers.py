@@ -10,7 +10,7 @@ import alpaca.data.models as alpaca_data_models
 import pandas as pd
 from alpaca.data.enums import Adjustment
 from alpaca.data.requests import StockBarsRequest
-from tests.fakes import ET, bar_payload
+from tests.fakes import ET, bar_payload, make_session
 
 from trading_agent_framework.utils.clock import MarketSession
 
@@ -21,7 +21,7 @@ def weekdays(start: date, end: date) -> list[date]:
 
 
 def market_sessions(days: Sequence[date]) -> list[MarketSession]:
-    return [MarketSession(datetime.combine(day, time(9, 30), ET), datetime.combine(day, time(16), ET)) for day in days]
+    return [make_session(day) for day in days]
 
 
 @dataclass

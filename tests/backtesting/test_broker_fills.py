@@ -30,7 +30,7 @@ def _broker_with_two_bars(budget: Decimal = Decimal(10000)) -> BacktestBroker:
     df = make_close_indexed_frame([150.0, 151.0], start=DAY1, freq="1D")
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=budget)
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=budget)
     clock.on_advance = broker.on_advance
     return broker, clock, source
 
@@ -63,7 +63,7 @@ def test_order_submitted_mid_bar_formation_skips_that_bar_and_fills_on_the_one_a
     source.set_bars(AAPL, df)
     before_day1 = DAY1 - timedelta(hours=1)
     clock = BacktestClock(start=before_day1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
 
     order = broker.submit_order(Order(strategy_name="momentum", asset=AAPL, side=OrderSide.BUY, quantity=Decimal(10)))
@@ -120,6 +120,7 @@ def test_fees_and_slippage_reduce_cash_beyond_the_raw_notional() -> None:
         "momentum",
         data_source=source,
         clock=clock,
+        sessions=[],
         budget=Decimal(10000),
         fees=IBKR_FEES,
         slippage=Decimal("0.01"),
@@ -140,7 +141,7 @@ def test_unfilled_limit_order_stays_pending_and_is_retried_next_bar() -> None:
     df = make_close_indexed_frame([150.0, 151.0, 200.0], start=DAY1, freq="1D")
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
     order = broker.submit_order(
         Order(
@@ -182,7 +183,7 @@ def test_selling_closes_the_position_when_quantity_returns_to_zero() -> None:
     df = make_close_indexed_frame([150.0, 151.0, 152.0], start=DAY1, freq="1D")
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
 
     broker.submit_order(Order(strategy_name="momentum", asset=AAPL, side=OrderSide.BUY, quantity=Decimal(10)))
@@ -202,7 +203,7 @@ def test_adding_to_an_existing_long_position_increases_quantity() -> None:
     df = make_close_indexed_frame([150.0, 151.0, 152.0], start=DAY1, freq="1D")
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(100000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(100000))
     clock.on_advance = broker.on_advance
 
     broker.submit_order(Order(strategy_name="momentum", asset=AAPL, side=OrderSide.BUY, quantity=Decimal(10)))
@@ -223,7 +224,7 @@ def test_reducing_a_long_position_keeps_it_long_with_smaller_quantity() -> None:
     df = make_close_indexed_frame([150.0, 151.0, 152.0], start=DAY1, freq="1D")
     source.set_bars(AAPL, df)
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(100000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(100000))
     clock.on_advance = broker.on_advance
 
     broker.submit_order(Order(strategy_name="momentum", asset=AAPL, side=OrderSide.BUY, quantity=Decimal(10)))
@@ -246,7 +247,7 @@ def _account(closes: list[float], *, budget: Decimal, fees: TradingFeeFactory | 
     source = FakeBacktestDataSource()
     source.set_bars(AAPL, make_close_indexed_frame(closes, start=DAY1, freq="1D"))
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=budget, fees=fees)
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=budget, fees=fees)
     clock.on_advance = broker.on_advance
     return broker, clock
 
@@ -395,7 +396,7 @@ def _minute_broker(frames: dict[Asset, list[float]], *, start: datetime = MINUTE
     for asset, closes in frames.items():
         source.set_bars(asset, make_close_indexed_frame(closes, start=MINUTE0, freq="1min"))
     clock = BacktestClock(start=start, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=budget, timestep="minute")
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=budget, timestep="minute")
     clock.on_advance = broker.on_advance
     return broker, clock
 
@@ -475,7 +476,7 @@ def _broker_with_closes(*closes: float) -> tuple[BacktestBroker, BacktestClock]:
     source = FakeBacktestDataSource()
     source.set_bars(AAPL, make_close_indexed_frame(list(closes), start=DAY1, freq="1D"))
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(100000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(100000))
     clock.on_advance = broker.on_advance
     return broker, clock
 

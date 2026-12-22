@@ -17,12 +17,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, ClassVar, TypeIs, cast
+from typing import Any, ClassVar, cast
 from uuid import uuid4
 
 from trading_agent_framework.backtesting import fills
 from trading_agent_framework.backtesting.data.base import BacktestDataSource
-from trading_agent_framework.backtesting.delistings import Ending, EndingLookup
+from trading_agent_framework.backtesting.delistings import HALT_SESSIONS, Ending, EndingLookup
 from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord, Ledger
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
@@ -40,8 +40,6 @@ from trading_agent_framework.utils.clock import MARKET_TZ, MarketClock, MarketSe
 from trading_agent_framework.utils.errors import BacktestDataError, BacktestError, BrokerError, OrderValidationError
 
 logger = logging.getLogger(__name__)
-
-HALT_SESSIONS = 10  # a stock without bars for more sessions than this, up to the end of the run, stopped trading
 
 
 @dataclass
@@ -107,13 +105,13 @@ class BacktestBroker(Broker):
         *,
         data_source: BacktestDataSource,
         clock: MarketClock,
+        sessions: Sequence[MarketSession],
         budget: Decimal,
         timestep: str = "day",
         fees: TradingFeeFactory | None = None,
         slippage: Decimal = Decimal(0),
         tracker: OrderTracker | None = None,
         news_source: NewsProvider | None = None,
-        sessions: Sequence[MarketSession] = (),
         endings: Callable[[str, date, str | None], Ending] | None = None,
     ) -> None:
         """Create a simulated broker over a historical data source.
@@ -122,13 +120,13 @@ class BacktestBroker(Broker):
             strategy_name: Name that prefixes every client order id.
             data_source: Point-in-time historical data; the only source of prices.
             clock: Simulated clock driving the run.
+            sessions: Every session of the run, to tell a stock that stopped trading from one that is halted.
             budget: Starting cash.
             timestep: Bar size orders fill against (`day` or `minute`).
             fees: Fee schedule applied to fills; none when omitted.
             slippage: Fractional price slippage applied against the trader.
             tracker: Order tracker; a fresh one is created when omitted.
             news_source: News provider served to the agent's news tool; an Alpaca provider is built lazily when omitted.
-            sessions: Every session of the run, to tell a stock that stopped trading from one that is halted.
             endings: Answers how a stock that stopped trading ended, from its symbol, last session and SEC company id; an
                 `EndingLookup` is built lazily when omitted.
         """
@@ -197,7 +195,7 @@ class BacktestBroker(Broker):
         if order.order_type is OrderType.TRAIL and (order.trail_price is None) == (order.trail_percent is None):
             raise OrderValidationError("a trailing stop order needs exactly one of trail_price or trail_percent")
         last_close = self._last_bar_close(order.asset, self.clock.now())
-        if self._stopped(last_close, self.clock.now()):
+        if last_close is not None and self._stopped(last_close, self.clock.now()):
             raise OrderValidationError(f"{order.asset.symbol} stopped trading on {last_close.astimezone(MARKET_TZ).date()}: it can no longer be bought or sold")
         # Reject against the projection (cash/holdings once every pending order fills) *before*
         # tracking, so a rejected order never enters the tracker and the caller -- an LLM agent
@@ -209,10 +207,7 @@ class BacktestBroker(Broker):
             raise OrderValidationError(projected_rejection)
         now = self.clock.now()
         session = self.clock.next_session() if order.time_in_force is TimeInForce.DAY else None
-        if not order.client_order_id:
-            order.client_order_id = f"{self.strategy_name}:{order.identifier}"
-        self.tracker.track_unprocessed(order)
-        self.tracker.process_trade_event(order, OrderEvent.NEW)
+        self._register(order)
         found = self._latest_bar_with_time(order.asset, now)
         # Case 1: a bar closed exactly at `now` -- nothing is mid-formation, so the next bar to
         # close is already a safe fill bar. Case 2: no bar closed exactly at `now` (either none
@@ -225,6 +220,13 @@ class BacktestBroker(Broker):
             pending.opens_at, pending.expires_at = session.open, session.close
         self._pending[order.identifier] = pending
         return order
+
+    def _register(self, order: Order) -> None:
+        """Track `order` as accepted, under the strategy's prefix."""
+        if not order.client_order_id:
+            order.client_order_id = f"{self.strategy_name}:{order.identifier}"
+        self.tracker.track_unprocessed(order)
+        self.tracker.process_trade_event(order, OrderEvent.NEW)
 
     @_tripwire(write=True)
     def cancel_order(self, order: Order) -> None:
@@ -573,17 +575,20 @@ class BacktestBroker(Broker):
         """
         return None if self._run_end is None else self._data_source.last_bar_close(asset, now, self._run_end)
 
-    def _stopped(self, last_close: datetime | None, now: datetime) -> TypeIs[datetime]:
+    def _stopped(self, last_close: datetime, now: datetime) -> bool:
         """Whether a stock with this last bar has stopped trading, as opposed to being halted at the end of the run."""
-        return last_close is not None and self._halt_start is not None and last_close < min(now, self._halt_start)
+        return self._halt_start is not None and last_close < min(now, self._halt_start)
 
     def _settle_stopped(self, now: datetime) -> None:
         """Cancel the orders on every stock that stopped trading, and close the holding at what a holder received."""
         assets = {*self._positions, *(pending.asset for pending in self._pending.values())}
         # Kept only while the asset is held or ordered: another company can take the ticker later.
-        self._last_closes = {asset: self._last_closes[asset] if asset in self._last_closes else self._last_bar_close(asset, now) for asset in assets}
+        for asset in self._last_closes.keys() - assets:
+            del self._last_closes[asset]
+        for asset in assets - self._last_closes.keys():
+            self._last_closes[asset] = self._last_bar_close(asset, now)
         for asset, last_close in self._last_closes.items():
-            if not self._stopped(last_close, now):
+            if last_close is None or not self._stopped(last_close, now):
                 continue
             for pending in [pending for pending in self._pending.values() if pending.asset == asset]:
                 self.cancel_order(pending.order)
@@ -600,9 +605,7 @@ class BacktestBroker(Broker):
         ending = self._endings(asset.symbol, last_session, self._data_source.company_id(asset, last_close))
         price = self._holding_price(asset, position, last_close) * ending.payout
         order = Order(strategy_name=self.strategy_name, asset=asset, side=OrderSide.SELL, quantity=position.quantity)
-        order.client_order_id = f"{self.strategy_name}:{order.identifier}"
-        self.tracker.track_unprocessed(order)
-        self.tracker.process_trade_event(order, OrderEvent.NEW)
+        self._register(order)
         self._book(order, price, fee=Decimal(0), slippage=Decimal(0), time=now, event_kind=f"delisting: {ending.reason}")
         logger.info("%s stopped trading on %s (%s): %s shares closed for %s", asset.symbol, last_session, ending.reason, position.quantity, position.quantity * price)
 

@@ -39,7 +39,7 @@ def _broker(frame: pd.DataFrame, *, now: datetime, timestep: str = "minute") -> 
     sessions = [MarketSession(open=_at(day, 9, 30), close=_at(day, 16)) for day in (DAY1, DAY2)]
     source.set_sessions(sessions)
     clock = BacktestClock(start=now, sessions=sessions)
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000), timestep=timestep)
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000), timestep=timestep)
     clock.on_advance = broker.on_advance
     return broker
 

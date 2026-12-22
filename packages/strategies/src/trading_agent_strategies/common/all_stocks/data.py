@@ -58,12 +58,8 @@ class AllStocksBacktestData(BacktestDataSource):
             return self.inner.bars(asset, cutoff, length, timestep)
         if timestep != "day":
             raise BacktestDataError(f"only daily bars are available for {asset.symbol}, got timestep {timestep!r}")
-        owner = self._owner(asset, cutoff)
-        if owner is None:
-            return None
-        frame = self._frame(owner)
-        visible = cast("pd.DataFrame", frame[frame.index <= cutoff])
-        return None if visible.empty else Bars(asset=asset, timestep=timestep, df=visible.tail(length))
+        frame = self._visible(asset, cutoff, cutoff)
+        return None if frame is None else Bars(asset=asset, timestep=timestep, df=frame.tail(length))
 
     def sessions(self, start: datetime, end: datetime) -> list[MarketSession]:
         """The inner source's sessions."""
@@ -73,12 +69,8 @@ class AllStocksBacktestData(BacktestDataSource):
         """Close of the last bar up to `end` of the company that owns the ticker at `at`."""
         if asset.symbol not in self._listings:
             return self.inner.last_bar_close(asset, at, end)
-        owner = self._owner(asset, at)
-        if owner is None:
-            return None
-        frame = self._frame(owner)
-        visible = cast("pd.DataFrame", frame[frame.index <= end])
-        return None if visible.empty else cast("pd.Timestamp", visible.index[-1]).to_pydatetime()
+        frame = self._visible(asset, at, end)
+        return None if frame is None else cast("pd.Timestamp", frame.index[-1]).to_pydatetime()
 
     def company_id(self, asset: Asset, at: datetime) -> str | None:
         """SEC company id of the owner of the ticker at `at`."""
@@ -87,6 +79,15 @@ class AllStocksBacktestData(BacktestDataSource):
 
     def _owner(self, asset: Asset, at: datetime) -> Listing | None:
         return owner_at(self._listings.get(asset.symbol, []), market_day(at))
+
+    def _visible(self, asset: Asset, at: datetime, until: datetime) -> pd.DataFrame | None:
+        """Bars closed by `until` of the company that owns the ticker at `at`; None without any."""
+        owner = self._owner(asset, at)
+        if owner is None:
+            return None
+        frame = self._frame(owner)
+        visible = cast("pd.DataFrame", frame[frame.index <= until])
+        return None if visible.empty else visible
 
     def _frame(self, listing: Listing) -> pd.DataFrame:
         """The listing's bars inside its own period and the window, read once."""

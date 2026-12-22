@@ -22,7 +22,7 @@ class _Source:
 
 def _broker(**kwargs: object) -> BacktestBroker:
     clock = BacktestClock(start=et(2026, 1, 5, 10), sessions=[])
-    return BacktestBroker("news", data_source=FakeBacktestDataSource(), clock=clock, budget=Decimal("10000"), **kwargs)
+    return BacktestBroker("news", data_source=FakeBacktestDataSource(), clock=clock, sessions=[], budget=Decimal("10000"), **kwargs)
 
 
 def test_an_injected_news_source_is_returned_as_is() -> None:
