@@ -89,3 +89,12 @@ def test_companies_filing_under_one_ticker_in_the_same_month_are_one_candidate_o
     found = merge_candidates([], {}, [bluebird, foundry, earlier], [])
 
     assert found == [Candidate("BLUE", "0000000009", "BLUE OLD CORP", date(2022, 5, 2)), Candidate("BLUE", None, "BLUE", date(2025, 3, 4))]
+
+
+def test_ended_securities_that_are_not_stocks_are_dropped() -> None:
+    """Alpaca also ends warrants, units, rights, preferred shares and mutual funds, and names some by CUSIP, which its bars refuse."""
+    symbols = ["ATVI", "PTVCA", "LGF-B", "30283W112", "TMCWW", "AACBR", "AAC-U", "ZNAVIX", "FIFIX", "PLMNF", "APCA.WS", "CMA.PRB"]
+
+    found = merge_candidates([], {}, [], [EndedSymbol(symbol, date(2023, 10, 13), "merger") for symbol in symbols])
+
+    assert [candidate.ticker for candidate in found] == ["ATVI", "LGF-B", "PTVCA"]

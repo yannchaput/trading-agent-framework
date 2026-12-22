@@ -6,6 +6,7 @@ company to ask prices for; a `Listing` is a candidate whose prices were found, w
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -14,6 +15,8 @@ from trading_agent_framework.brokers.alpaca.market_data import EndedSymbol
 from trading_agent_framework.fundamentals.sec import Filer
 
 COMMODITY_TRUST_SIC = "6221"  # funds such as DBA, which file 10-Ks like a company
+# Nasdaq's fifth letter tells the security: a share class here, else a warrant (W), right (R), unit (U), mutual fund (X)...
+_STOCK_TICKER = re.compile(r"[A-Z]{1,4}[ABKL]?(-[A-C])?")
 BEFORE_END = timedelta(days=7)  # an ended symbol is asked for as of a day it still traded
 
 
@@ -78,7 +81,7 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
         if filer.sic != COMMODITY_TRUST_SIC and (filer.cik not in latest or filer.filed > latest[filer.cik].filed):
             latest[filer.cik] = filer
 
-    gone = [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.symbol not in known]
+    gone = [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.symbol not in known and _STOCK_TICKER.fullmatch(item.symbol)]
     for filer in latest.values():
         still_listed = bool(ciks.get(filer.cik, set()) & listed)
         owner_unknown = filer.ticker in listed and filer.ticker not in cik_of  # probably the same company
