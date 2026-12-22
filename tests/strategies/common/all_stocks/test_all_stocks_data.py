@@ -119,6 +119,14 @@ def test_last_bar_close_and_company_id_follow_the_owner(source: AllStocksBacktes
     assert (source.last_bar_close(SPY, january, end), source.company_id(SPY, january)) == (end, None)
 
 
+def test_only_a_company_that_lost_the_ticker_has_a_former_name(source: AllStocksBacktestData) -> None:
+    january, march = _close(date(2024, 1, 10)), _close(date(2024, 3, 1))
+
+    assert source.former_name(BBBY, january) == "Bed Bath"
+    assert source.former_name(BBBY, march) is None
+    assert source.former_name(SPY, january) is None
+
+
 @pytest.mark.parametrize("new_first", [NEW_FIRST, date(2024, 1, 22)])  # two weeks later, or the very next session
 def test_a_held_stock_whose_ticker_is_reused_is_closed_at_its_own_price(source: AllStocksBacktestData, new_first: date) -> None:
     source._listings["BBBY"][0] = replace(source._listings["BBBY"][0], first_session=new_first)

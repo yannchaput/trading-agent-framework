@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.agents.tools.fundamentals import fundamentals_tools
@@ -217,3 +219,32 @@ def test_a_fresh_statement_has_no_stale_key() -> None:
     client.company_facts = {"facts": {"us-gaap": {"Assets": {"units": {"USD": [{"val": 999, "filed": "2026-08-01", "form": "10-Q", "end": "2026-06-30", "accn": "a1"}]}}}}}
 
     assert "stale" not in _tools(client)["get_balance_sheet"]("AAPL")  # type: ignore
+
+
+def test_every_tool_reads_the_company_the_strategy_names() -> None:
+    client: Any = _FakeEdgarClient()
+    asked: list[str] = []
+
+    def record(cik: str, **_: object) -> dict[str, object]:
+        asked.append(cik)
+        return {"facts": {}, "filings": {"recent": {}}}
+
+    client.get_company_facts_payload = client.get_submissions_payload = record
+    tools = fundamentals_tools(_strategy(), client=client, cik_of={"BBBY": "0000886158"}.__getitem__)
+
+    for tool in tools:
+        tool("BBBY", "a1") if tool.__name__ == "get_filing_document" else tool("BBBY")
+
+    assert asked == ["0000886158"] * 5
+
+
+def test_an_unknown_company_is_an_error_not_todays_owner_of_the_ticker() -> None:
+    client: Any = _FakeEdgarClient()
+
+    def cik_of(symbol: str) -> str:
+        raise FundamentalsError(f"no SEC company known for {symbol}")
+
+    tools = fundamentals_tools(_strategy(), client=client, cik_of=cik_of)
+
+    assert tools[3]("BBBY") == {"error": "no SEC company known for BBBY"}
+    assert client.freshness_args == []

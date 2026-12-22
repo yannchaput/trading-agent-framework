@@ -77,6 +77,11 @@ class AllStocksBacktestData(BacktestDataSource):
         owner = self._owner(asset, at)
         return owner.cik if owner is not None else None
 
+    def former_name(self, asset: Asset, at: datetime) -> str | None:
+        """Name of the owner of the ticker at `at` when it no longer has it; None for a company still listed (its stored name is only its ticker)."""
+        owner = self._owner(asset, at)
+        return None if owner is None or owner.key == owner.ticker else owner.name
+
     def _owner(self, asset: Asset, at: datetime) -> Listing | None:
         return owner_at(self._listings.get(asset.symbol, []), market_day(at))
 
