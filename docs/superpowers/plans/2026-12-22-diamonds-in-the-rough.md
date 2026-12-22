@@ -4,7 +4,7 @@
 
 **Goal:** Lumibot's two-agent turnaround strategy on the all-stocks universe, with every money rule enforced in code, and a report that says whether it earns paper trading.
 
-**Architecture:** The core gains three point-in-time fixes or readers (SEC statements, company lookup, filing index and press releases). The Form 4 and House readers move to `common/filings/`. A new package `diamonds/` holds pure modules (pool, milestones, sheet, handoff), thin tools around them, and one strategy class that runs the six steps of a session.
+**Architecture:** The core gains three point-in-time fixes or readers (SEC statements, company lookup, filing index and press releases). The Form 4 reader moves to `common/form4.py`. A new package `diamonds/` holds pure modules (pool, milestones, sheet, handoff), thin tools around them, and one strategy class that runs the six steps of a session.
 
 **Tech Stack:** Python 3.14, uv workspace, LangChain agents through `AgentManager`, httpx, pandas, SQLite memory, pytest.
 
@@ -16,7 +16,7 @@
 - No EODHD, no paid data. Orders only in backtests; no broker connector.
 - Reuse the framework, not the rules of other strategies. The core never imports `trading_agent_strategies`.
 - Every number in a prompt is rendered from `DiamondsParams`.
-- Values: `max_positions` **10**, `max_weight` **0.20**, `rebalance_band` **0.02**, invested at most **0.98**, `min_fall` **0.40**, `milestone_sessions` **60**, `extension_sessions` **20**, `cooldown_sessions` **20**, `grace_sessions` **3**, page of **25**, filings of the last **5** sessions, insider and House trades of the last **90** days, live list at most **35** days old.
+- Values: `max_positions` **10**, `max_weight` **0.20**, `rebalance_band` **0.02**, invested at most **0.98**, `min_fall` **0.40**, `milestone_sessions` **60**, `extension_sessions` **20**, `cooldown_sessions` **20**, `grace_sessions` **3**, page of **25**, filings of the last **5** sessions, insider trades of the last **90** days, live list at most **35** days old.
 - A date-only filing counts from the day **after** its date. A filing with an acceptance time counts from that time.
 - No agent gets a tool that shows adjusted prices (`market_data_tools`, `account_tools`, `indicator_tools`).
 - Modules that define agent tools have no `from __future__ import annotations`; each tool has a one-line docstring and returns `{"error": ...}` on a refusal.
@@ -41,7 +41,7 @@
 | `src/trading_agent_framework/fundamentals/edgar_client.py` | + `get_daily_index`, `get_press_release` |
 | `src/trading_agent_framework/agents/tools/fundamentals.py` | + `cik_of` |
 | `src/trading_agent_framework/backtesting/news.py` | + `name_of` |
-| `packages/strategies/.../common/filings/{form4,house_ptr,house_clerk}.py` | readers moved from insider_trades and congress_trades |
+| `packages/strategies/.../common/form4.py` | reader moved from insider_trades |
 | `packages/strategies/.../common/all_stocks/data.py` | + `company_name` |
 | `packages/strategies/.../diamonds/parameters.py` | `DiamondsParams` |
 | `.../diamonds/pool.py` | which stocks fit, and their figures. Pure |
@@ -49,7 +49,7 @@
 | `.../diamonds/handoff.py` | `submit_research` and its checks |
 | `.../diamonds/sheet.py` | target weights to share counts. Pure |
 | `.../diamonds/desk.py` | guarded order tools |
-| `.../diamonds/tools.py` | search, prices, releases, insider and House trades |
+| `.../diamonds/tools.py` | search, prices, releases, insider trades |
 | `.../diamonds/prompts.py` | Lumibot's prompts, rendered |
 | `.../diamonds/agent_diamonds.py` | `DiamondsStrategy` |
 | `scripts/diamonds/decision.py`, `scripts/diamonds/knowledge.py` | the report and the model's knowledge test |
@@ -125,13 +125,13 @@ def test_only_the_release_text_is_cached(): ...       # one request for two call
 
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS. **Step 5:** Commit `feat(fundamentals): read the SEC daily index and earnings releases`.
 
-### Task 4: Move the Form 4 and House readers
+### Task 4: Move the Form 4 reader
 
-**Files:** `git mv` `insider_trades/form4/parse.py` -> `common/filings/form4.py`, `congress_trades/congress/ptr.py` -> `common/filings/house_ptr.py`, `congress_trades/congress/clerk_client.py` -> `common/filings/house_clerk.py`, and their three test files to `tests/strategies/common/filings/`. Update every import, scripts included.
+**Files:** `git mv` `insider_trades/form4/parse.py` -> `common/form4.py` and its test file to `tests/strategies/common/test_form4.py`. Update every import, scripts included.
 
 - [ ] **Step 1:** Move and update imports. No line of logic changes.
-- [ ] **Step 2:** `grep -rn "form4.parse\|congress.ptr\|congress.clerk_client" packages src tests scripts` -> nothing. Whole suite passes with the same number of tests.
-- [ ] **Step 3:** One line in `common/CLAUDE.md`, the two strategies' notes corrected; commit `refactor(common): share the Form 4 and House readers`.
+- [ ] **Step 2:** `grep -rn "form4.parse" packages src tests scripts` -> nothing. Whole suite passes with the same number of tests.
+- [ ] **Step 3:** `insider_trades/CLAUDE.md` corrected; commit `refactor(common): share the Form 4 reader`.
 
 ### Task 5: The pool
 
@@ -214,7 +214,7 @@ Desk rules, one test each: the agent's `submit_order(symbol, quantity, side)` se
 - Produces:
   - `Sources`: `add(key: str, day: date)`, `seen: dict[str, date]`, `clear()`. Keys are accession numbers and news headlines, compared without case or outer spaces.
   - `tracked(tools, sources)`: wraps `get_filings` and `search_news` so that what they return is added. `functools.wraps`, and flags kept.
-  - `diamond_tools(strategy, *, pool: Callable[[], list[PoolRow]], cik_of, sources, edgar, clerk, params) -> list`: `search_fallen_stocks(sort="newest filing", page=1)`, `get_price_history(symbol, sessions=60)`, `get_earnings_release(symbol)`, `get_insider_trades(symbol)`, `get_house_trades(symbol)`.
+  - `diamond_tools(strategy, *, pool: Callable[[], list[PoolRow]], cik_of, sources, edgar, params) -> list`: `search_fallen_stocks(sort="newest filing", page=1)`, `get_price_history(symbol, sessions=60)`, `get_earnings_release(symbol)`, `get_insider_trades(symbol)`.
   - `recent_forms(edgar, sessions: Sequence[date]) -> dict[str, set[str]]`: forms by CIK over the 5 sessions before today.
   - `researcher_prompt(params) -> str`, `trader_prompt(params) -> str`, `RESEARCH_TASK`, `TRADER_TASK`.
 
@@ -228,14 +228,11 @@ def test_price_history_is_as_traded(): ...
 def test_earnings_release_is_the_latest_8k_with_item_2_02(): ...   # accepted before now; text cut at 8,000 characters; adds its accession to Sources
 def test_insider_trades_are_open_market_and_filed_before_today(): ...
 def test_insider_trades_name_none_when_there_are_none(): ...
-def test_house_trades_cover_every_member(): ...               # two members, same ticker; filed today is hidden
 def test_prompts_have_no_number_that_is_not_a_setting(): ...  # render with max_positions=7, max_weight=0.15: "7" and "15%" appear, "10" and "20%" do not
 def test_prompts_never_mention_previous_notes(): ...
 ```
 
-House reports are read once per year index, and each PDF once, through the client's cache. A report that cannot be read is counted in the answer (`unreadable`), never raised.
-
-The researcher's prompt keeps Lumibot's sentences: the whole market, no watchlist, genuine comebacks against falling knives with its four marks, the evidence list, several sectors, exit triggers, "use only information available by today", "do not trade". It adds the milestone rule, that picking nothing is a valid answer, and that recent reports come from `get_filings` with forms `SC 13D`, `SC 13G`, `SCHEDULE 13D`, `SCHEDULE 13G` for large holders.
+The researcher's prompt keeps Lumibot's sentences: the whole market, no watchlist, genuine comebacks against falling knives with its four marks, the evidence list without politicians, several sectors, exit triggers, "use only information available by today", "do not trade". It adds the milestone rule, that picking nothing is a valid answer, and that recent reports come from `get_filings` with forms `SC 13D`, `SC 13G`, `SCHEDULE 13D`, `SCHEDULE 13G` for large holders.
 
 - [ ] **Step 1:** Tests. **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS. **Step 5:** Commit `feat(diamonds): give the researcher its sources`.
 
