@@ -465,6 +465,7 @@ def parse_filings(
     report_dates = recent.get("reportDate", [])
     acceptances = recent.get("acceptanceDateTime", [])
     primary_docs = recent.get("primaryDocument", [])
+    items = recent.get("items", [])
     rows: list[dict[str, Any]] = []
     for idx, filing_form in enumerate(forms):
         if form and str(filing_form).upper() != form.upper():
@@ -481,6 +482,7 @@ def parse_filings(
                 "filing_date": filing_dates[idx] if idx < len(filing_dates) else None,
                 "report_date": report_dates[idx] if idx < len(report_dates) else None,
                 "primary_document": primary_document,
+                "items": items[idx] if idx < len(items) else "",
                 "document_url": filing_url(cik, accession, primary_document),
             }
         )

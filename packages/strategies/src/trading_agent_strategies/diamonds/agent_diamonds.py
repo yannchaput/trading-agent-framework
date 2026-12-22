@@ -19,7 +19,6 @@ from trading_agent_framework.entities.enums import OrderSide, PositionSide
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.memory.tools import memory_tools
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, all_stocks_parameters, ensure_all_stocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
@@ -84,7 +83,6 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     def initialize(self) -> None:
         """Create the two agents, the order desk and the state (once per run)."""
-        self.sleeptime = "1D"
         self.iteration_start_time = parse_rebalance_time("11:00")
         require_news_provider(self.broker, "the researcher needs")
         self._params = params = DiamondsParams(**{field.name: self.parameters[field.name] for field in fields(DiamondsParams)})
@@ -93,7 +91,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         self._state = self._store.load()
         if self._companies is None:
             self._companies = ListedCompanies(default_output_dir() / LIVE_FILE, self._edgar, max_age_days=params.max_list_age_days, warn=self._warn)
-        self._sectors = Sectors(self._edgar, self._yahoo_sector or SectorProvider().get_sector)
+        self._sectors = Sectors(self._edgar, self._yahoo_sector or SectorProvider(self.project_root / "cache" / "yahoo_sectors.json").get_sector)
         self._pool: list[PoolRow] = []
         self._sources, self._recorder, self._desk = Sources(), ResearchRecorder(params), OrderDesk(self)
         self._decisions = RunLog(lambda: self.run_file("decisions.jsonl"), what="decision log")
@@ -123,7 +121,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         try:
             held = self._held()
             self._match_book(held, today)
-            self._sell_overdue(held, today)
+            self._sell_required(held, today)
             self._pool = self._find_pool(today)
             self._session["pool"] = len(self._pool)
             research = self._research(held, today)
@@ -153,18 +151,24 @@ class DiamondsStrategy(OrderLoggingStrategy):
                 price = f" for ${self._last_sale[symbol]:.2f} a share" if symbol in self._last_sale else ""
                 self._forget(symbol, f"The position was closed{price} without an order of ours: the stock stopped trading (merger, bankruptcy or delisting).", how="delisted", sold=today)
         for symbol in held.keys() - self._state.holdings.keys():
-            # A sale that did not fill is sent again at once; anything else gets the usual days of grace.
-            due = today - timedelta(days=30) if in_cooldown(self._state, symbol, today, self._params) else today
-            self.log_warning(f"{symbol} is held without a record: its milestone is set to {due}")
-            self._state.holdings[symbol] = Holding(symbol, today, _UNKNOWN_MILESTONE, due, today - timedelta(days=1), "none", "none recorded")
+            if in_cooldown(self._state, symbol, today, self._params):
+                continue  # its sale did not fill: `_sell_required` sends it again
+            self.log_warning(f"{symbol} is held without a record: it gets the usual days of grace")
+            self._state.holdings[symbol] = Holding(symbol, today, _UNKNOWN_MILESTONE, today, today - timedelta(days=1), "none", "none recorded")
         self._store.save(self._state)
 
-    def _sell_overdue(self, held: dict[str, _Held], today: date) -> None:
-        """Sell the holdings whose milestone passed without a verdict, and take them out of `held`."""
-        late = [symbol for symbol, holding in self._state.holdings.items() if overdue(holding, today, self._params)]
-        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].quantity, held[symbol].price, 0.0, 0.0) for symbol in late)
+    def _sell_required(self, held: dict[str, _Held], today: date) -> None:
+        """Sell the holdings whose milestone passed without a verdict, and again those whose sale did not fill. Both leave `held`."""
+        overdue_ones = [symbol for symbol, holding in self._state.holdings.items() if overdue(holding, today, self._params)]
+        unsold = [symbol for symbol in held if symbol not in self._state.holdings]
+        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].quantity, held[symbol].price, 0.0, 0.0) for symbol in overdue_ones + unsold)
         self._desk.place_required()
-        for symbol in self._desk.placed:
+        for symbol in unsold:
+            self.log_warning(f"{symbol}: its sale did not fill, sent again")
+            del held[symbol]  # when the order failed too, the next session tries once more
+        for symbol in overdue_ones:
+            if symbol not in self._desk.sent:
+                continue
             text = f"Sold by the deadline rule: no verdict on its milestone ({self._state.holdings[symbol].milestone}), due {self._state.holdings[symbol].due}."
             self.log_info(f"{symbol}: {text}")
             self.memory.remember_decision(text, symbol=symbol, action="sell")
@@ -188,9 +192,12 @@ class DiamondsStrategy(OrderLoggingStrategy):
                     rows.append((last, row))
         forms = recent_forms(self._edgar, today, self._params.filing_sessions, self._warn) if rows else {}
         named: list[PoolRow] = []
-        for row in (row for last, row in rows if last == newest):  # an older last bar: the stock is halted or no longer trades
+        for last, row in rows:
+            if last < newest:
+                continue  # halted, or no longer trades
             cik = companies.cik(row.symbol, now)
-            named.append(replace(row, company=companies.name(row.symbol, now) or row.symbol, forms=forms.get(cik or "", ()), has_filings=cik is not None))
+            company = companies.name(row.symbol, now) or row.symbol
+            named.append(replace(row, company=company, forms=forms.get(cik or "", ()), has_filings=cik is not None))
         self.log_info(f"{len(named)} stocks fell at least {self._params.min_fall:.0%} and are rising again")
         return named
 
@@ -237,7 +244,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     def _record(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
         """Bring the state and the theses in line with the orders that were placed."""
-        placed = self._desk.placed
+        placed = self._desk.sent
         sold = [symbol for symbol in held if symbol not in research.weights and symbol in placed]
         bought = [symbol for symbol in research.picks if symbol in placed]
         self._state.holdings |= {symbol: holding for symbol, holding in research.holdings.items() if symbol in held or symbol in bought}
@@ -265,7 +272,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
     # --- helpers -----------------------------------------------------------------------------------
 
     def _today(self) -> date:
-        return self.clock.now().astimezone(MARKET_TZ).date()
+        return market_day(self.clock.now())
 
     def _warn(self, message: str) -> None:
         self.log_warning(message)

@@ -1,7 +1,12 @@
 """Sector metadata provider using yfinance. Cached per instance."""
 
+import json
 import logging
 from bisect import bisect_right
+from pathlib import Path
+
+from trading_agent_framework.utils.log import ColorLogger
+from trading_agent_strategies.common.json_state import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -117,9 +122,10 @@ class SectorProvider:
     sector classification, not point-in-time data. Acceptable for a diagnostic.
     """
 
-    def __init__(self) -> None:
-        """Create a provider with an empty cache."""
-        self._cache: dict[str, str] = {}
+    def __init__(self, path: Path | None = None) -> None:
+        """Create a provider; with `path` the sectors found are kept in that JSON file for the next run."""
+        self._path = path
+        self._cache: dict[str, str] = json.loads(path.read_text(encoding="utf-8")) if path is not None and path.exists() else {}
 
     def get_sector(self, symbol: str) -> str:
         """Return sector string or 'UNKNOWN'. Caches per instance."""
@@ -127,6 +133,8 @@ class SectorProvider:
             return self._cache[symbol]
         sector = self._fetch_sector(symbol)
         self._cache[symbol] = sector
+        if self._path is not None and sector != UNKNOWN:  # a failed request also ends as UNKNOWN: asked again next time
+            atomic_write_json(self._path, {ticker: known for ticker, known in self._cache.items() if known != UNKNOWN}, log=ColorLogger(logger, "sectors"), what="sector list")
         return sector
 
     def get_sector_map(self, symbols: list[str]) -> dict[str, str]:

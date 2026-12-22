@@ -144,7 +144,7 @@ def test_code_places_the_required_sales_the_trader_left_out_and_no_purchase() ->
     desk.place_required()
 
     assert _sent(broker) == [("TRIM", "sell", 10), ("SELL", "sell", 100), ("TRIM", "sell", 20)]
-    assert set(desk.placed) == {"SELL", "TRIM"}
+    assert set(desk.sent) == {"SELL", "TRIM"}
 
 
 def test_a_refused_sale_is_tried_again_but_an_unknown_outcome_never_is() -> None:
@@ -156,7 +156,7 @@ def test_a_refused_sale_is_tried_again_but_an_unknown_outcome_never_is() -> None
     desk.place_required()
 
     assert _sent(broker) == [("SELL", "sell", 100)]
-    assert set(desk.placed) == {"SELL", "TRIM"}
+    assert set(desk.sent) == {"SELL", "TRIM"}
 
 
 def test_order_tools_are_marked_as_trading() -> None:

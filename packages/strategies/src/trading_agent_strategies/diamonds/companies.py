@@ -8,12 +8,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+import pandas as pd
+
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.sector_provider import UNKNOWN, sector_of_industry
-from trading_agent_strategies.common.universe_history import UniverseHistory, month_universe
+from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe
 
 if TYPE_CHECKING:
     from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
@@ -79,9 +80,9 @@ class PastCompanies:
         self._history = history
         self._data = data
         names: dict[str, list[tuple[date, str]]] = {}
-        for year, quarter in sorted({(day.year, (day.month - 1) // 3 + 1) for day in (start - _YEAR + timedelta(days=step) for step in range(0, (end - start + _YEAR).days + 1, 28))}):
+        for quarter in pd.period_range(start - _YEAR, end, freq="Q"):
             try:
-                table = edgar.get_filers_table(year, quarter)
+                table = edgar.get_filers_table(quarter.year, quarter.quarter)
             except FundamentalsNotFoundError:
                 continue  # not published yet
             for cik, filed, name in sec.parse_filer_names(table):
@@ -98,13 +99,17 @@ class PastCompanies:
 
     def name(self, symbol: str, at: datetime) -> str | None:
         """The name on its last report before that day, else the name the universe has for a company that is gone."""
-        day = at.astimezone(MARKET_TZ).date()
+        day = market_day(at)
         known = [name for filed, name in self._names.get(self.cik(symbol, at) or "", []) if filed < day]
-        return known[-1] if known else self._data.former_name(Asset(symbol), at)
+        if known:
+            return known[-1]
+        owner = self._data.owner(Asset(symbol), at)
+        return owner.name if owner is not None and owner.gone else None
 
     def still_listed(self, symbol: str, at: datetime) -> bool:
         """False for a company that is gone or changed ticker."""
-        return self._data.former_name(Asset(symbol), at) is None
+        owner = self._data.owner(Asset(symbol), at)
+        return owner is not None and not owner.gone
 
 
 class ListedCompanies:

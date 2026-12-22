@@ -10,14 +10,13 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import pandas as pd
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
-from trading_agent_strategies.common.sessions import completed_bars
+from trading_agent_strategies.common.sessions import bar_dates, completed_bars
+from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.diamonds.milestones import source_key
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import YEAR, PoolRow, as_traded
@@ -30,6 +29,7 @@ _REPORTS = frozenset({"8-K", "10-Q", "10-K", "6-K", "20-F", "40-F"})  # what a c
 _RELEASE_CHARS = 8_000
 _MAX_FORM4 = 40  # filings read per stock: a large company files several a day
 _MAX_TRADES = 20
+_MAX_FILINGS = 1_000
 
 
 class Sources:
@@ -61,7 +61,7 @@ def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) ->
             for filing in answer.get("filings", []):
                 sources.add(answer["symbol"], filing["accession_number"], date.fromisoformat(filing["filing_date"]))
             for article in answer.get("facts", {}).get("articles", []):
-                day = datetime.fromisoformat(str(article["created_at"])).astimezone(MARKET_TZ).date()
+                day = market_day(datetime.fromisoformat(str(article["created_at"])))
                 for symbol in article["symbols"]:
                     sources.add(from_alpaca_symbol(symbol), str(article["headline"]), day)
             return answer
@@ -118,13 +118,10 @@ def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
     }
 
 
-def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[dict[str, str]]:
-    """The company's filings of one form public at `now`, newest first: accession, day, document and 8-K items."""
+def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[dict[str, Any]]:
+    """The company's filings of one form public at `now`, newest first."""
     # shortcut: only the last 1,000 filings or one year; read the older pages if a company files more than that.
-    recent = edgar.get_submissions_payload(cik, as_of=now).get("filings", {}).get("recent", {})
-    names = ("form", "accessionNumber", "filingDate", "acceptanceDateTime", "primaryDocument", "items")
-    rows: list[dict[str, str]] = [dict(zip(names, values, strict=True)) for values in zip(*(recent.get(name, []) for name in names), strict=False)]
-    return [row for row in rows if row["form"] == form and sec.known_at(row["acceptanceDateTime"] or row["filingDate"], now)]
+    return sec.parse_filings(edgar.get_submissions_payload(cik, as_of=now), cik=cik, as_of=now, form=form, limit=_MAX_FILINGS)
 
 
 def _trade(trade: Form4Trade) -> dict[str, Any]:
@@ -179,11 +176,11 @@ def diamond_tools(
             bars = strategy.get_historical_prices(symbol, wanted + 1)  # one more: today's own bar is dropped
         except TradingFrameworkError as exc:
             return {"error": str(exc)}
-        frame = None if bars is None else completed_bars(bars.df, strategy.clock.now().astimezone(MARKET_TZ).date()).tail(wanted)
+        frame = None if bars is None else completed_bars(bars.df, market_day(strategy.clock.now())).tail(wanted)
         if frame is None or frame.empty:
             return {"error": f"no prices for {symbol}"}
         shown = as_traded(frame)
-        days = [stamp.astimezone(MARKET_TZ).date().isoformat() for stamp in pd.DatetimeIndex(shown.index).to_pydatetime()]
+        days = [day.isoformat() for day in bar_dates(shown)]
         return {"symbol": symbol, "prices": [{"date": day, "close": round(close, 4), "volume": round(volume)} for day, close, volume in zip(days, shown["close"], shown["volume"], strict=True)]}
 
     def get_earnings_release(symbol: str) -> dict[str, Any]:
@@ -194,35 +191,35 @@ def diamond_tools(
             filing = next((row for row in _filings(edgar, cik, "8-K", strategy.clock.now()) if "2.02" in row["items"].split(",")), None)
             if filing is None:
                 return {"error": f"no earnings release filed by {symbol}; try get_filings (foreign companies use form 6-K)"}
-            text = edgar.get_press_release(cik, filing["accessionNumber"])
+            text = edgar.get_press_release(cik, filing["accession_number"])
         except FundamentalsError as exc:
             return {"error": str(exc)}
         if text is None:
-            return {"error": f"the 8-K {filing['accessionNumber']} of {filing['filingDate']} has no press release attached"}
-        sources.add(symbol, filing["accessionNumber"], date.fromisoformat(filing["filingDate"]))
-        return {"symbol": symbol, "accession_number": filing["accessionNumber"], "filing_date": filing["filingDate"], "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
+            return {"error": f"the 8-K {filing['accession_number']} of {filing['filing_date']} has no press release attached"}
+        sources.add(symbol, filing["accession_number"], date.fromisoformat(filing["filing_date"]))
+        return {"symbol": symbol, "accession_number": filing["accession_number"], "filing_date": filing["filing_date"], "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
 
     def get_insider_trades(symbol: str) -> dict[str, Any]:
         """List the recent open-market purchases and sales of a company's own shares by its officers and directors."""
         symbol, now = symbol.strip().upper(), strategy.clock.now()
-        since = now.astimezone(MARKET_TZ).date() - timedelta(days=params.insider_days)
+        since = market_day(now) - timedelta(days=params.insider_days)
         trades: list[Form4Trade] = []
         unreadable = 0
         try:
             cik = cik_of(symbol)
-            filings = [row for row in _filings(edgar, cik, "4", now) if date.fromisoformat(row["filingDate"]) >= since]
+            filings = [row for row in _filings(edgar, cik, "4", now) if date.fromisoformat(row["filing_date"]) >= since]
             for row in filings[:_MAX_FORM4]:
-                filed = date.fromisoformat(row["filingDate"])
-                text = edgar.get_filing_text(cik, row["accessionNumber"], sec.raw_form4_document(row["primaryDocument"]))
+                filed = date.fromisoformat(row["filing_date"])
+                text = edgar.get_filing_text(cik, row["accession_number"], sec.raw_form4_document(row["primary_document"]))
                 try:
-                    filing = parse_form4(text, accession=row["accessionNumber"], filed=filed, ticker=symbol)
+                    filing = parse_form4(text, accession=row["accession_number"], filed=filed, ticker=symbol)
                 except InsiderDataError:
                     unreadable += 1
                     continue
                 if filing.issuer_cik.lstrip("0") != cik.lstrip("0"):
                     continue  # the company trading another company's shares
                 trades += filing.trades
-                sources.add(symbol, row["accessionNumber"], filed)
+                sources.add(symbol, row["accession_number"], filed)
         except FundamentalsError as exc:
             return {"error": str(exc)}
         answer: dict[str, Any] = {

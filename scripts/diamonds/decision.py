@@ -9,6 +9,7 @@ uv run --env-file env/.env.<strategy>.paper python -m scripts.diamonds.decision 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -24,8 +25,9 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks, ensure_all_stocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
+from trading_agent_strategies.common.sessions import bar_dates
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
-from trading_agent_strategies.diamonds.pool import MONTH, YEAR, pool_row
+from trading_agent_strategies.diamonds.pool import MONTH, YEAR, PoolRow, pool_row
 
 THIN = 1e6  # dollars traded per day
 OWN_COST = 0.0005  # what the backtest charges
@@ -111,6 +113,39 @@ def without_thin(fills: pd.DataFrame) -> pd.DataFrame:
     return fills[keep]
 
 
+def month_pool(frames: Mapping[str, pd.DataFrame], first: date, params: DiamondsParams, min_dollars: float) -> dict[str, PoolRow]:
+    """The stocks the strategy could buy on the session `first`, that trade at least `min_dollars` a day."""
+    past = {}
+    for key, frame in frames.items():
+        if at := frame.index.searchsorted(first):
+            past[key] = frame.iloc[max(0, at - YEAR - 1) : at]
+    newest = max((frame.index[-1] for frame in past.values()), default=None)
+    pool = {}
+    for key, frame in past.items():
+        if frame.index[-1] != newest or first not in frames[key].index:
+            continue  # halted, or gone that day
+        row = pool_row(key, frame, params)
+        if row is not None and row.dollars_per_day >= min_dollars:
+            pool[key] = row
+    return pool
+
+
+def stock_path(frame: pd.DataFrame, days: Sequence[date], end: date | None, payout: Callable[[], float]) -> tuple[pd.Series, float]:
+    """One dollar in a stock bought at the open of `days[0]`: its value at each close, and at the open of `end` when it is sold.
+
+    A stock that stopped trading is worth its last close times `payout()` from then on.
+    """
+    cost, last = frame.at[days[0], "open"], frame.index[-1]
+    path = frame["close"].reindex(days).ffill() / cost
+    if last < (end or days[-1]):
+        paid = payout()
+        path[path.index > last] *= paid
+        return path, frame["close"].iloc[-1] * paid / cost
+    if end in frame.index:
+        return path, frame.at[end, "open"] / cost
+    return path, path.iloc[-1]
+
+
 def basket(
     frames: Mapping[str, pd.DataFrame],
     members: Mapping[str, set[str]],
@@ -138,37 +173,34 @@ def basket(
     months: dict[str, list[date]] = {}
     for day in window:
         months.setdefault(f"{day:%Y-%m}", []).append(day)
-    starts = [days[0] for days in months.values()][1:]
-    value, held, terms = 1.0, {}, {}  # dollars per company at the last open seen; price and volume to cost its sale
+    ends = [days[0] for days in months.values()][1:]
+    value = 1.0
+    held: dict[str, float] = {}  # value per company
+    rows: dict[str, PoolRow] = {}  # what the cost of a trade depends on
     curve = {window[0] - timedelta(days=1): 1.0}  # what was paid, so the first session counts
     sizes: list[int] = []
-    for (month, days), end in zip(months.items(), [*starts, None], strict=True):
-        first = days[0]
-        listed = {key: frames[key] for key in members.get(month, ()) if key in frames}
-        past = {key: frame.iloc[max(0, at - YEAR - 1) : at] for key, frame in listed.items() if (at := frame.index.searchsorted(first))}
-        newest = max((frame.index[-1] for frame in past.values()), default=None)
-        rows = {key: pool_row(key, frame, params) for key, frame in past.items() if frame.index[-1] == newest and first in frames[key].index}
-        chosen = {key: row for key, row in rows.items() if row is not None and row.dollars_per_day >= min_dollars}
-        terms |= {key: (row.price, row.dollars_per_day) for key, row in chosen.items()}
-        target = value / len(chosen) if chosen else 0.0
-        value -= sum(abs((target if key in chosen else 0.0) - held.get(key, 0.0)) * cost(*terms[key]) for key in {*chosen, *held})
-        sizes.append(len(chosen))
-        held = dict.fromkeys(chosen, value / len(chosen)) if chosen else {}
-
-        total = pd.Series(0.0 if held else value, index=pd.Index(days))
-        for key, dollars in held.items():
-            frame = frames[key]
-            path = frame["close"].reindex(days).ffill() / frame.at[first, "open"]
-            next_open = frame["open"].get(end, None) if end is not None else None
-            if (last := frame.index[-1]) < days[-1] or (end is not None and last < end):
-                paid = payout(key)
-                path[path.index > last] *= paid
-                next_open = frame["close"].iloc[-1] * paid
-            total += dollars * path
-            held[key] = dollars * (path.iloc[-1] if next_open is None else next_open / frame.at[first, "open"])
+    for (month, days), end in zip(months.items(), [*ends, None], strict=True):
+        pool = month_pool({key: frames[key] for key in members.get(month, ()) if key in frames}, days[0], params, min_dollars)
+        rows |= pool
+        sizes.append(len(pool))
+        target = value / len(pool) if pool else 0.0
+        for key in {*pool, *held}:
+            traded = abs((target if key in pool else 0.0) - held.get(key, 0.0))
+            value -= traded * cost(rows[key].price, rows[key].dollars_per_day)
+        if not pool:
+            held = {}
+            curve |= dict.fromkeys(days, value)
+            continue
+        share = value / len(pool)
+        total = pd.Series(0.0, index=pd.Index(days))
+        value, held = 0.0, {}
+        for key in pool:
+            path, final = stock_path(frames[key], days, end, functools.partial(payout, key))
+            total += share * path
+            value += share * final
+            if end is None or frames[key].index[-1] >= end:  # else it was paid out: there is nothing left to sell
+                held[key] = share * final
         curve |= total.to_dict()
-        value = sum(held.values()) if held else value
-        held = {key: dollars for key, dollars in held.items() if frames[key].index[-1] >= (end or first)}  # a dead one is cash already
     return pd.Series(curve), sizes
 
 
@@ -206,7 +238,13 @@ def count_log(records: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], dic
         ended.update(end["how"] for end in record.get("ended", ()))
         for line in record.get("sheet", ()):
             if line["action"] in sheet:
-                sheet[line["action"]]["refused" if not line["sent"] else "followed" if line["sent"] >= line["shares"] * 0.999 else "reduced"] += 1
+                if not line["sent"]:
+                    outcome = "refused"
+                elif line["sent"] < line["shares"] * 0.999:
+                    outcome = "reduced"
+                else:
+                    outcome = "followed"
+                sheet[line["action"]][outcome] += 1
     return dict(ended), sheet
 
 
@@ -215,7 +253,7 @@ def load_frames(built: AllStocks, last: date) -> dict[str, pd.DataFrame]:
     frames: dict[str, pd.DataFrame] = {}
     for listing in built.listings:
         frame = read_bars(built.cache_dir, listing.file)
-        frame = frame.set_axis(pd.Index([moment.date() for moment in pd.DatetimeIndex(frame.index).tz_convert(MARKET_TZ)]))
+        frame = frame.set_axis(pd.Index(bar_dates(frame)))
         frame = frame[(frame.index >= listing.first_session) & (frame.index <= min(listing.last_session, last))]
         if len(frame):
             frames[listing.key] = frame
@@ -240,7 +278,7 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
     settings = json.loads((run_dir / "settings.json").read_text())
     params = DiamondsParams(**{name: value for name, value in settings["parameters"].items() if name in DiamondsParams.__dataclass_fields__})
     equity = pd.read_parquet(run_dir / "equity.parquet")
-    days = [moment.date() for moment in pd.DatetimeIndex(equity.index).tz_convert(MARKET_TZ)]
+    days = bar_dates(equity)
     own, spy = equity["portfolio_value"].set_axis(days), equity["benchmark_close"].set_axis(days)
     budget = float(settings["budget"])
     fills = with_volume(read_fills(pd.read_parquet(run_dir / "trades.parquet"), built.listings), frames)
@@ -292,31 +330,31 @@ def main() -> None:
     parser.add_argument("--known-until", type=date.fromisoformat, metavar="YYYY-MM-DD", help="last day the model knows (knowledge.py): what follows is shown apart")
     args = parser.parse_args()
 
-    windows = [pd.DatetimeIndex(pd.read_parquet(run / "equity.parquet").index).tz_convert(MARKET_TZ) for run in args.runs]
-    first, last = min(window[0] for window in windows).date(), max(window[-1] for window in windows).date()
+    days = [day for run in args.runs for day in bar_dates(pd.read_parquet(run / "equity.parquet"))]
+    first, last = min(days), max(days)
     built = ensure_all_stocks(first, last)
     listings = {listing.key: listing for listing in built.listings}
     lookup = EndingLookup(Path.cwd())
-    paid: dict[str, float] = {}
 
+    @functools.cache
     def payout(key: str) -> float:
         """Share of its last price a company that is gone paid; a company still listed is only halted."""
-        if "@" not in key:
-            return 1.0
-        if key not in paid:
-            listing = listings[key]
-            paid[key] = float(lookup(listing.ticker, listing.last_session, listing.cik).payout)
-        return paid[key]
+        listing = listings[key]
+        return float(lookup(listing.ticker, listing.last_session, listing.cik).payout) if listing.gone else 1.0
 
     others: dict[str, pd.Series] = {}
     if args.bull_bear:
         equity = pd.read_parquet(args.bull_bear / "equity.parquet")
-        others["bull_bear"] = equity["portfolio_value"].set_axis([moment.date() for moment in pd.DatetimeIndex(equity.index).tz_convert(MARKET_TZ)])
+        others["bull_bear"] = equity["portfolio_value"].set_axis(bar_dates(equity))
     frames = load_frames(built, last)
     passed = [report(run, built, frames, payout, others, args.known_until) for run in args.runs]
-    if len(passed) < 2:
-        print("\nOne run is not enough: two runs with the same settings differ. Both must pass.")
-    print(f"\nVERDICT: {'PASS, paper trading next' if all(passed) and len(passed) >= 2 else 'NO GO' if not all(passed) else 'run it once more'}")
+    if not all(passed):
+        answer = "NO GO"
+    elif len(passed) < 2:
+        answer = "run it once more: two runs with the same settings differ, and both must pass"
+    else:
+        answer = "PASS, paper trading next"
+    print(f"\nVERDICT: {answer}")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from trading_agent_framework.agents.tools import trading_tools
+from trading_agent_framework.agents.tools import only, trading_tools
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import BrokerUncertainError, TradingFrameworkError
 from trading_agent_strategies.common.rebalancer import submit_buy
@@ -23,8 +23,7 @@ _SIDES = {"buy": "buy", "sell": "sell", "trim": "sell"}
 class OrderDesk:
     """Places the orders of one session and remembers them, so that nothing is sent twice.
 
-    `placed` holds the last order per stock, None when the broker's answer is unknown: such an order counts as sent.
-    `sent` holds the shares ordered per stock.
+    `sent` holds the shares ordered per stock. An order whose outcome is unknown counts as sent.
     """
 
     def __init__(self, strategy: Strategy) -> None:
@@ -34,12 +33,11 @@ class OrderDesk:
         self.sent: dict[str, Decimal] = {}
         self._tried: set[str] = set()
         self._sales: list[Order] = []
-        self.placed: dict[str, Order | None] = {}
 
     def set_sheet(self, lines: Iterable[SheetLine]) -> None:
         """Work on a new sheet."""
         self._sheet = {line.symbol: line for line in lines}
-        self.sent, self._tried, self.placed = {}, set(), {}  # `_sales` stays: a purchase also waits for the sales of the sheet before
+        self.sent, self._tried = {}, set()  # `_sales` stays: a purchase also waits for the sales of the sheet before
 
     def place_required(self) -> None:
         """Place the sales the sheet requires and that were not sent yet. Never a purchase."""
@@ -78,8 +76,7 @@ class OrderDesk:
 
         for tool in (submit_order, close_position):
             vars(tool)["mutates_trading"] = True
-        get_orders = next(tool for tool in trading_tools(self._strategy) if tool.__name__ == "get_orders")
-        return [submit_order, close_position, get_orders]
+        return [submit_order, close_position, *only(trading_tools(self._strategy), {"get_orders"})]
 
     def _sales_first(self) -> dict[str, Any] | None:
         """A refusal while a required sale was not tried yet; else None, once the sales had time to fill (they pay for the purchases)."""
@@ -104,14 +101,12 @@ class OrderDesk:
                 order = strategy.submit_order(strategy.create_order(symbol, quantity, "sell"))
         except BrokerUncertainError as exc:
             self.sent[symbol] = line.shares  # it may exist: never sent again
-            self.placed[symbol] = None
             return {"error": f"the outcome of this order is unknown ({exc}); do not send it again"}
         except TradingFrameworkError as exc:
             return {"error": str(exc)}
         if order is None:
             return {"error": f"there is no position in {symbol}"}
         self.sent[symbol] = self.sent.get(symbol, Decimal(0)) + quantity
-        self.placed[symbol] = order
         if line.action != "buy":
             self._sales.append(order)
         return {"identifier": order.identifier, "symbol": symbol, "side": order.side.value, "quantity": float(quantity), "status": order.status.value}

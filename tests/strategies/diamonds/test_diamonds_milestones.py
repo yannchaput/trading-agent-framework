@@ -74,10 +74,6 @@ def test_a_pending_milestone_stays_even_when_it_is_repeated() -> None:
     assert _apply(_review("pending", next_milestone=HELD.milestone, next_due="2025-05-06")) == HELD
 
 
-def test_a_sale_needs_no_milestone() -> None:
-    assert _apply(_review("missed", verdict="sell")) == HELD
-
-
 @pytest.mark.parametrize(("today", "late"), [(date(2025, 5, 6), False), (date(2025, 5, 9), False), (date(2025, 5, 12), True)])
 def test_a_holding_is_overdue_after_the_third_session(today: date, late: bool) -> None:
     assert overdue(HELD, today, PARAMS) is late

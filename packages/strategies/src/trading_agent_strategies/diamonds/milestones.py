@@ -127,8 +127,6 @@ def apply_review(holding: Holding, review: Mapping[str, Any], sources: Mapping[s
     """
     who, state = holding.symbol, review.get("state")
     next_milestone, next_due = str(review.get("next_milestone") or "").strip(), str(review.get("next_due") or "").strip()
-    if review.get("verdict") == "sell":
-        return holding
     match state:
         case "pending":
             if (next_milestone and next_milestone != holding.milestone) or (next_due and next_due != holding.due.isoformat()):

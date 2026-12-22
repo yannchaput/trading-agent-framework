@@ -64,6 +64,11 @@ class Listing:
     first_session: date
     last_session: date
 
+    @property
+    def gone(self) -> bool:
+        """Whether the company no longer has the ticker. Its `name` is a real one only then: a listed company's is its ticker."""
+        return self.key != self.ticker
+
 
 def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers: Iterable[Filer], ended: Iterable[EndedSymbol]) -> list[Candidate]:
     """Today's stocks plus the companies that disappeared, once per ticker they had, sorted by key.

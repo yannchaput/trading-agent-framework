@@ -96,12 +96,11 @@ class ResearchRecorder(SubmitRecorder):
         for symbol, review in reviewed:
             if review.get("verdict") not in ("keep", "sell"):
                 raise HandoffError(f"{symbol}: verdict must be keep or sell, got {review.get('verdict')!r}")
-            holding = apply_review(state.holdings[symbol], review, sources, today, self._params)
             required_text(review, "reason", symbol, _MAX_CHARS)
             research.reviews[symbol] = review
             if review["verdict"] == "keep":
                 research.weights[symbol] = self._target_weight(symbol, review)
-                research.holdings[symbol] = holding
+                research.holdings[symbol] = apply_review(state.holdings[symbol], review, sources, today, self._params)
         for index, pick in enumerate(items(picks, "picks"), start=1):
             symbol = key(pick, "symbol", index)
             self._check_buyable(symbol, state, today, research.picks)

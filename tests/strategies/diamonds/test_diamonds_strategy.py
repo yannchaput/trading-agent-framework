@@ -290,12 +290,21 @@ def test_a_sold_holding_closes_its_thesis_and_starts_the_cooldown(world: _World)
     assert "was sold on 2026-09-16" in answers[0]["error"]
 
 
-def test_a_sale_that_did_not_fill_is_sent_again(world: _World) -> None:
+def test_a_sale_that_did_not_fill_is_sent_again(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DiamondsStrategy, "run_file", lambda self, name: tmp_path / name)
     world.buy_acme()
     world.session(date(2026, 9, 16), [_reviews(_review("ACME", "sell", "missed"))])
 
     world.session(date(2026, 9, 17), [_picks()])  # ACME is still in the account
 
+    assert world.orders == [("sell", "ACME")]
+    records = [json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines()]
+    assert [end for record in records for end in record["ended"]] == [{"symbol": "ACME", "how": "missed"}]  # one ending, not a forced sale too
+
+    world.broker.refused = {"ACME"}
+    world.session(date(2026, 9, 18), [_picks()])
+    world.broker.refused = set()
+    world.session(date(2026, 9, 21), [_picks()])
     assert world.orders == [("sell", "ACME")]
 
 

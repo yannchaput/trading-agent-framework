@@ -70,7 +70,7 @@ def fundamentals_tools(
         except FundamentalsError as exc:
             return {"error": str(exc)}
         rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, form=form, limit=clamped_limit)
-        filings = [{k: v for k, v in row.items() if k != "primary_document"} for row in rows]
+        filings = [{k: v for k, v in row.items() if k not in ("primary_document", "items")} for row in rows]
         return {"symbol": symbol.upper(), "as_of": as_of.isoformat(), "filings": filings}
 
     def get_filing_document(symbol: str, accession_number: str, max_chars: int = 8000) -> dict[str, Any]:

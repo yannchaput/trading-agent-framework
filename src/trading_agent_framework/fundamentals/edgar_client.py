@@ -180,15 +180,8 @@ class SecEdgarClient:
         cache_path = self._cache_path(*cache_key)
         if cache_path.exists():
             return cache_path.read_text(encoding="utf-8", errors="replace")
-        self._rate_limit()
-        try:
-            response = self._client.get(url, headers=self._headers())
-            response.raise_for_status()
-            text = response.text
-        except httpx.HTTPError as exc:
-            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(text, encoding="utf-8", errors="replace")
+        text = self._get(url).text
+        self._keep(cache_path, text)
         return text
 
     def ticker_to_cik(self, symbol: str) -> str:

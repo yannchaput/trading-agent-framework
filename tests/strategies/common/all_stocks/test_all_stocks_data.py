@@ -119,12 +119,13 @@ def test_last_bar_close_and_company_id_follow_the_owner(source: AllStocksBacktes
     assert (source.last_bar_close(SPY, january, end), source.company_id(SPY, january)) == (end, None)
 
 
-def test_only_a_company_that_lost_the_ticker_has_a_former_name(source: AllStocksBacktestData) -> None:
+def test_only_a_company_that_lost_the_ticker_is_gone(source: AllStocksBacktestData) -> None:
     january, march = _close(date(2024, 1, 10)), _close(date(2024, 3, 1))
 
-    assert source.former_name(BBBY, january) == "Bed Bath"
-    assert source.former_name(BBBY, march) is None
-    assert source.former_name(SPY, january) is None
+    old, new = source.owner(BBBY, january), source.owner(BBBY, march)
+    assert old is not None and new is not None
+    assert (old.name, old.gone, new.gone) == ("Bed Bath", True, False)
+    assert source.owner(SPY, january) is None
 
 
 @pytest.mark.parametrize("new_first", [NEW_FIRST, date(2024, 1, 22)])  # two weeks later, or the very next session

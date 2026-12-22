@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from tests.fakes import et
 
 from trading_agent_framework.utils.errors import FundamentalsError
-from trading_agent_strategies.common.sector_provider import sector_of_industry
+from trading_agent_strategies.common.sector_provider import SectorProvider, sector_of_industry
 from trading_agent_strategies.diamonds.companies import Sectors
 
 NOW = et(2025, 5, 8, 11)
@@ -69,3 +70,18 @@ def test_without_an_sec_number_the_sector_is_unknown_for_the_living_and_the_dead
 )  # fmt: skip
 def test_industry_codes_become_yahoos_sectors(code: str | None, sector: str) -> None:
     assert sector_of_industry(code) == sector
+
+
+def test_sectors_are_kept_for_the_next_run_but_not_a_failed_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def fetch(provider: SectorProvider, symbol: str) -> str:
+        asked.append(symbol)
+        return "Energy" if symbol == "AAA" else "UNKNOWN"
+
+    monkeypatch.setattr(SectorProvider, "_fetch_sector", fetch)
+    for _ in range(2):
+        provider = SectorProvider(tmp_path / "cache" / "sectors.json")
+        assert (provider.get_sector("BBB"), provider.get_sector("AAA")) == ("UNKNOWN", "Energy")
+
+    assert asked == ["BBB", "AAA", "BBB"]
