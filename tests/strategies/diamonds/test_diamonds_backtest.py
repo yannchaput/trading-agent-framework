@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -25,6 +25,7 @@ from trading_agent_strategies.common.all_stocks import data as all_stocks_data
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.diamonds import DiamondsStrategy, agent_diamonds
 from trading_agent_strategies.diamonds.companies import PastCompanies
@@ -46,6 +47,9 @@ class _Edgar:
         if (year, quarter) == (2024, 3):
             raise FundamentalsNotFoundError("not published")
         return "\n".join([SUB_HEADER, rows.get((year, quarter), "")]).rstrip()
+
+    def get_submissions_payload(self, cik: str, *, as_of: datetime) -> dict[str, Any]:
+        return {"sic": {"0000000002": "2834"}[cik]}
 
     def get_daily_index(self, day: date) -> str:
         raise FundamentalsNotFoundError("no index")
@@ -91,6 +95,7 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
     monkeypatch.setattr(all_stocks_data, "AllStocksBacktestData", source)
     monkeypatch.setattr(agent_diamonds, "default_client", lambda root: _Edgar())
     monkeypatch.setattr(EndingLookup, "__call__", lambda *_: BANKRUPTCY)
+    monkeypatch.setattr(SectorProvider, "get_sector", lambda self, symbol: "Technology" if symbol == "ACME" else "UNKNOWN")
     agents, pools = _Agents(), []
     monkeypatch.setattr(AgentManager, "create", lambda self, **kwargs: agents.create(**kwargs))
     monkeypatch.setattr(AgentManager, "__getitem__", lambda self, name: agents[name])
@@ -130,6 +135,7 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
     shown = {row["symbol"]: row for row in pools[0]}
     assert shown["ACME"]["company"] == "ACME ROCKETS INC"  # not the name it took in February
     assert shown["DEAD"]["company"] == "DEAD CO"
+    assert (shown["ACME"]["sector"], shown["DEAD"]["sector"]) == ("Technology", "Healthcare")  # nothing says that DEAD will be gone
     assert shown["ACME"]["price"] < 10  # the price of that day, not the split-adjusted one
     assert [row["symbol"] for row in pools[-1]] == ["ACME"]  # DEAD is on the February list, but trades no more
     decisions = [json.loads(line) for line in (result.run_dir / "decisions.jsonl").read_text().splitlines()]
@@ -153,5 +159,6 @@ def test_a_company_is_named_as_it_was_that_day(stocks: AllStocks, source: Callab
     assert companies.name("ACME", sessions[date(2025, 2, 3)]) == "ACME ROCKETS INC"  # filed that day: known the next
     assert companies.name("ACME", sessions[date(2025, 2, 4)]) == "ACME BITCOIN TREASURY INC"
     assert companies.name("ZZZ", sessions[date(2025, 2, 4)]) is None
+    assert (companies.still_listed("ACME", sessions[date(2025, 1, 21)]), companies.still_listed("DEAD", sessions[date(2025, 1, 21)])) == (True, False)
     assert companies.cik("DEAD", sessions[date(2025, 1, 21)]) == "0000000002"
     assert companies.symbols(date(2025, 2, 4)) == ["ACME", "DEAD"]

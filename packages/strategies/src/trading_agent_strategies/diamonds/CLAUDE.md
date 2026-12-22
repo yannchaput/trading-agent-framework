@@ -16,5 +16,6 @@ A researcher looks for US stocks that fell hard and are turning around, a trader
 
 - **Prices shown to an agent are those really traded that day** (`traded_close`). `close` is adjusted for later splits and would show the future; percentages use it. Never give these agents `market_data_tools` or `indicator_tools`.
 - **Company names are those of the day** (`companies.py`), from the SEC's quarterly tables: a later name ("... Bitcoin Treasury") tells the future.
-- **A source must be something a tool returned in this run**: a new research tool has to go through `tracked()` or register in `Sources`, or the researcher cannot cite it.
+- **A sector is never missing because a company is gone** (`Sectors`). Yahoo has no sector for a dead company, and a blank one would tell which stocks will disappear: those get the sector of their SEC industry code, in Yahoo's words.
+- **A source must be something a tool returned in this run**: a new research tool has to go through `tracked()` or register in `Sources`, or the researcher cannot cite it. It counts only for the stock it is about.
 - A stock whose last bar is older than the others' is halted or gone and is left out of the pool; a dead company stays on its last month's list.

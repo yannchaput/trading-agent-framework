@@ -6,7 +6,7 @@ Adapted from LumiBot's "Diamonds in the Rough" (see `prompts.py`). Each session 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -27,9 +27,10 @@ from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import in_flight_quantities
 from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
 from trading_agent_strategies.common.universe_history import market_day
-from trading_agent_strategies.diamonds.companies import Companies, ListedCompanies, PastCompanies
+from trading_agent_strategies.diamonds.companies import Companies, ListedCompanies, PastCompanies, Sectors
 from trading_agent_strategies.diamonds.desk import OrderDesk
 from trading_agent_strategies.diamonds.handoff import SUBMIT_RESEARCH, Research, ResearchRecorder, research_tool
 from trading_agent_strategies.diamonds.milestones import Holding, book_store, in_cooldown, overdue, sessions_between
@@ -77,6 +78,8 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     _companies: Companies | None = None  # set by run_backtesting; paper and live read their list in initialize
 
+    _yahoo_sector: Callable[[str], str] | None = None  # injected in tests; yfinance otherwise
+
     # --- lifecycle ----------------------------------------------------------------------------------
 
     def initialize(self) -> None:
@@ -90,13 +93,14 @@ class DiamondsStrategy(OrderLoggingStrategy):
         self._state = self._store.load()
         if self._companies is None:
             self._companies = ListedCompanies(default_output_dir() / LIVE_FILE, self._edgar, max_age_days=params.max_list_age_days, warn=self._warn)
+        self._sectors = Sectors(self._edgar, self._yahoo_sector or SectorProvider().get_sector)
         self._pool: list[PoolRow] = []
         self._sources, self._recorder, self._desk = Sources(), ResearchRecorder(params), OrderDesk(self)
         self._decisions = RunLog(lambda: self.run_file("decisions.jsonl"), what="decision log")
         self._session: dict[str, Any] = {}  # what `decisions.jsonl` gets for this session
         self._last_sale: dict[str, Decimal] = {}  # price of the last sale filled per stock, for the thesis of a delisted one
         shared = [*fundamentals_tools(self, client=self._edgar, cik_of=self._cik_of), *news_tools(self)]
-        own = diamond_tools(self, pool=lambda: self._pool, cik_of=self._cik_of, sources=self._sources, edgar=self._edgar, params=params)
+        own = diamond_tools(self, pool=lambda: self._pool, cik_of=self._cik_of, sector_of=self._sector_of, sources=self._sources, edgar=self._edgar, params=params)
         self.agents.create(
             name=RESEARCHER,
             system_prompt=researcher_prompt(params),
@@ -126,7 +130,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
             if research is None:
                 self.log_warning("no valid research today: nothing else is bought or sold")
                 return
-            self._session |= {"reviews": list(research.reviews.values()), "picks": list(research.picks.values())}
+            self._session |= {"reviews": list(research.reviews.values()), "picks": self._new_picks(research)}
             self._trade(research, held, today)
         finally:
             self._decisions.append(self._session)
@@ -270,6 +274,10 @@ class DiamondsStrategy(OrderLoggingStrategy):
         assert self._companies is not None  # set by initialize
         return self._companies
 
+    def _sector_of(self, symbol: str) -> str:
+        companies, now = self._known_companies(), self.clock.now()
+        return self._sectors.get(symbol, companies.cik(symbol, now), listed=companies.still_listed(symbol, now), at=now)
+
     def _cik_of(self, symbol: str) -> str:
         cik = self._known_companies().cik(symbol.strip().upper(), self.clock.now())
         if cik is None:
@@ -316,6 +324,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         thesis = self.memory.get(holding.thesis_id) if holding.thesis_id else None
         return {
             "symbol": holding.symbol,
+            "sector": self._sector_of(holding.symbol),
             "sessions_held": sessions_between(holding.bought_on, today),
             "gain_pct": round(float(held.price / held.cost - 1) * 100, 1) if held.cost and held.price else None,
             "weight": round(float(held.quantity * held.price / self.portfolio_value), 3),
@@ -346,11 +355,14 @@ class DiamondsStrategy(OrderLoggingStrategy):
                 }
                 for line in lines
             ],
-            "new_picks": [dict(pick) for pick in research.picks.values()],
+            "new_picks": self._new_picks(research),
             "changed_milestones": [
                 {"symbol": symbol, "thesis_id": theses[symbol], "milestone": research.holdings[symbol].milestone, "due": research.holdings[symbol].due.isoformat()} for symbol in changed
             ],
         }
+
+    def _new_picks(self, research: Research) -> list[dict[str, Any]]:
+        return [{**pick, "sector": self._sector_of(symbol)} for symbol, pick in research.picks.items()]
 
     def _closing(self, research: Research, symbol: str) -> dict[str, Any]:
         return {"symbol": symbol, "thesis_id": self._open_thesis(symbol), "reason": research.reviews[symbol]["reason"]}

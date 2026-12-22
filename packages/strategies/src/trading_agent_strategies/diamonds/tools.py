@@ -103,10 +103,11 @@ _ORDERS: dict[str, Callable[[PoolRow], Any]] = {
 }
 
 
-def _shown(row: PoolRow) -> dict[str, Any]:
+def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
     return {
         "symbol": row.symbol,
         "company": row.company,
+        "sector": sector,
         "fall_from_high_pct": round(row.fall * 100),
         "rise_from_low_pct": round(row.rise * 100),
         "change_20_sessions_pct": round(row.change_20 * 100),
@@ -145,6 +146,7 @@ def diamond_tools(
     *,
     pool: Callable[[], list[PoolRow]],
     cik_of: Callable[[str], str],
+    sector_of: Callable[[str], str],
     sources: Sources,
     edgar: SecEdgarClient,
     params: DiamondsParams,
@@ -155,6 +157,7 @@ def diamond_tools(
         strategy: Gives the clock and the prices.
         pool: Today's fallen stocks.
         cik_of: SEC company of a ticker today; raises `FundamentalsError` when unknown.
+        sector_of: Sector of a ticker today.
         sources: Receives the filings returned.
         edgar: SEC client.
         params: The settings.
@@ -166,7 +169,7 @@ def diamond_tools(
             return {"error": f"sort must be one of: {', '.join(_ORDERS)}"}
         rows = sorted(pool(), key=_ORDERS[sort], reverse=True)
         first = (max(int(page), 1) - 1) * params.page_size
-        return {"total": len(rows), "pages": -(-len(rows) // params.page_size), "stocks": [_shown(row) for row in rows[first : first + params.page_size]]}
+        return {"total": len(rows), "pages": -(-len(rows) // params.page_size), "stocks": [_shown(row, sector_of(row.symbol)) for row in rows[first : first + params.page_size]]}
 
     def get_price_history(symbol: str, sessions: int = 60) -> dict[str, Any]:
         """Get a stock's daily closing prices and volumes, as traded, up to yesterday."""

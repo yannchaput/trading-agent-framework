@@ -72,7 +72,7 @@ def _strategy() -> tuple[Strategy, FakeBroker]:
 
 def _tools(edgar: Any, *, pool: list[PoolRow] | None = None, sources: Sources | None = None, broker: FakeBroker | None = None) -> dict[str, Callable[..., dict[str, Any]]]:
     strategy = Strategy(broker) if broker else _strategy()[0]
-    tools = diamond_tools(strategy, pool=lambda: pool or [], cik_of=_cik_of, sources=sources or Sources(), edgar=edgar, params=DiamondsParams())
+    tools = diamond_tools(strategy, pool=lambda: pool or [], cik_of=_cik_of, sector_of=lambda symbol: "Technology", sources=sources or Sources(), edgar=edgar, params=DiamondsParams())
     return {tool.__name__: tool for tool in tools}
 
 
@@ -85,7 +85,7 @@ def test_the_search_shows_companies_with_new_reports_first_and_25_per_page() -> 
     assert [row["symbol"] for row in first["stocks"]][:4] == ["NEW", "OLD", "OWN", "S27"]
     assert (len(first["stocks"]), len(second["stocks"]), first["total"], first["pages"]) == (25, 6, 31, 2)
     assert first["stocks"][0] == {
-        "symbol": "NEW", "company": "NEW Inc", "fall_from_high_pct": 61, "rise_from_low_pct": 50, "change_20_sessions_pct": 10,
+        "symbol": "NEW", "company": "NEW Inc", "sector": "Technology", "fall_from_high_pct": 61, "rise_from_low_pct": 50, "change_20_sessions_pct": 10,
         "price": 4.88, "dollars_traded_per_day": 281_000, "sec_filings": True, "new_forms": ["2025-05-07 8-K", "2025-05-02 4"],
     }  # fmt: skip
 

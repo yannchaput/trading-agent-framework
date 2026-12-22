@@ -44,6 +44,7 @@ NEW PICKS
 - Recommend only stocks you have evidence for. An empty list of picks is a good answer on a day without a convincing one; cash is allowed.
 - Hold at most {params.max_positions} stocks in total, genuinely diversified across multiple sectors, with no single stock above a \
 {params.max_weight:.0%} target weight, and at most {params.invested:.0%} invested in total.
+- search_fallen_stocks and your holdings give the sector of each stock: compare a pick with what you already hold before adding to the same sector.
 - Each pick needs why it fell, the catalyst, a clear exit trigger, and a milestone due within {params.milestone_sessions} sessions, such as \
 the next quarterly results with what they must show.
 - The source must be the accession number of a filing or the exact title of an article about that stock, and one that your tools returned today.

@@ -138,7 +138,7 @@ It ends with `submit_research`:
 
 - For **every holding**: `keep` or `sell`, the reason, the milestone's state (`pending`, `met`, `missed`, `moved`), and the next
   milestone when it changed.
-- **New picks**, possibly none: ticker, target weight, sector, why it fell, catalyst with its source, milestone and date,
+- **New picks**, possibly none: ticker, target weight, why it fell, catalyst with its source, milestone and date,
   exit trigger.
 - Target weights for the holdings it keeps.
 

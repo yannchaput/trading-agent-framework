@@ -26,7 +26,6 @@ def _pick(symbol: str = "NEW", **changes: Any) -> dict[str, Any]:
     return {
         "symbol": symbol,
         "target_weight": 0.1,
-        "sector": "Retail",
         "why_fell": "lost a contract",
         "catalyst": "new contract",
         "source": "10-Q 0001-25-000001",

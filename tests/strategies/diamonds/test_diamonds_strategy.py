@@ -80,6 +80,9 @@ class _Companies:
     def name(self, symbol: str, at: datetime) -> str | None:
         return f"{symbol} Corp"
 
+    def still_listed(self, symbol: str, at: datetime) -> bool:
+        return True
+
 
 class _Edgar:
     def get_daily_index(self, day: date) -> str:
@@ -106,6 +109,7 @@ class _World:
         self.agents = _Agents()
         self.strategy._agents = cast(AgentManager, self.agents)
         self.strategy._companies = _Companies()
+        self.strategy._yahoo_sector = lambda symbol: "Energy" if symbol == "NEXT" else "Technology"
         self.strategy.initialize()
         self.researcher, self.trader = self.agents["researcher"], self.agents["trader"]
 
@@ -139,7 +143,7 @@ class _World:
 
 def _pick(symbol: str) -> dict[str, Any]:
     return {
-        "symbol": symbol, "target_weight": 0.08, "sector": "Industrials", "why_fell": "Lost a client.", "catalyst": "New contract.",
+        "symbol": symbol, "target_weight": 0.08, "why_fell": "Lost a client.", "catalyst": "New contract.",
         "source": "Acme wins a big contract", "milestone": "Q3 results with positive cash flow", "due": "2026-10-30", "exit_trigger": "The contract is cancelled",
     }  # fmt: skip
 
@@ -433,6 +437,7 @@ def test_an_old_live_list_stops_purchases_but_not_reviews(world: _World, tmp_pat
     assert companies.symbols(date(2026, 9, 14)) == ["ACME"]
     assert companies.symbols(date(2026, 9, 15)) == []
     assert "2026-08-10" in warnings[0]
+    assert companies.still_listed("ACME", MONDAY)
     assert (companies.cik("ACME", MONDAY), companies.cik("ZZZ", MONDAY)) == ("0000000001", None)
 
     world.buy_acme()
@@ -454,10 +459,25 @@ def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: 
 
     assert (first["date"], first["pool"]) == ("2026-09-14", 2)
     assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 16.0, 10.0), ("NEXT", "buy", 16.0, 0.0)]
-    assert [pick["symbol"] for pick in first["picks"]] == ["ACME", "NEXT"]
+    assert [(pick["symbol"], pick["sector"]) for pick in first["picks"]] == [("ACME", "Technology"), ("NEXT", "Energy")]
     assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
     assert second["reviews"][0]["reason"] == "ACME reviewed."
     assert third == {"date": "2026-09-17", "ended": [], "pool": 2}
+
+
+def test_both_agents_read_the_sector_of_every_stock(world: _World) -> None:
+    rows: list[dict[str, Any]] = []
+
+    def research(tools: dict[str, Callable[..., Any]]) -> None:
+        rows.extend(tools["search_fallen_stocks"]()["stocks"])
+        _picks("NEXT", reviews=(_review("ACME"),))(tools)
+
+    world.buy_acme()
+    world.session(date(2026, 9, 15), [research], [_buys("NEXT", 16)])
+
+    assert {row["symbol"]: row["sector"] for row in rows} == {"ACME": "Technology", "NEXT": "Energy"}
+    assert [(holding["symbol"], holding["sector"]) for holding in world.researcher.runs[-1]["context"]["holdings"]] == [("ACME", "Technology")]
+    assert [(pick["symbol"], pick["sector"]) for pick in world.trader.runs[-1]["context"]["new_picks"]] == [("NEXT", "Energy")]
 
 
 def test_the_log_says_how_each_holding_ended(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

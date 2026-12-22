@@ -36,7 +36,6 @@ class Pick(TypedDict):
 
     symbol: str
     target_weight: float
-    sector: str
     why_fell: str
     catalyst: str
     source: str
@@ -106,7 +105,7 @@ class ResearchRecorder(SubmitRecorder):
         for index, pick in enumerate(items(picks, "picks"), start=1):
             symbol = key(pick, "symbol", index)
             self._check_buyable(symbol, state, today, research.picks)
-            texts = {name: required_text(pick, name, symbol, _MAX_CHARS) for name in ("sector", "why_fell", "catalyst", "source", "milestone", "exit_trigger")}
+            texts = {name: required_text(pick, name, symbol, _MAX_CHARS) for name in ("why_fell", "catalyst", "source", "milestone", "exit_trigger")}
             source_day(texts["source"], sources, symbol)
             due = due_date(pick.get("due"), today, self._params.milestone_sessions, symbol)
             research.weights[symbol] = self._target_weight(symbol, pick)
