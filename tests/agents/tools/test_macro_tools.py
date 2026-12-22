@@ -5,6 +5,7 @@ import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.agents.tools.macro import macro_tools
+from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.utils.errors import ConfigurationError
 
@@ -217,3 +218,21 @@ def test_get_fred_snapshot_refuses_more_than_ten_or_no_ids() -> None:
     snapshot = _named(_LATEST, [])["get_fred_snapshot"]
 
     assert "error" in snapshot([f"S{i}" for i in range(11)]) and "error" in snapshot(" , ")
+
+
+def test_a_backtest_asks_only_for_what_fred_had_published_the_day_before() -> None:
+    """Regression: a 09:30 decision was served that evening's VIX and credit spreads.
+
+    FRED's vintage is a whole day, so "as known on the decision day" includes everything
+    published after the decision. All three tools share the cutoff.
+    """
+    calls: list[dict[str, object]] = []
+    strategy = Strategy(FakeBroker(FakeClock(et(2026, 9, 14, 9, 30))), mode=TradingMode.BACKTESTING)
+    tools = {t.__name__: t for t in macro_tools(strategy, fred_client_factory=lambda: _FakeFred(_LATEST, calls))}
+
+    results = [tools["get_fred_series"]("VIXCLS"), tools["get_fred_latest"]("VIXCLS"), tools["get_fred_snapshot"]("VIXCLS")]
+
+    day_before = pd.Timestamp("2026-09-13").date()
+    assert len(calls) == 3
+    assert all(call[key] == day_before for call in calls for key in ("observation_end", "realtime_start", "realtime_end"))
+    assert [result["as_of"] for result in results] == ["2026-09-13"] * 3
