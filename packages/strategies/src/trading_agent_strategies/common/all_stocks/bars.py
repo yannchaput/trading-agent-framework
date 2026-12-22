@@ -2,11 +2,12 @@
 
 Two prices are kept per day: the adjusted one, and the one really traded (`traded_close`, `traded_volume`), because reverse
 splits are common among fallen stocks. Adjusted prices are adjusted up to the download, so a wider window replaces a file and
-never extends it.
+never extends it. The file of a stock dead for long is final: only an earlier start replaces it.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Sequence
 from datetime import date, datetime, time
 from pathlib import Path
@@ -69,10 +70,12 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
     bars_dir.mkdir(parents=True, exist_ok=True)
     index = batch._load_bars_index(bars_dir)
 
+    days = [session.open.date() for session in sessions]
+
     # Live stocks in one group; dead ones by the month of `asof`, since a request has a single `asof`.
     groups: dict[str, list[Candidate]] = {}
     for candidate in candidates:
-        if not batch._is_cached(bars_dir, index, candidate.key, start, end):
+        if not batch._is_cached(bars_dir, index, candidate.key, start, end) and not _is_final(cache_dir, index, candidate, start, days):
             groups.setdefault("" if candidate.asof is None else f"{candidate.asof:%Y-%m}", []).append(candidate)
     total = sum(len(group) for group in groups.values())
     batch.console.print(f"  Bars: {len(candidates) - total} stocks cached, {total} to download")
@@ -88,6 +91,15 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
             done += len(assets)
             batch.console.print(f"  Downloaded {done}/{total}")
     return sorted(absent)
+
+
+def _is_final(cache_dir: Path, index: dict[str, tuple[date, date]], candidate: Candidate, start: date, days: Sequence[date]) -> bool:
+    """True when a dead stock had been silent for over `MAX_GAP` sessions at its download: what trades later is another stock."""
+    if candidate.asof is None or not batch._is_cached(cache_dir / "bars", index, candidate.key, start, start):
+        return False
+    downloaded_to = index[candidate.key][1]
+    last = read_bars(cache_dir, candidate.key).index[-1].date()
+    return bisect_right(days, downloaded_to) - bisect_right(days, last) > MAX_GAP
 
 
 def _download(assets: Sequence[Asset], start: date, end: date, asof: date | None, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> dict[Asset, pd.DataFrame]:

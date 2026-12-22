@@ -71,6 +71,27 @@ def test_cached_window_is_not_downloaded_again(tmp_path: Path) -> None:
     assert len(client.requests) == asked
 
 
+@pytest.mark.parametrize(
+    ("silent", "candidate", "start", "asked_again"),
+    [
+        (91, BIG, date(2023, 1, 2), False),
+        (90, BIG, date(2023, 1, 2), True),  # may still be a halt
+        (91, AAPL, date(2023, 1, 2), True),  # listed today: it can trade again
+        (91, BIG, date(2022, 12, 1), True),  # a wider window needs older bars
+    ],
+)
+def test_a_stock_dead_for_long_is_not_downloaded_again_on_a_later_day(tmp_path: Path, silent: int, candidate: Candidate, start: date, asked_again: bool) -> None:
+    days = weekdays(date(2023, 1, 2), END)
+    client = FakeBarsClient(days[19], [Company(candidate.ticker, days[0], days[19])])
+    _ensure(tmp_path, client, [candidate], start=days[0], end=days[19 + silent])
+    client.requests = []
+
+    assert _ensure(tmp_path, client, [candidate], start=start) == []
+
+    assert bool(client.requests) == asked_again
+    assert read_bars(tmp_path, candidate.key).index[-1].date() == days[19]
+
+
 def test_wider_window_replaces_the_file(tmp_path: Path) -> None:
     client = FakeBarsClient(END, [Company("AAPL", date(2023, 1, 2), END)])
     _ensure(tmp_path, client, [AAPL])

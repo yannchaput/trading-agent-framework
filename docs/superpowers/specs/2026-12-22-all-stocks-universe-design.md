@@ -104,6 +104,8 @@ Rules:
   claims a window its file lacks.
 - Adjusted prices are adjusted up to the download date. A window download therefore replaces a listing's file and never
   appends to it.
+- The file of a dead stock is final once it had been silent for more than 90 sessions at its download: a later build keeps
+  it, unless it needs an earlier start. A shorter silence can be a halt, so that stock is asked for again.
 
 ### 3. Monthly lists
 
