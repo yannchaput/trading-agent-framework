@@ -1,0 +1,232 @@
+"""The researcher's own tools: the stock search, prices as they were that day, earnings releases and insider trades.
+
+Every answer is limited to what was public at the strategy's clock. This module deliberately has NO
+`from __future__ import annotations`: the tool schemas are built from the real annotations.
+"""
+
+import functools
+from collections.abc import Callable, Iterable, Mapping
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+
+from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError, TradingFrameworkError
+from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
+from trading_agent_strategies.common.sessions import completed_bars
+from trading_agent_strategies.diamonds.milestones import source_key
+from trading_agent_strategies.diamonds.parameters import DiamondsParams
+from trading_agent_strategies.diamonds.pool import YEAR, PoolRow, as_traded
+
+if TYPE_CHECKING:
+    from trading_agent_framework.core.strategy import Strategy
+    from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
+
+_REPORTS = frozenset({"8-K", "10-Q", "10-K", "6-K", "20-F", "40-F"})  # what a company says about its business, unlike an insider's form
+_RELEASE_CHARS = 8_000
+_MAX_FORM4 = 40  # filings read per stock: a large company files several a day
+_MAX_TRADES = 20
+
+
+class Sources:
+    """The filings and articles the tools returned in this run: what a milestone may be based on.
+
+    `seen` holds their day by `source_key`. It is one mapping for the whole run, so a recorder armed with it sees later additions.
+    """
+
+    def __init__(self) -> None:
+        """Start without any source."""
+        self.seen: dict[str, date] = {}
+
+    def add(self, name: str, day: date) -> None:
+        """Remember a filing number or an article title, and its day."""
+        self.seen[source_key(name)] = day
+
+    def clear(self) -> None:
+        """Forget them all, before a new run."""
+        self.seen.clear()
+
+
+def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) -> list[Callable[..., dict[str, Any]]]:
+    """The same tools; what `get_filings` and `search_news` return is also added to `sources`."""
+
+    def wrap(tool: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+        @functools.wraps(tool)
+        def call(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            answer = tool(*args, **kwargs)
+            for filing in answer.get("filings", []):
+                sources.add(filing["accession_number"], date.fromisoformat(filing["filing_date"]))
+            for article in answer.get("facts", {}).get("articles", []):
+                sources.add(str(article["headline"]), datetime.fromisoformat(str(article["created_at"])).astimezone(MARKET_TZ).date())
+            return answer
+
+        return call
+
+    return [wrap(tool) if tool.__name__ in ("get_filings", "search_news") else tool for tool in tools]
+
+
+def recent_forms(edgar: SecEdgarClient, today: date, sessions: int, warn: Callable[[str], None]) -> dict[str, tuple[str, ...]]:
+    """What each company filed in the last sessions before `today`, per CIK, as `2025-05-07 8-K`, newest first.
+
+    A day whose index is missing (a holiday) or cannot be read is skipped with a warning.
+    """
+    forms: dict[str, list[str]] = {}
+    for back in range(1, sessions + 1):
+        day = np.busday_offset(today, -back, roll="forward").astype(object)
+        try:
+            index = sec.parse_daily_index(edgar.get_daily_index(day))
+        except FundamentalsError as exc:
+            warn(f"no SEC filing index for {day}: {exc}")
+            continue
+        for cik, filed in index.items():
+            forms.setdefault(cik, []).extend(f"{day} {form}" for form in sorted(filed, key=lambda form: (form not in _REPORTS, form)))
+    return {cik: tuple(filed) for cik, filed in forms.items()}
+
+
+def _newest_filing(row: PoolRow) -> tuple[bool, str, float]:
+    """Sort key: companies with a new report first, then those with any new form, then the strongest rise."""
+    reports = [form for form in row.forms if form.split(" ", 1)[1] in _REPORTS]
+    return bool(reports), (reports or row.forms or ("",))[0][:10], row.rise
+
+
+_ORDERS: dict[str, Callable[[PoolRow], Any]] = {
+    "newest filing": _newest_filing,
+    "rise": lambda row: row.rise,
+    "fall": lambda row: row.fall,
+    "traded dollars": lambda row: row.dollars_per_day,
+}
+
+
+def _shown(row: PoolRow) -> dict[str, Any]:
+    return {
+        "symbol": row.symbol,
+        "company": row.company,
+        "fall_from_high_pct": round(row.fall * 100),
+        "rise_from_low_pct": round(row.rise * 100),
+        "change_20_sessions_pct": round(row.change_20 * 100),
+        "price": round(row.price, 4),
+        "dollars_traded_per_day": round(row.dollars_per_day, -3),
+        "sec_filings": row.has_filings,
+        "new_forms": list(row.forms),
+    }
+
+
+def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[dict[str, str]]:
+    """The company's filings of one form public at `now`, newest first: accession, day, document and 8-K items."""
+    # shortcut: only the last 1,000 filings or one year; read the older pages if a company files more than that.
+    recent = edgar.get_submissions_payload(cik, as_of=now).get("filings", {}).get("recent", {})
+    names = ("form", "accessionNumber", "filingDate", "acceptanceDateTime", "primaryDocument", "items")
+    rows: list[dict[str, str]] = [dict(zip(names, values, strict=True)) for values in zip(*(recent.get(name, []) for name in names), strict=False)]
+    return [row for row in rows if row["form"] == form and sec.known_at(row["acceptanceDateTime"] or row["filingDate"], now)]
+
+
+def _trade(trade: Form4Trade) -> dict[str, Any]:
+    return {
+        "person": trade.owner_name,
+        "role": trade.role,
+        "action": "bought" if trade.code == "P" else "sold",
+        "traded": trade.trade_date.isoformat(),
+        "filed": trade.filed.isoformat(),
+        "shares": round(trade.shares),
+        "price": round(float(trade.price), 4),
+        "dollars": round(trade.dollars),
+        "planned_in_advance": trade.plan,
+    }
+
+
+def diamond_tools(
+    strategy: Strategy,
+    *,
+    pool: Callable[[], list[PoolRow]],
+    cik_of: Callable[[str], str],
+    sources: Sources,
+    edgar: SecEdgarClient,
+    params: DiamondsParams,
+) -> list[Callable[..., dict[str, Any]]]:
+    """The researcher's own tools.
+
+    Args:
+        strategy: Gives the clock and the prices.
+        pool: Today's fallen stocks.
+        cik_of: SEC company of a ticker today; raises `FundamentalsError` when unknown.
+        sources: Receives the filings returned.
+        edgar: SEC client.
+        params: The settings.
+    """
+
+    def search_fallen_stocks(sort: str = "newest filing", page: int = 1) -> dict[str, Any]:
+        """List US stocks far below their one-year high that are rising again; sort is newest filing, rise, fall or traded dollars."""
+        if sort not in _ORDERS:
+            return {"error": f"sort must be one of: {', '.join(_ORDERS)}"}
+        rows = sorted(pool(), key=_ORDERS[sort], reverse=True)
+        first = (max(int(page), 1) - 1) * params.page_size
+        return {"total": len(rows), "pages": -(-len(rows) // params.page_size), "stocks": [_shown(row) for row in rows[first : first + params.page_size]]}
+
+    def get_price_history(symbol: str, sessions: int = 60) -> dict[str, Any]:
+        """Get a stock's daily closing prices and volumes, as traded, up to yesterday."""
+        symbol = symbol.strip().upper()
+        wanted = min(max(int(sessions), 1), YEAR)
+        try:
+            bars = strategy.get_historical_prices(symbol, wanted + 1)  # one more: today's own bar is dropped
+        except TradingFrameworkError as exc:
+            return {"error": str(exc)}
+        frame = None if bars is None else completed_bars(bars.df, strategy.clock.now().astimezone(MARKET_TZ).date()).tail(wanted)
+        if frame is None or frame.empty:
+            return {"error": f"no prices for {symbol}"}
+        shown = as_traded(frame)
+        days = [stamp.astimezone(MARKET_TZ).date().isoformat() for stamp in pd.DatetimeIndex(shown.index).to_pydatetime()]
+        return {"symbol": symbol, "prices": [{"date": day, "close": round(close, 4), "volume": round(volume)} for day, close, volume in zip(days, shown["close"], shown["volume"], strict=True)]}
+
+    def get_earnings_release(symbol: str) -> dict[str, Any]:
+        """Read a company's latest earnings press release (from its 8-K)."""
+        symbol = symbol.strip().upper()
+        try:
+            cik = cik_of(symbol)
+            filing = next((row for row in _filings(edgar, cik, "8-K", strategy.clock.now()) if "2.02" in row["items"].split(",")), None)
+            if filing is None:
+                return {"error": f"no earnings release filed by {symbol}; try get_filings (foreign companies use form 6-K)"}
+            text = edgar.get_press_release(cik, filing["accessionNumber"])
+        except FundamentalsError as exc:
+            return {"error": str(exc)}
+        if text is None:
+            return {"error": f"the 8-K {filing['accessionNumber']} of {filing['filingDate']} has no press release attached"}
+        sources.add(filing["accessionNumber"], date.fromisoformat(filing["filingDate"]))
+        return {"symbol": symbol, "accession_number": filing["accessionNumber"], "filing_date": filing["filingDate"], "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
+
+    def get_insider_trades(symbol: str) -> dict[str, Any]:
+        """List the recent open-market purchases and sales of a company's own shares by its officers and directors."""
+        symbol, now = symbol.strip().upper(), strategy.clock.now()
+        since = now.astimezone(MARKET_TZ).date() - timedelta(days=params.insider_days)
+        trades: list[Form4Trade] = []
+        unreadable = 0
+        try:
+            cik = cik_of(symbol)
+            filings = [row for row in _filings(edgar, cik, "4", now) if date.fromisoformat(row["filingDate"]) >= since]
+            for row in filings[:_MAX_FORM4]:
+                filed = date.fromisoformat(row["filingDate"])
+                text = edgar.get_filing_text(cik, row["accessionNumber"], sec.raw_form4_document(row["primaryDocument"]))
+                try:
+                    filing = parse_form4(text, accession=row["accessionNumber"], filed=filed, ticker=symbol)
+                except InsiderDataError:
+                    unreadable += 1
+                    continue
+                if filing.issuer_cik.lstrip("0") != cik.lstrip("0"):
+                    continue  # the company trading another company's shares
+                trades += filing.trades
+                sources.add(row["accessionNumber"], filed)
+        except FundamentalsError as exc:
+            return {"error": str(exc)}
+        answer: dict[str, Any] = {
+            "symbol": symbol,
+            "since": since.isoformat(),
+            "dollars_bought": sum(round(trade.dollars) for trade in trades if trade.code == "P"),
+            "dollars_sold": sum(round(trade.dollars) for trade in trades if trade.code == "S"),
+            "trades": [_trade(trade) for trade in trades[:_MAX_TRADES]],
+        }
+        notes: Mapping[str, int] = {"unreadable_filings": unreadable, "older_filings_not_read": len(filings[_MAX_FORM4:]), "older_trades_not_listed": len(trades[_MAX_TRADES:])}
+        return answer | {name: count for name, count in notes.items() if count}
+
+    return [search_fallen_stocks, get_price_history, get_earnings_release, get_insider_trades]

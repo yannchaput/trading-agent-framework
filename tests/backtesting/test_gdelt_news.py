@@ -227,11 +227,11 @@ def test_a_ticker_that_changed_hands_is_searched_under_the_name_of_that_day(tmp_
     names = _names(tmp_path / "names.json", {"BBBY": "Overstock Inc", "AAPL": "Apple Inc."})
     asked: list[tuple[str, datetime]] = []
 
-    def former_name(symbol: str, at: datetime) -> str | None:
+    def company_name(symbol: str, at: datetime) -> str | None:
         asked.append((symbol, at))
         return "BED BATH & BEYOND INC" if symbol == "BBBY" else None
 
-    provider = GdeltNewsProvider(root=tmp_path / "gkg", names=names, former_name=former_name)
+    provider = GdeltNewsProvider(root=tmp_path / "gkg", names=names, company_name=company_name)
     end = datetime(2023, 4, 3, 23, tzinfo=UTC)
 
     assert _headlines(provider.get_news(["BBBY"], end=end)) == ["Bed Bath & Beyond warns of bankruptcy"]

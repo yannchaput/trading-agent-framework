@@ -108,27 +108,27 @@ def _day_frame(root: Path, day: date) -> pd.DataFrame:
 class GdeltNewsProvider:
     """A `NewsProvider` reading the GDELT GKG day files; the 15-minute `stamp` of an article is its `created_at`."""
 
-    def __init__(self, root: Path = DEFAULT_ROOT, names: Path = DEFAULT_NAMES, *, former_name: Callable[[str, datetime], str | None] | None = None) -> None:
+    def __init__(self, root: Path = DEFAULT_ROOT, names: Path = DEFAULT_NAMES, *, company_name: Callable[[str, datetime], str | None] | None = None) -> None:
         """Create a provider.
 
         Args:
             root: The cache directory holding `<YYYY>/<YYYY-MM-DD>.parquet` day files (UTC days).
             names: SEC's `company_tickers.json`, to find a company by name as well as by ticker tag. These are
                 today's names: an older article under a former name matches by ticker tag only.
-            former_name: Name of the company that had a ticker at a time and has lost it since, None when today's
-                names apply. Without it, a ticker that changed hands is searched under its new owner's name.
+            company_name: Name of the company that had a ticker at a time, None when today's name applies. Without it, a
+                company renamed since, or whose ticker changed hands, is searched under the wrong name.
         """
         self._root = root
         self._names = _load_names(names)
-        self._former_name = former_name
+        self._company_name = company_name
 
     def _patterns(self, symbols: Sequence[str], at: datetime) -> dict[str, re.Pattern[str]]:
         """Per ticker, what a matching title holds: its `(EXCHANGE:TICKER)` tag, or its alias / company name as whole words."""
         patterns: dict[str, re.Pattern[str]] = {}
         for ticker in (symbol.strip().upper() for symbol in symbols):
             parts = [rf"\(\s*[A-Z][A-Z ]*:\s*{re.escape(ticker)}\s*\)"]
-            former = self._former_name(ticker, at) if self._former_name else None
-            name = ALIASES.get(ticker) or (short_name(former) if former else self._names.get(ticker))
+            then = self._company_name(ticker, at) if self._company_name else None
+            name = ALIASES.get(ticker) or (short_name(then) if then else self._names.get(ticker))
             if name:
                 parts.append(rf"(?i:\b{re.escape(name)}\b)")
             patterns[ticker] = re.compile("|".join(parts))
