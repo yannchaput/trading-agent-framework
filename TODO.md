@@ -2,7 +2,7 @@
 
 ## General
 
-[ ] Set the plugins claude-api and build-evals to enable evals
+[x] Set the plugins claude-api and build-evals to enable evals
 [ ] Set up a mlflow server for agent evaluation
 [ ] Inscription Market data on massive.com
 * ~~Add a parameter start/stop date and time window to the CLI for the backtest~~
@@ -37,7 +37,6 @@
 
 ## Skills
 
-[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works. Also check that reasoning is passed between turns, and that no tool raised HTTP errors (e.g. FRED tools called with made-up series names).
 [ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
 [x] ~~poneytail~~
@@ -110,9 +109,8 @@
 
 ### Ray Dalio
 
-* Set guardrails if they are missing
-* Add traling stop orders to have a daily cap loss. Make sure the stop order is gain is counted in buying power.
-* Optimize and fix bugs of the strategy
+[ ] Set guardrails if they are missing
+[x] Optimize and fix bugs of the strategy
 
 ### LLM benchmark
 
