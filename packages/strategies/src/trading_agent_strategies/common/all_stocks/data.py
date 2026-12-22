@@ -21,7 +21,7 @@ from trading_agent_strategies.common.universe_history import market_day
 
 
 class AllStocksBacktestData(BacktestDataSource):
-    """Daily bars of every listing, dead companies included; other tickers (SPY, a parking fund) come from Alpaca."""
+    """Daily bars of every listing, dead companies included; tickers outside the universe come from Alpaca."""
 
     def __init__(self, start: datetime, end: datetime, *, stocks: AllStocks, inner: BacktestDataSource | None = None) -> None:
         """Create the data source.
