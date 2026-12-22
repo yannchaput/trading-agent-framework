@@ -23,34 +23,41 @@ CIK = "0000768835"
 
 
 @pytest.mark.parametrize(
-    ("ended", "bankruptcies", "expected"),
+    ("ended", "bankruptcies", "buyouts", "expected"),
     [
-        ([EndedSymbol("X", date(2024, 9, 9), "merger")], [], MERGER),
-        ([], [date(2024, 9, 10)], BANKRUPTCY),
-        ([EndedSymbol("X", date(2024, 9, 10), "worthless")], [], BANKRUPTCY),
-        ([EndedSymbol("X", date(2024, 9, 10), "bankrupt_rename")], [], BANKRUPTCY),
-        ([EndedSymbol("X", date(2024, 9, 9), "merger")], [date(2024, 9, 10)], BANKRUPTCY),
-        ([], [date(2024, 8, 7)], BANKRUPTCY),  # 30 days before
-        ([], [date(2024, 8, 6)], UNKNOWN),
-        ([], [date(2024, 12, 5)], BANKRUPTCY),  # 90 days after
-        ([], [date(2024, 12, 6)], UNKNOWN),
-        ([EndedSymbol("X", date(2023, 9, 9), "merger")], [], UNKNOWN),  # another year's merger
-        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [], RENAME),
-        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [date(2024, 9, 10)], BANKRUPTCY),
-        ([], [], UNKNOWN),
+        ([EndedSymbol("X", date(2024, 9, 9), "merger")], [], [], MERGER),
+        ([], [date(2024, 9, 10)], [], BANKRUPTCY),
+        ([EndedSymbol("X", date(2024, 9, 10), "worthless")], [], [], BANKRUPTCY),
+        ([EndedSymbol("X", date(2024, 9, 10), "bankrupt_rename")], [], [], BANKRUPTCY),
+        ([EndedSymbol("X", date(2024, 9, 9), "merger")], [date(2024, 9, 10)], [], BANKRUPTCY),
+        ([], [date(2024, 8, 7)], [], BANKRUPTCY),  # 30 days before
+        ([], [date(2024, 8, 6)], [], UNKNOWN),
+        ([], [date(2024, 12, 5)], [], BANKRUPTCY),  # 90 days after
+        ([], [date(2024, 12, 6)], [], UNKNOWN),
+        ([EndedSymbol("X", date(2023, 9, 9), "merger")], [], [], UNKNOWN),  # another year's merger
+        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [], [], RENAME),
+        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [date(2024, 9, 10)], [], BANKRUPTCY),
+        ([], [], [], UNKNOWN),
+        ([], [], [date(2024, 9, 9)], MERGER),
+        ([], [], [date(2024, 12, 6)], UNKNOWN),  # 91 days after
+        ([], [date(2024, 9, 10)], [date(2024, 9, 9)], BANKRUPTCY),
+        # Alpaca removes what is left of a bought-out stock as worthless, weeks after the merger.
+        ([EndedSymbol("X", date(2024, 9, 9), "merger"), EndedSymbol("X", date(2024, 10, 20), "worthless")], [], [], MERGER),
+        ([EndedSymbol("X", date(2024, 10, 20), "worthless")], [], [date(2024, 9, 9)], MERGER),
+        ([EndedSymbol("X", date(2024, 9, 9), "merger"), EndedSymbol("X", date(2024, 9, 10), "bankrupt_rename")], [], [], BANKRUPTCY),
     ],
 )
-def test_judge_ending(ended: list[EndedSymbol], bankruptcies: list[date], expected: Ending) -> None:
-    assert judge_ending(LAST, ended, bankruptcies) == expected
+def test_judge_ending(ended: list[EndedSymbol], bankruptcies: list[date], buyouts: list[date], expected: Ending) -> None:
+    assert judge_ending(LAST, ended, bankruptcies, buyouts) == expected
 
 
-def _edgar(tmp_path: Path, *, bankrupt_on: str | None = None, tickers: dict[str, int] | None = None, status: int = 200) -> SecEdgarClient:
-    """A real client over a fake SEC: one company's 8-K item 1.03, and today's ticker list."""
+def _edgar(tmp_path: Path, *, filed_on: str | None = None, items: str = "1.03", tickers: dict[str, int] | None = None, status: int = 200) -> SecEdgarClient:
+    """A real client over a fake SEC: one company's 8-K, and today's ticker list."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "company_tickers" in request.url.path:
             return httpx.Response(status, json={str(i): {"cik_str": cik, "ticker": ticker} for i, (ticker, cik) in enumerate((tickers or {}).items())})
-        filings = {"form": ["8-K"], "filingDate": [bankrupt_on], "items": ["1.03"]} if bankrupt_on and CIK in request.url.path else {}
+        filings = {"form": ["8-K"], "filingDate": [filed_on], "items": [items]} if filed_on and CIK in request.url.path else {}
         return httpx.Response(status, json={"filings": {"recent": filings, "files": []}})
 
     return SecEdgarClient("Test test@example.com", tmp_path / "sec", min_request_interval_seconds=0.0, transport=httpx.MockTransport(handler))
@@ -66,13 +73,19 @@ def test_a_merger_is_found_and_cached_on_disk(tmp_path: Path) -> None:
 
 
 def test_a_bankruptcy_is_found_in_the_sec_filings(tmp_path: Path) -> None:
-    lookup = EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=_edgar(tmp_path, bankrupt_on="2024-09-10"))
+    lookup = EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=_edgar(tmp_path, filed_on="2024-09-10"))
 
     assert lookup("BIG", LAST, CIK) == BANKRUPTCY
 
 
+def test_a_buyout_alpaca_does_not_know_is_found_in_the_sec_filings(tmp_path: Path) -> None:
+    lookup = EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=_edgar(tmp_path, filed_on="2024-09-06", items="2.01,3.01,5.01,9.01"))
+
+    assert lookup("JUNO", LAST, CIK) == MERGER
+
+
 def test_cik_falls_back_to_the_current_ticker_list(tmp_path: Path) -> None:
-    edgar = _edgar(tmp_path, bankrupt_on="2024-09-10", tickers={"BIG": int(CIK)})
+    edgar = _edgar(tmp_path, filed_on="2024-09-10", tickers={"BIG": int(CIK)})
 
     assert EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=edgar)("BIG", LAST, None) == BANKRUPTCY
 

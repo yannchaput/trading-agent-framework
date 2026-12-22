@@ -520,12 +520,25 @@ def older_pages(payload: Mapping[str, Any], since: date) -> list[str]:
     return names
 
 
-def bankruptcy_dates(submissions: Mapping[str, Any]) -> list[date]:
-    """Filing dates of the 8-Ks reporting a bankruptcy (item 1.03), from a submissions payload or one of its older pages."""
+def _items_of_8ks(submissions: Mapping[str, Any]) -> list[tuple[date, set[str]]]:
+    """Filing date and item numbers of the 8-Ks in a submissions payload or one of its older pages."""
     filings = submissions.get("filings")
     columns = filings.get("recent", {}) if isinstance(filings, Mapping) else submissions
     rows = zip(columns.get("form", []), columns.get("filingDate", []), columns.get("items", []), strict=False)
-    return [filed for form, day, items in rows if form == "8-K" and "1.03" in str(items).split(",") and (filed := _iso_date(day)) is not None]
+    return [(filed, set(str(items).split(","))) for form, day, items in rows if form == "8-K" and (filed := _iso_date(day)) is not None]
+
+
+def bankruptcy_dates(submissions: Mapping[str, Any]) -> list[date]:
+    """Filing dates of the 8-Ks reporting a bankruptcy (item 1.03)."""
+    return [filed for filed, items in _items_of_8ks(submissions) if "1.03" in items]
+
+
+def buyout_dates(submissions: Mapping[str, Any]) -> list[date]:
+    """Filing dates of the 8-Ks a bought-out company files at the end: its delisting (item 3.01) with a completed deal (2.01) or a change of control (5.01).
+
+    Items 2.01 and 5.01 alone also report the purchase or sale of a division, or a new main shareholder.
+    """
+    return [filed for filed, items in _items_of_8ks(submissions) if "3.01" in items and items & {"2.01", "5.01"}]
 
 
 @dataclass(frozen=True, slots=True)

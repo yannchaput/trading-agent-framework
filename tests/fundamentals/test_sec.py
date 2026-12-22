@@ -637,6 +637,16 @@ def test_bankruptcy_dates_reads_item_1_03_of_8ks_only() -> None:
     assert sec.bankruptcy_dates(recent) == [date(2024, 9, 10)]  # an older page has its columns at the top level
 
 
+@pytest.mark.parametrize(
+    ("items", "bought"),
+    [("2.01,3.01,5.01", True), ("2.01,3.01", True), ("3.01,5.01", True), ("2.01", False), ("5.01", False), ("3.01", False), ("12.01,3.01", False)],
+)
+def test_a_buyout_is_a_delisting_reported_with_the_deal(items: str, bought: bool) -> None:
+    recent = {"form": ["8-K", "10-Q"], "filingDate": ["2018-03-06", "2018-03-07"], "items": [items, "2.01,3.01"]}
+
+    assert sec.buyout_dates({"filings": {"recent": recent}}) == ([date(2018, 3, 6)] if bought else [])
+
+
 def test_the_daily_index_is_read_in_both_layouts() -> None:
     """The columns move from one year to another and a form can hold a space: only the right-hand columns are fixed."""
     text = """Description:           Daily Index of EDGAR Dissemination Feed by Form Type
