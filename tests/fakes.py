@@ -445,8 +445,8 @@ class FakeCorporateActionsClient:
     def _add(self, kind: str, day: date, **fields: object) -> None:
         self.rows.append((kind, {"id": str(uuid4()), "process_date": day.isoformat(), **fields}))
 
-    def add_merger(self, symbol: str, day: date) -> None:
-        self._add("cash_mergers", day, acquiree_symbol=symbol, acquiree_cusip="1", rate=1.0, effective_date=day.isoformat())
+    def add_merger(self, symbol: str, day: date, *, acquirer_symbol: str | None = None) -> None:
+        self._add("cash_mergers", day, acquirer_symbol=acquirer_symbol, acquiree_symbol=symbol, acquiree_cusip="1", rate=1.0, effective_date=day.isoformat())
 
     def add_worthless(self, symbol: str, day: date) -> None:
         self._add("worthless_removals", day, symbol=symbol, cusip="1")
@@ -461,7 +461,7 @@ class FakeCorporateActionsClient:
         assert request_params.start is not None and request_params.end is not None
         found: dict[str, list[dict[str, object]]] = {}
         for kind, row in self.rows:
-            symbols = {row.get(field) for field in ("symbol", "acquiree_symbol", "old_symbol", "new_symbol")}
+            symbols = {row.get(field) for field in ("symbol", "acquirer_symbol", "acquiree_symbol", "old_symbol", "new_symbol")}
             if request_params.start.isoformat() <= str(row["process_date"]) <= request_params.end.isoformat() and (not request_params.symbols or symbols & set(request_params.symbols)):
                 found.setdefault(kind, []).append(row)
         return CorporateActionsSet(found)
