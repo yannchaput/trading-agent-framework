@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -145,6 +146,24 @@ def test_search_news_reports_a_failing_provider_lookup_as_an_error() -> None:
     strategy = _provider_strategy(lookup_error=BrokerError("no news source configured"))
 
     assert _tool(strategy)() == {"error": "no news source configured"}
+
+
+def test_a_failed_search_is_logged_as_an_error_on_one_line(caplog: pytest.LogCaptureFixture) -> None:
+    news = FakeNewsClient()
+    news.raises = RuntimeError("<html>\r\n<h1>401 Authorization Required</h1>\r\n</html>")  # Alpaca's answer to a rejected key
+
+    _tool(_alpaca_strategy(news))(symbols="NVDA")
+
+    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "401 Authorization Required" in record.getMessage()
+    assert "\n" not in record.getMessage()
+
+
+def test_a_failing_provider_lookup_is_logged_as_an_error(caplog: pytest.LogCaptureFixture) -> None:
+    _tool(_provider_strategy(lookup_error=BrokerError("no news source configured")))()
+
+    [record] = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert "no news source configured" in record.getMessage()
 
 
 def test_search_news_returns_an_error_on_naive_datetime_end() -> None:
