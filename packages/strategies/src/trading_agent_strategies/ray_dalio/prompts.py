@@ -35,46 +35,12 @@ MIN_POSITIONS = 3
 ANALYSTS = {"growth_agent": "growth", "inflation_agent": "inflation", "debt_liquidity_agent": "liquidity"}
 DISAGREEMENT = "thoughtful_disagreement"
 
-# The FRED series the agents may ask for, checked one by one against the API: they guessed names that do not exist ("HYOAS").
-# Every one is also served at a past date, as a backtest asks for it (SP500 is not). WTREGEN is left out: its unit changed.
-FRED_SERIES = {
-    "DFEDTARU": "Fed funds target, upper limit, % (daily: the policy rate today)",
-    "FEDFUNDS": "Fed funds rate, monthly average, %",
-    "DGS2": "2-year Treasury yield, %",
-    "DGS10": "10-year Treasury yield, %",
-    "DGS30": "30-year Treasury yield, %",
-    "DFII10": "10-year real yield, %",
-    "T10Y2Y": "10-year minus 2-year yield, points",
-    "T10Y3M": "10-year minus 3-month yield, points",
-    "CPIAUCSL": "CPI, index level",
-    "CPILFESL": "core CPI, index level",
-    "PCEPILFE": "core PCE prices, index level",
-    "T10YIE": "10-year breakeven inflation, %",
-    "T5YIE": "5-year breakeven inflation, %",
-    "UNRATE": "unemployment rate, %",
-    "PAYEMS": "nonfarm payrolls, thousands",
-    "ICSA": "weekly jobless claims",
-    "INDPRO": "industrial production, index level",
-    "GDPC1": "real GDP, billions of dollars",
-    "M2SL": "M2 money supply, billions of dollars",
-    "WALCL": "Fed balance sheet, millions of dollars",
-    "RRPONTSYD": "Fed overnight reverse repo, billions of dollars",
-    "BAMLH0A0HYM2": "high-yield credit spread, %",
-    "BAMLC0A0CM": "investment-grade credit spread, %",
-    "NFCI": "Chicago Fed financial conditions, above 0 is tight",
-    "DRTSCILM": "banks tightening business loans, net %",
-    "DTWEXBGS": "broad dollar index",
-    "VIXCLS": "VIX",
-    "DCOILWTICO": "WTI oil, dollars a barrel",
-}
-_FRED_RULE = "Ask FRED only for these series: " + "; ".join(f"{series} ({meaning})" for series, meaning in FRED_SERIES.items()) + "."
-
 DATA_USAGE_RULE = (
     "Use the built-in tools by their real names: get_fred_snapshot, get_fred_latest, and get_fred_series for macro "
     "evidence on rates, inflation, liquidity, growth, and credit; search_news for recent market and ETF-proxy headlines; "
     "SEC tools only when sector or company fundamentals are relevant. Keep tool use bounded: at most one FRED snapshot or "
     "short series request and one search_news call per agent run; set search_news limit <= 5; do not paginate or "
-    "repeatedly re-check the same evidence. " + _FRED_RULE
+    "repeatedly re-check the same evidence."
 )
 DIVERSIFICATION_RULE = (
     "Build a diversified macro basket, not a bet on one ETF. Use only symbols from the universe in the context and read "

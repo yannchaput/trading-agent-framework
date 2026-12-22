@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
-from trading_agent_framework.agents.tools.macro import macro_tools
+from trading_agent_framework.agents.tools.macro import FRED_SERIES, macro_tools
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.utils.errors import ConfigurationError
@@ -236,3 +236,26 @@ def test_a_backtest_asks_only_for_what_fred_had_published_the_day_before() -> No
     assert len(calls) == 3
     assert all(call[key] == day_before for call in calls for key in ("observation_end", "realtime_start", "realtime_end"))
     assert [result["as_of"] for result in results] == ["2026-09-13"] * 3
+
+
+def test_the_agent_reads_the_fred_names_that_exist_in_the_tools_description() -> None:
+    tools = _named(_LATEST, [])
+
+    assert all(series in str(tools["get_fred_series"].__doc__) for series in FRED_SERIES)
+    assert {"BAMLH0A0HYM2", "DTWEXBGS", "DFEDTARU", "MORTGAGE30US"} <= set(FRED_SERIES)
+    assert not {"HYOAS", "DXY", "SP500", "T10Y", "MORTGAGE"} & set(FRED_SERIES)  # invented by the agents, or refused by FRED at a past date
+    assert all(len(str(tool.__doc__).splitlines()) == 1 for tool in tools.values())
+
+
+def test_a_failed_invented_name_is_answered_with_the_names_that_exist() -> None:
+    for tool in ("get_fred_series", "get_fred_latest"):
+        error = _named(_LATEST, [], bad="HYOAS")[tool]("HYOAS")["error"]
+        assert "HYOAS" in error and "BAMLH0A0HYM2" in error
+
+
+def test_a_network_error_on_a_known_name_does_not_suggest_other_names() -> None:
+    assert "BAMLH0A0HYM2" not in _named(_LATEST, [], bad="DGS10")["get_fred_latest"]("DGS10")["error"]
+
+
+def test_a_working_series_outside_the_list_is_still_served() -> None:
+    assert _named(_LATEST, [])["get_fred_latest"]("IPMAN")["value"] == 4.2
