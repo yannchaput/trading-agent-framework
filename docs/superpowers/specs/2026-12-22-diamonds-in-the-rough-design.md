@@ -34,7 +34,7 @@ time limit on a holding, and nothing coded: every rule is a sentence in a prompt
 | Is there news on them in a backtest? | GDELT has a title in the last 30 days for 33 of 40 sampled, median 3. Titles only, before 2026-04-29 |
 | Do they have a company id for SEC filings? | 95% |
 | What does the local model already know? | **Unknown.** Qwen does not publish Qwen4's cutoff, and it was released in December 2026 |
-| The bar to beat | A plain monthly basket of fallen stocks: +18.7%, drawdown -36.3%, June 2022 to January 2025, before costs |
+| How did such stocks do in the test window? | **Badly.** September 2024 to 4 December 2026, monthly equal weights, 0.05% costs, dead companies included: the pool (fallen and rising) **-21.8%**, drawdown -59.0%; without stocks under $1 million a day -30.4%, drawdown -49.1%; all fallen stocks -10.4%, drawdown -51.9%. SPY: +35.3%, drawdown -18.8% |
 
 ## Goals
 
@@ -246,6 +246,9 @@ report, and the result after it is shown apart. It does not change the window or
 1. return more than the basket, with no deeper drawdown;
 2. still return more than the basket without thin stocks: purchases of stocks that traded under $1 million a day are
    replaced by cash in the strategy, and left out of the basket.
+
+3. return more than a mix of SPY and cash with the same volatility. The basket loses money in this window, so beating it is
+   needed but not enough.
 
 A pass means paper trading, not the portfolio.
 
