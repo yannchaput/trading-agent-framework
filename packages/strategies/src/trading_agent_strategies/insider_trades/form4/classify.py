@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from trading_agent_strategies.insider_trades.form4.parse import Form4Trade
+from trading_agent_strategies.common.form4 import Form4Trade
 
 
 class Label(StrEnum):

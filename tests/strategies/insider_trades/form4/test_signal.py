@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+from trading_agent_strategies.common.form4 import Form4Trade
 from trading_agent_strategies.insider_trades.form4.classify import Label, Labelled
-from trading_agent_strategies.insider_trades.form4.parse import Form4Trade
 from trading_agent_strategies.insider_trades.form4.signal import (
     Override,
     SignalClass,

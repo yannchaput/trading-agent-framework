@@ -220,3 +220,20 @@ def test_a_day_file_without_columns_reads_as_an_empty_day(tmp_path: Path) -> Non
     articles = _provider(tmp_path).get_news(["AAPL"], start=datetime(2025, 6, 14, tzinfo=UTC), end=datetime(2025, 6, 15, 23, tzinfo=UTC))
 
     assert _headlines(articles) == ["Wall Street rallies (NASDAQ:AAPL)"]
+
+
+def test_a_ticker_that_changed_hands_is_searched_under_the_name_of_that_day(tmp_path: Path) -> None:
+    _day(tmp_path / "gkg", "2023-04-03", [_row("20230403100000", "Bed Bath & Beyond warns of bankruptcy"), _row("20230403110000", "Overstock gains"), _row("20230403120000", "Apple rises")])
+    names = _names(tmp_path / "names.json", {"BBBY": "Overstock Inc", "AAPL": "Apple Inc."})
+    asked: list[tuple[str, datetime]] = []
+
+    def company_name(symbol: str, at: datetime) -> str | None:
+        asked.append((symbol, at))
+        return "BED BATH & BEYOND INC" if symbol == "BBBY" else None
+
+    provider = GdeltNewsProvider(root=tmp_path / "gkg", names=names, company_name=company_name)
+    end = datetime(2023, 4, 3, 23, tzinfo=UTC)
+
+    assert _headlines(provider.get_news(["BBBY"], end=end)) == ["Bed Bath & Beyond warns of bankruptcy"]
+    assert _headlines(provider.get_news(["AAPL"], end=end)) == ["Apple rises"]
+    assert asked == [("BBBY", end), ("AAPL", end)]

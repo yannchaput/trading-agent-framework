@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import InsiderDataError
+from trading_agent_strategies.common.form4 import Form4Filing
 from trading_agent_strategies.insider_trades.form4.classify import Labelled, label_trades
-from trading_agent_strategies.insider_trades.form4.parse import Form4Filing
 from trading_agent_strategies.insider_trades.form4.signal import StockFacts, summarise, window_trades
 from trading_agent_strategies.insider_trades.form4.source import KnownInsiderData
 from trading_agent_strategies.insider_trades.parameters import InsiderParams

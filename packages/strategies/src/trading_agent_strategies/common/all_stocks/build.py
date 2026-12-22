@@ -342,12 +342,12 @@ def _listings(candidates: Sequence[Candidate], filers: Sequence[sec.Filer], cach
     def preference(item: tuple[Listing, pd.DataFrame]) -> tuple[bool, bool, int]:
         listing = item[0]
         used = asof.get(listing.key) or listing.last_session
-        return listing.key != listing.ticker, listing.key != listing.file, abs((used - listing.last_session).days)
+        return listing.gone, listing.key != listing.file, abs((used - listing.last_session).days)
 
     kept: dict[tuple[object, ...], tuple[Listing, pd.DataFrame]] = {}
     for listing, life in sorted(found, key=preference):
         last_bars: tuple[object, ...] = (life.index[-1].timestamp(), *life[["traded_close", "traded_volume"]].tail(SAME_BARS).to_numpy().ravel())
-        if listing.key == listing.ticker and last_bars in kept:
+        if not listing.gone and last_bars in kept:
             last_bars = (listing.key, *last_bars)  # two stocks of today are never one
         if last_bars not in kept:
             kept[last_bars] = listing, life

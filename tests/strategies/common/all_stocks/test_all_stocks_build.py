@@ -6,6 +6,7 @@ import sys
 import threading
 from dataclasses import replace
 from datetime import date
+from itertools import product
 from pathlib import Path
 
 import httpx
@@ -160,11 +161,11 @@ def test_a_company_that_changed_its_ticker_is_listed_under_the_last_one_it_trade
 
 def test_no_price_volume_or_size_limit(market: Market) -> None:
     market.today = date(2024, 1, 10)
-    market.live = [f"S{i:04d}" for i in range(1300)]
+    market.live = ["".join(letters) for letters in product("ABCDEFGHIJK", repeat=3)]
     market.tickers = {}
     market.bars.companies = [Company(ticker, date(2023, 9, 20), YESTERDAY, traded=0.3, volume=10.0) for ticker in market.live]
 
-    assert len(market.build(JANUARY, JANUARY).history.months["2024-01"]) == 1300
+    assert len(market.build(JANUARY, JANUARY).history.months["2024-01"]) == 11**3
 
 
 def test_under_63_sessions_is_not_listed(market: Market) -> None:
@@ -305,7 +306,7 @@ def top_market(market: Market) -> Market:
 
 
 def test_the_filters_are_the_only_difference(top_market: Market) -> None:
-    top_market.add("CHEAP", traded=5.0, volume=1e8)
+    top_market.add("LOW", traded=5.0, volume=1e8)
     top_market.add("THIN", volume=1e4)
     top_market.fail("BIG", date(2024, 2, 14))
     top_market.bars.companies[-1].volume = 1e6
@@ -315,9 +316,9 @@ def test_the_filters_are_the_only_difference(top_market: Market) -> None:
     top = top_market.build(spec=TOP_STOCKS)
 
     assert {month: sorted(symbols) for month, symbols in everything.items()} == {
-        "2024-01": ["AAPL", "BIG", "CHEAP", "THIN"],
-        "2024-02": ["AAPL", "BIG", "CHEAP", "THIN"],
-        "2024-03": ["AAPL", "CHEAP", "THIN"],
+        "2024-01": ["AAPL", "BIG", "LOW", "THIN"],
+        "2024-02": ["AAPL", "BIG", "LOW", "THIN"],
+        "2024-03": ["AAPL", "LOW", "THIN"],
     }
     assert top.history.months == {"2024-01": ("AAPL", "BIG"), "2024-02": ("AAPL", "BIG"), "2024-03": ("AAPL",)}
 

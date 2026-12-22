@@ -1,0 +1,40 @@
+from __future__ import annotations
+
+import re
+
+from trading_agent_strategies.diamonds.parameters import DiamondsParams
+from trading_agent_strategies.diamonds.prompts import RESEARCH_TASK, TRADER_TASK, researcher_prompt, trader_prompt
+
+OTHER = DiamondsParams(
+    max_positions=7,
+    max_weight=0.15,
+    invested=0.91,
+    milestone_sessions=47,
+    extension_sessions=13,
+    grace_sessions=6,
+    cooldown_sessions=17,
+    rebalance_band=0.04,
+    min_fall=0.55,
+    filing_sessions=8,
+)
+
+
+def test_every_number_in_a_prompt_is_a_setting() -> None:
+    texts = [researcher_prompt(OTHER), trader_prompt(OTHER), RESEARCH_TASK, TRADER_TASK]
+    numbers = {number for text in texts for number in re.findall(r"(?<![\w-])\d+(?:\.\d+)?", text.replace("13D", "").replace("13G", "").replace("8-K", "").replace("10-Q", "").replace("0.08", ""))}
+
+    assert numbers <= {"7", "15", "91", "47", "13", "6", "17", "4", "55", "8"}
+    assert {"7", "15", "47"} <= numbers
+
+
+def test_the_prompts_do_not_offer_what_does_not_exist() -> None:
+    text = (researcher_prompt(DiamondsParams()) + trader_prompt(DiamondsParams())).lower()
+
+    for word in ("notes", "politician", "congress", "13f"):
+        assert word not in text
+
+
+def test_the_researcher_does_not_trade_and_picking_nothing_is_allowed() -> None:
+    text = researcher_prompt(DiamondsParams())
+
+    assert "Do not trade" in text and "empty list" in text and "submit_research" in text

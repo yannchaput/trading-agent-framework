@@ -11,7 +11,7 @@ computed is left out, never `None`, never guessed.
 """
 
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime
 from math import isfinite
 from typing import Any, Protocol
 
@@ -175,11 +175,8 @@ class SecFundamentals:
             return unavailable_fundamentals(_NO_FIGURES)  # not "no filer": that would point out the stocks delisted since
         except FundamentalsError:
             return unavailable_fundamentals(_REQUEST_FAILED)
-        # A company-facts `filed` is a DATE (read as midnight), so a filing dated the review day would pass `filed <= as_of`
-        # although it may have come after the close: the statements are read as of the instant before the review day starts.
-        cutoff = datetime.combine(as_of.date(), time.min, tzinfo=as_of.tzinfo) - timedelta(microseconds=1)
-        income = sec.income_statement(payload, as_of=cutoff)
-        balance = sec.balance_sheet(payload, as_of=cutoff)
-        fields = fundamentals_fields(income, balance, stale=sec.is_stale_statement(income, as_of=cutoff))
+        income = sec.income_statement(payload, as_of=as_of)
+        balance = sec.balance_sheet(payload, as_of=as_of)
+        fields = fundamentals_fields(income, balance, stale=sec.is_stale_statement(income, as_of=as_of))
         name = payload.get("entityName")
         return {"company": name, **fields} if name else fields

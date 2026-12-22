@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
@@ -11,6 +13,7 @@ from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy
+from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
@@ -37,6 +40,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "bull_bear",
         "congress_trades",
         "cross_momentum",
+        "diamonds_in_the_rough",
         "earnings_drift",
         "earnings_drift_baseline",
         "fallout_defensive_swing",
@@ -66,6 +70,17 @@ def test_ray_dalio_returns_the_strategy() -> None:
 
     assert isinstance(strategy, RayDalioStrategy)
     assert strategy.is_backtesting
+
+
+def test_diamonds_needs_the_stock_list_except_in_a_backtest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(builders, "default_output_dir", lambda: tmp_path)
+    broker = _broker("diamonds_in_the_rough")
+
+    assert build_strategy("diamonds_in_the_rough", broker, TradingMode.PAPER) is None
+    assert "batch-universe --all-stocks" in caplog.text
+    assert isinstance(build_strategy("diamonds_in_the_rough", broker, TradingMode.BACKTESTING), DiamondsStrategy)
+    (tmp_path / "us_stock_universe_all.json").write_text("{}")
+    assert isinstance(build_strategy("diamonds_in_the_rough", broker, TradingMode.PAPER), DiamondsStrategy)
 
 
 def test_congress_trades_returns_the_strategy_without_needing_a_universe_file(monkeypatch: pytest.MonkeyPatch) -> None:

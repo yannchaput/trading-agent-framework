@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.utils.clock import MARKET_TZ
 
 _TICKERS_PAYLOAD = {
     "0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."},
@@ -36,6 +37,38 @@ def test_filter_facts_as_of_excludes_post_cutoff_facts() -> None:
     candidates = sec.filter_facts_as_of(facts, ["NetIncomeLoss"], as_of)
 
     assert [c["value"] for c in candidates] == [100]
+
+
+@pytest.mark.parametrize(
+    ("value", "known"),
+    [
+        ("2025-05-07", True),
+        ("2025-05-08", False),  # most reports are filed after the close of that day
+        ("2025-05-09", False),
+        (None, False),
+        ("2025-05-08T14:59:00Z", True),
+        ("2025-05-08T15:01:00Z", False),
+    ],
+)
+def test_a_filing_date_counts_from_the_next_day_and_a_time_from_that_time(value: str | None, known: bool) -> None:
+    assert sec.known_at(value, datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ)) is known
+
+
+def test_a_statement_hides_the_figures_filed_the_same_day() -> None:
+    row = {"val": 7, "filed": "2025-05-08", "form": "10-Q", "accn": "a", "start": "2025-01-01", "end": "2025-03-31"}
+    payload = {"facts": {"us-gaap": _facts("Revenues", row)}}
+
+    assert "revenue" not in sec.income_statement(payload, as_of=datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ))
+    assert sec.income_statement(payload, as_of=datetime(2025, 5, 9, 11, tzinfo=MARKET_TZ))["revenue"]["value"] == 7
+
+
+def test_total_debt_hides_the_row_filed_the_same_day() -> None:
+    gaap = _facts("DebtLongtermAndShorttermCombinedAmount", {"val": 9, "filed": "2025-05-08", "form": "10-Q", "accn": "a", "end": "2025-03-31"})
+
+    assert sec.total_debt(gaap, end="2025-03-31", as_of=datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ)) is None
+    found = sec.total_debt(gaap, end="2025-03-31", as_of=datetime(2025, 5, 9, 11, tzinfo=MARKET_TZ))
+    assert found is not None
+    assert found["value"] == 9
 
 
 def test_filter_facts_as_of_prefers_10k_then_most_recent() -> None:
@@ -576,6 +609,21 @@ def test_parse_filers_reads_the_ticker_and_counts_the_unreadable() -> None:
     assert unreadable == 1
 
 
+def test_parse_filer_names_keeps_every_form_and_a_file_name_without_ticker() -> None:
+    text = "\n".join(
+        [
+            "cik\tname\tform\tfiled\tinstance",
+            "1158114\tAPPLIED OPTOELECTRONICS, INC.\t10-Q\t20250807\taaoi20250630_10q_htm.xml",
+            "1500217\tATA CREATIVITY GLOBAL\t20-F\t20250430\taacg-20241231.xml",
+        ]
+    )
+
+    assert list(sec.parse_filer_names(text)) == [
+        ("0001158114", date(2025, 8, 7), "APPLIED OPTOELECTRONICS, INC."),
+        ("0001500217", date(2025, 4, 30), "ATA CREATIVITY GLOBAL"),
+    ]
+
+
 def test_parse_filers_does_not_count_a_company_readable_in_another_filing() -> None:
     text = _SUB + "d\t768835\tBIG LOTS INC\t5331\t10-K\t20221208\tform10-k_htm.xml\n"
 
@@ -587,3 +635,33 @@ def test_bankruptcy_dates_reads_item_1_03_of_8ks_only() -> None:
 
     assert sec.bankruptcy_dates({"filings": {"recent": recent}}) == [date(2024, 9, 10)]
     assert sec.bankruptcy_dates(recent) == [date(2024, 9, 10)]  # an older page has its columns at the top level
+
+
+def test_the_daily_index_is_read_in_both_layouts() -> None:
+    """The columns move from one year to another and a form can hold a space: only the right-hand columns are fixed."""
+    text = """Description:           Daily Index of EDGAR Dissemination Feed by Form Type
+Form Type   Company Name                                                  CIK
+      Date Filed  File Name
+-----------------------------------------------------------------------------
+8-K              1 800 FLOWERS COM INC                     1084869     20250508    edgar/data/1084869/0001437749-25-015520.txt
+10-Q             1 800 FLOWERS COM INC                     1084869     20250508    edgar/data/1084869/0001437749-25-015521.txt
+8-K         ACCURAY INC                  1138723     20241125    edgar/data/1138723/0000950170-24-130548.txt
+1-A POS     Armed Forces Brewing Company, Inc.   1832987     20241125    edgar/data/1832987/0001832987-24-000014.txt
+"""
+
+    assert sec.parse_daily_index(text) == {"0001084869": {"8-K", "10-Q"}, "0001138723": {"8-K"}, "0001832987": {"1-A POS"}}
+
+
+def _submission(*documents: tuple[str, str]) -> str:
+    parts = [f"<DOCUMENT>\n<TYPE>{kind}\n<SEQUENCE>1\n<TEXT>\n{text}\n</TEXT>\n</DOCUMENT>" for kind, text in documents]
+    return "<SEC-DOCUMENT>x.txt\n" + "\n".join(parts)
+
+
+def test_the_press_release_is_the_first_exhibit_99_without_its_tags() -> None:
+    submission = _submission(("8-K", "<p>cover</p>"), ("EX-10.1", "a lease"), ("EX-99.1", "<p>Revenue <b>rose</b> 12%</p>"), ("EX-99.2", "slides"))
+
+    assert sec.press_release(submission) == "Revenue rose 12%"
+
+
+def test_a_submission_without_exhibit_99_has_no_press_release() -> None:
+    assert sec.press_release(_submission(("8-K", "cover"))) is None

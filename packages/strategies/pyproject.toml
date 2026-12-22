@@ -1,6 +1,6 @@
 [project]
 name = "trading-agent-strategies"
-version = "0.2.1"
+version = "0.3.0"
 description = "Concrete strategies for trading-agent-framework, discovered by the core through entry points."
 requires-python = ">=3.14"
 dependencies = ["trading-agent-framework"]
@@ -14,6 +14,7 @@ bill_ackman = "trading_agent_strategies.builders:build_bill_ackman"
 bull_bear = "trading_agent_strategies.builders:build_bull_bear"
 congress_trades = "trading_agent_strategies.builders:build_congress_trades"
 cross_momentum = "trading_agent_strategies.builders:build_cross_momentum"
+diamonds_in_the_rough = "trading_agent_strategies.builders:build_diamonds_in_the_rough"
 earnings_drift = "trading_agent_strategies.builders:build_earnings_drift"
 earnings_drift_baseline = "trading_agent_strategies.builders:build_earnings_drift_baseline"
 fallout_defensive_swing = "trading_agent_strategies.builders:build_fallout_defensive_swing"
