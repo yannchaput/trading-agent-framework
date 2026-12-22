@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
 import httpx
+import pandas as pd
 import pytest
 from tests.fakes import FakeCorporateActionsClient, FakeTradingClient, make_alpaca_calendar
 from tests.strategies.common.all_stocks.all_stocks_helpers import Company, FakeBarsClient, weekdays
@@ -15,8 +17,9 @@ from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
 from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks import build
-from trading_agent_strategies.common.all_stocks.build import AllStocks, all_stocks_parameters, ensure_all_stocks, save_live_list
+from trading_agent_strategies.common.all_stocks.build import ALL_STOCKS, TOP_STOCKS, AllStocks, UniverseSpec, all_stocks_parameters, ensure_all_stocks, save_live_list, universe_parameters
 from trading_agent_strategies.common.batch_us_stock_universe import HistoryPool
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 TODAY = date(2024, 9, 2)
 YESTERDAY = date(2024, 8, 30)  # the last session before TODAY, a Monday
@@ -57,12 +60,13 @@ class Market:
 
         return Edgar("Test test@example.com", self.tmp_path / "sec", min_request_interval_seconds=0.0, transport=httpx.MockTransport(self._sec))
 
-    def build(self, start: date = JANUARY, end: date = MARCH) -> AllStocks:
+    def build(self, start: date = JANUARY, end: date = MARCH, spec: UniverseSpec = ALL_STOCKS) -> AllStocks:
         calendar = FakeTradingClient()
-        calendar.calendar_response = [make_alpaca_calendar(day.isoformat()) for day in weekdays(OLD, YESTERDAY)]
+        calendar.calendar_response = [make_alpaca_calendar(day.isoformat()) for day in weekdays(OLD, date(2024, 9, 30))]
         return ensure_all_stocks(
             start,
             end,
+            spec=spec,
             output_dir=self.tmp_path / "out",
             cache_dir=self.tmp_path / "cache",
             today=lambda: self.today,
@@ -72,6 +76,15 @@ class Market:
             actions_client=self.actions,
             calendar_client=calendar,
         )
+
+    def add(self, ticker: str, **price: float) -> None:
+        """Add a stock of today that trades $200M a day at $100 unless `price` says otherwise."""
+        self.live.append(ticker)
+        self.bars.companies.append(Company(ticker, OLD, YESTERDAY, **{"volume": 2e6, **price}))
+
+    def add_funds(self) -> None:
+        """Prices for the funds the top stocks are cached with."""
+        self.bars.companies += [Company(ticker, OLD, YESTERDAY, volume=5e6) for ticker in TOP_STOCKS.funds]
 
     def fail(self, ticker: str, last: date, *, cik: int = 768835) -> None:
         """Add a company that stopped trading on `last`, known from one filing."""
@@ -183,7 +196,7 @@ def test_two_companies_in_one_price_series_are_two_listings(market: Market) -> N
 
     assert [(listing.key, listing.file, listing.cik, listing.first_session, listing.last_session) for listing in built.listings if listing.ticker == "BBBY"] == [
         ("BBBY", "BBBY", "0001130713", date(2024, 6, 3), YESTERDAY),
-        ("BBBY@2023-12-07", "BBBY@2023-12-07", "0000886158", date(2022, 11, 28), date(2023, 11, 30)),
+        ("BBBY@2023-12-07", "BBBY@2023-12-07", "0000886158", date(2022, 10, 24), date(2023, 11, 30)),
     ]
 
 
@@ -267,8 +280,44 @@ def test_a_new_month_rebuilds_every_month_from_one_pool(market: Market) -> None:
 
 
 def test_start_before_alpacas_first_day_is_refused(market: Market) -> None:
-    with pytest.raises(UniverseHistoryError, match="2016-01-04"):
+    with pytest.raises(UniverseHistoryError, match="2017-03.*2016-01-04"):
         market.build(date(2017, 2, 1), date(2017, 3, 1))
+
+
+def test_march_2017_is_the_first_month(market: Market) -> None:
+    market.bars.fail_after = 1
+
+    with pytest.raises(UniverseHistoryError, match="connection lost"):
+        market.build(date(2017, 3, 1), date(2017, 3, 31))
+
+    start = market.bars.requests[0].start
+    assert start is not None and start.date() == date(2016, 1, 4)
+
+
+@pytest.fixture
+def top_market(market: Market) -> Market:
+    """A market with the funds, where AAPL passes the filters of the top stocks."""
+    market.add_funds()
+    market.bars.companies[0].volume = 3e6
+    return market
+
+
+def test_the_filters_are_the_only_difference(top_market: Market) -> None:
+    top_market.add("CHEAP", traded=5.0, volume=1e8)
+    top_market.add("THIN", volume=1e4)
+    top_market.fail("BIG", date(2024, 2, 14))
+    top_market.bars.companies[-1].volume = 1e6
+
+    everything = top_market.build().history.months
+    top_market.tmp_path /= "top"
+    top = top_market.build(spec=TOP_STOCKS)
+
+    assert {month: sorted(symbols) for month, symbols in everything.items()} == {
+        "2024-01": ["AAPL", "BIG", "CHEAP", "THIN"],
+        "2024-02": ["AAPL", "BIG", "CHEAP", "THIN"],
+        "2024-03": ["AAPL", "CHEAP", "THIN"],
+    }
+    assert top.history.months == {"2024-01": ("AAPL", "BIG"), "2024-02": ("AAPL", "BIG"), "2024-03": ("AAPL",)}
 
 
 def test_parameters_name_the_mode_and_the_counts(market: Market) -> None:
@@ -327,3 +376,119 @@ def test_cli_exits_on_a_failed_build(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     with pytest.raises(SystemExit):
         _run_cli(monkeypatch, "--all-stocks", "--history", "--start", "2024-01", "--output-dir", str(tmp_path))
+
+
+def test_the_top_stocks_are_cut_to_the_largest_dollar_volume(top_market: Market) -> None:
+    top_market.add("MSFT", volume=5e6)
+    top_market.add("SMALL", volume=1e6)
+
+    built = top_market.build(JANUARY, JANUARY, replace(TOP_STOCKS, top_n=2))
+
+    assert built.history.months == {"2024-01": ("MSFT", "AAPL")}
+
+
+def test_the_funds_are_cached_and_never_listed(top_market: Market) -> None:
+    built = top_market.build(spec=TOP_STOCKS)
+
+    assert sorted(listing.ticker for listing in built.listings) == ["AAPL", "GLD", "IEF", "SHV", "SPY"]
+    assert set(built.history.months.values()) == {("AAPL",)}
+    assert (built.counts["live"], built.history.pool_size) == (1, 1)
+
+
+def test_a_fund_without_bars_saves_nothing(top_market: Market) -> None:
+    top_market.bars.companies = [company for company in top_market.bars.companies if company.ticker != "SHV"]
+
+    with pytest.raises(UniverseHistoryError, match="SHV"):
+        top_market.build(spec=TOP_STOCKS)
+
+    assert not (top_market.tmp_path / "out").exists()
+
+
+def test_prices_that_stop_before_the_window_are_downloaded_again(market: Market) -> None:
+    """Otherwise every stock would look delisted at the end of the window."""
+    market.today = date(2024, 8, 5)
+    market.build(JANUARY, date(2024, 8, 2))
+    market.today = TODAY
+    market.bars.requests.clear()
+
+    market.build(JANUARY, date(2024, 8, 2))
+    assert market.bars.requests == []
+
+    built = market.build(JANUARY, YESTERDAY)
+    assert market.bars.requests != []
+    assert built.listings[0].last_session == YESTERDAY
+
+
+def test_a_window_ending_today_is_built_once_a_day(market: Market) -> None:
+    """Even on the first session of a month, which has no bar yet."""
+    assert market.build(JANUARY, TODAY).history.months["2024-09"] == ("AAPL",)
+    market.bars.requests.clear()
+
+    market.build(JANUARY, TODAY)
+
+    assert market.bars.requests == []
+
+
+def _save(market: Market, history: UniverseHistory) -> Path:
+    path = market.tmp_path / "out" / TOP_STOCKS.history_file
+    history.save(path)
+    return path
+
+
+@pytest.mark.parametrize("change", [{"source": "yahoo"}, {"min_price": 5.0}, {"min_dollar_volume": 1.0}, {"top_n": 10}])
+def test_a_history_built_another_way_is_replaced(top_market: Market, change: dict[str, object]) -> None:
+    """Its months are dropped too: a Yahoo history starts in 2016, before the first month Alpaca allows."""
+    saved = replace(UniverseHistory(TODAY, TODAY, 1200, 10.0, 20e6, 63, {"2016-01": ("OLD",), "2024-01": ("OLD",)}), **change)
+    path = _save(top_market, saved)
+
+    built = top_market.build(JANUARY, JANUARY, TOP_STOCKS)
+
+    assert built.history.months == {"2024-01": ("AAPL",)}
+    assert UniverseHistory.load(path) == built.history
+
+
+def test_an_unreadable_history_is_an_error(market: Market) -> None:
+    path = market.tmp_path / "out" / ALL_STOCKS.history_file
+    path.parent.mkdir()
+    path.write_text("{")
+
+    with pytest.raises(UniverseHistoryError, match="unreadable"):
+        market.build()
+
+
+def test_old_yahoo_prices_are_refused(top_market: Market) -> None:
+    bars = top_market.tmp_path / "cache" / "bars"
+    bars.mkdir(parents=True)
+    pd.DataFrame({"Close": [1.0], "Adj Close": [1.0]}, index=pd.DatetimeIndex(["2024-01-02"])).to_parquet(bars / "AAPL.parquet")
+    (bars / "index.json").write_text(json.dumps({"AAPL": ["2015-01-01", "2024-09-02"]}))
+
+    with pytest.raises(UniverseHistoryError, match="move .*cache"):
+        top_market.build(spec=TOP_STOCKS)
+
+
+def test_a_month_without_any_stock_is_refused(top_market: Market) -> None:
+    top_market.bars.companies[0].traded = 5.0
+
+    with pytest.raises(UniverseHistoryError, match="2024-01"):
+        top_market.build(spec=TOP_STOCKS)
+
+    assert not (top_market.tmp_path / "out").exists()
+
+
+def test_the_parameters_of_the_top_stocks(top_market: Market) -> None:
+    top_market.fail("BIG", date(2024, 2, 14))
+
+    assert universe_parameters(top_market.build(spec=TOP_STOCKS)) == {
+        "mode": "point_in_time",
+        "history_built": "2024-09-02",
+        "pool_date": "2024-09-02",
+        "top_n": 1200,
+        "pool_size": 1,
+        "unanswered_count": 0,
+        "bars_absent_count": 0,
+        "live": 1,
+        "dead": 1,
+        "dead_without_bars": 0,
+        "still_trading": 0,
+        "filers_without_ticker": 0,
+    }

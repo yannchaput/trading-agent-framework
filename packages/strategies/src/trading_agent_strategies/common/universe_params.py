@@ -9,3 +9,4 @@ MIN_DOLLAR_VOLUME = 20_000_000
 MIN_MARKET_CAP = 2_000_000_000
 TOP_N = 1200
 LOOKBACK = 63  # sessions the dollar volume is averaged over
+BACKTEST_FUNDS = ("SPY", "SHV", "GLD", "IEF")  # the benchmark and the parking funds of cross_momentum and bull_bear

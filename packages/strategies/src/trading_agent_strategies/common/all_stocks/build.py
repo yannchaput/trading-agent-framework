@@ -1,4 +1,6 @@
-"""Build the all-stocks universe: one list per month without any limit, with the companies that disappeared since.
+"""Build a point-in-time universe: one list per month, with the companies that disappeared since.
+
+There are two, which differ only by their `UniverseSpec`: `ALL_STOCKS` has no limit, `TOP_STOCKS` keeps the most traded.
 
 The pool is today's stocks plus the dead companies found in the SEC's filing tables and Alpaca's corporate actions. Every
 source must answer, or nothing is saved.
@@ -28,16 +30,43 @@ from trading_agent_framework.utils.errors import FundamentalsNotFoundError, Univ
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars, split_lives
 from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates
-from trading_agent_strategies.common.universe_history import UniverseHistory, _month_keys, monthly_lists
+from trading_agent_strategies.common.universe_history import ALPACA_SOURCE, UniverseHistory, _month_keys, monthly_lists
+from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS, LOOKBACK, MIN_DOLLAR_VOLUME, MIN_PRICE, TOP_N
 
 logger = logging.getLogger(__name__)
 
-HISTORY_FILE = "us_stock_universe_all_history.json"
 LIVE_FILE = "us_stock_universe_all.json"
-LOOKBACK = 63  # sessions a stock needs before a month to be listed
-WARMUP_DAYS = 400  # a 52-week high exists on the first day of the window
+WARMUP_DAYS = 435  # the 300 sessions the strategies ask for before the first month
 SAME_BARS = 20  # two series ending with this many identical closes and volumes are one company
 FIRST_ALPACA_DAY = date(2016, 1, 4)
+FIRST_MONTH = date(2017, 3, 1)  # the 12-1 month return needs 274 sessions
+
+
+@dataclass(frozen=True)
+class UniverseSpec:
+    """What tells one universe from the other.
+
+    Attributes:
+        mode: Its name in a backtest's `settings.json`.
+        history_file: File of the monthly lists.
+        cache_name: Directory of its prices, under `cache/`.
+        top_n: Most stocks a month can list; 0 for no limit.
+        min_price: Lowest traded price of a listed stock.
+        min_dollar_volume: Lowest average of dollars traded a day.
+        funds: Funds cached with the stocks and never listed, so that a backtest finds them there.
+    """
+
+    mode: str
+    history_file: str
+    cache_name: str
+    top_n: int = 0
+    min_price: float = 0.0
+    min_dollar_volume: float = 0.0
+    funds: tuple[str, ...] = ()
+
+
+ALL_STOCKS = UniverseSpec("all_stocks_point_in_time", "us_stock_universe_all_history.json", "universe_all_stocks")
+TOP_STOCKS = UniverseSpec("point_in_time", "us_stock_universe_history.json", "universe_history", TOP_N, float(MIN_PRICE), float(MIN_DOLLAR_VOLUME), BACKTEST_FUNDS)
 
 
 @dataclass(frozen=True)
@@ -60,7 +89,22 @@ class AllStocks:
 
 def all_stocks_parameters(built: AllStocks) -> dict[str, Any]:
     """What a backtest on this universe records in `parameters["universe"]`, so that `settings.json` shows it."""
-    return {"mode": "all_stocks_point_in_time", "history_built": built.history.built.isoformat(), **built.counts}
+    return {"mode": ALL_STOCKS.mode, "history_built": built.history.built.isoformat(), **built.counts}
+
+
+def universe_parameters(built: AllStocks) -> dict[str, Any]:
+    """What a backtest on the top stocks records in `parameters["universe"]`, so that `settings.json` shows it."""
+    history = built.history
+    return {
+        "mode": TOP_STOCKS.mode,
+        "history_built": history.built.isoformat(),
+        "pool_date": history.pool_date.isoformat(),
+        "top_n": history.top_n,
+        "pool_size": history.pool_size,
+        "unanswered_count": len(history.unanswered),
+        "bars_absent_count": len(history.bars_absent),
+        **built.counts,
+    }
 
 
 def save_live_list(symbols: Sequence[str], output_dir: Path, day: date) -> Path:
@@ -71,10 +115,16 @@ def save_live_list(symbols: Sequence[str], output_dir: Path, day: date) -> Path:
     return path
 
 
+def ensure_universe_history(start: date, end: date, **options: Any) -> AllStocks:
+    """The top stocks of every month from `start`'s to `end`'s: `ensure_all_stocks` with the filters of `TOP_STOCKS`."""
+    return ensure_all_stocks(start, end, spec=TOP_STOCKS, **options)
+
+
 def ensure_all_stocks(
     start: date,
     end: date,
     *,
+    spec: UniverseSpec = ALL_STOCKS,
     output_dir: Path | None = None,
     cache_dir: Path | None = None,
     today: Callable[[], date] = date.today,
@@ -84,13 +134,17 @@ def ensure_all_stocks(
     actions_client: market_data.AlpacaCorporateActionsClient | None = None,
     calendar_client: Any = None,
 ) -> AllStocks:
-    """The universe covering every month from `start`'s to `end`'s, built when a month is missing.
+    """The universe covering every month from `start`'s to `end`'s.
+
+    It is built when a month is missing, when the saved one had other filters, or when its prices stop before `end`:
+    a stock without bars for the last sessions of a window looks delisted.
 
     Args:
         start: Day of the first month.
         end: Day of the last month.
+        spec: Which universe.
         output_dir: Directory of the monthly lists; `data/universe` when omitted.
-        cache_dir: Directory of the prices and listings; `cache/universe_all_stocks` when omitted.
+        cache_dir: Directory of the prices and listings; the one of `spec` when omitted.
         today: Supplies the build date.
         pool: Supplies today's stocks; `build_history_pool` when omitted.
         edgar: SEC client; built from `SEC_EDGAR_USER_AGENT` when omitted.
@@ -101,23 +155,26 @@ def ensure_all_stocks(
     Raises:
         UniverseHistoryError: If a source fails, or too many of today's stocks have no bars. Nothing is saved then.
     """
-    path = (output_dir or batch.default_output_dir()) / HISTORY_FILE
-    cache_dir = cache_dir or find_project_root() / "cache" / "universe_all_stocks"
+    path = (output_dir or batch.default_output_dir()) / spec.history_file
+    cache_dir = cache_dir or find_project_root() / "cache" / spec.cache_name
+    now = today()
+    yesterday = timedelta(days=1)
     with batch._build_lock(cache_dir):
-        saved = UniverseHistory.load(path)
-        if saved is not None and saved.covers(start, end):
-            return _load(saved, cache_dir)
+        saved = _load_usable(path, spec)
+        if saved is not None and saved.covers(start, end) and saved.built - yesterday >= min(end, now - yesterday):
+            return _load(saved, path, cache_dir)
         months = sorted({*(saved.months if saved is not None else ()), *_month_keys(start, end)})
         first, last = date.fromisoformat(f"{months[0]}-01"), date.fromisoformat(f"{months[-1]}-01")
-        if first - timedelta(days=WARMUP_DAYS) < FIRST_ALPACA_DAY:
-            raise UniverseHistoryError(f"{months[0]} needs prices from {WARMUP_DAYS} days before, and Alpaca has none before {FIRST_ALPACA_DAY}")
+        if first < FIRST_MONTH:
+            raise UniverseHistoryError(f"the first month a backtest can use is {FIRST_MONTH:%Y-%m}, not {months[0]}: it needs a year of prices before, and Alpaca has none before {FIRST_ALPACA_DAY}")
         try:
             return _build(
+                spec=spec,
                 first=first,
                 last=last,
                 path=path,
                 cache_dir=cache_dir,
-                now=today(),
+                now=now,
                 pool=pool,
                 edgar=edgar or default_client(find_project_root()),
                 bars_client=bars_client or cast(market_data.AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data())),
@@ -127,11 +184,23 @@ def ensure_all_stocks(
         except UniverseHistoryError:
             raise
         except Exception as exc:
-            raise UniverseHistoryError(f"the all-stocks universe failed: {exc}") from exc
+            raise UniverseHistoryError(f"the universe build failed: {exc}") from exc
+
+
+def _load_usable(path: Path, spec: UniverseSpec) -> UniverseHistory | None:
+    """The saved history, unless there is none or it was built from Yahoo's prices or with other filters."""
+    try:
+        saved = UniverseHistory.load(path)
+    except Exception as exc:
+        raise UniverseHistoryError(f"the universe history at {path} is unreadable: {exc}") from exc
+    if saved is None or (saved.source, saved.top_n, saved.min_price, saved.min_dollar_volume) != (ALPACA_SOURCE, spec.top_n, spec.min_price, spec.min_dollar_volume):
+        return None
+    return saved
 
 
 def _build(
     *,
+    spec: UniverseSpec,
     first: date,
     last: date,
     path: Path,
@@ -144,17 +213,21 @@ def _build(
     calendar_client: Any,
 ) -> AllStocks:
     """Compute and save every month from `first`'s to `last`'s."""
-    bars_start, bars_end = first - timedelta(days=WARMUP_DAYS), now - timedelta(days=1)  # today's bar is not final
+    bars_start, bars_end = max(first - timedelta(days=WARMUP_DAYS), FIRST_ALPACA_DAY), now - timedelta(days=1)  # today's bar is not final
     pool_date, live = batch._resolve_pool(cache_dir, now.replace(day=1), now, pool)
     filers, without_ticker = _filers(edgar, first - timedelta(days=365), last, now)
     ended = market_data.parse_ended(actions_client.get_corporate_actions(market_data.build_ended_request(bars_start, bars_end)))
     candidates = merge_candidates(live.symbols, edgar.tickers_by_cik(), filers, ended)
     batch.console.print(f"  {len(live.symbols)} stocks of today and {len(candidates) - len(live.symbols)} companies that may have disappeared")
+    candidates += [Candidate(ticker, None, ticker, None) for ticker in spec.funds]
 
-    sessions = account.parse_calendar(calendar_client.get_calendar(filters=account.build_calendar_request(bars_start, bars_end)), MARKET_TZ)
-    days = [session.open.date() for session in sessions]
+    sessions = account.parse_calendar(calendar_client.get_calendar(filters=account.build_calendar_request(bars_start, max(bars_end, last + timedelta(days=30)))), MARKET_TZ)
+    calendar = [session.open.date() for session in sessions]  # past `bars_end`: a month is ranked before its first session
+    days = [day for day in calendar if day <= bars_end]
     without_bars = set(ensure_bars(candidates, bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions))
-    live_keys = {candidate.key for candidate in candidates if candidate.asof is None}
+    if fundless := sorted(without_bars & set(spec.funds)):
+        raise UniverseHistoryError(f"Alpaca has no bars for {', '.join(fundless)}")
+    live_keys = set(live.symbols)
     live_without = sorted(without_bars & live_keys)
     dead_without = sorted(without_bars - live_keys)
     if len(live_without) > batch.MAX_ABSENT_FRACTION * len(live.symbols):
@@ -165,21 +238,32 @@ def _build(
     listings, frames, still_trading = _listings([candidate for candidate in candidates if candidate.key not in without_bars], filers, cache_dir, days)
     logger.info("Left out %d candidates that still trade: %s", len(still_trading), still_trading)
     ticker_of = {listing.key: listing.ticker for listing in listings}
-    by_key = monthly_lists(frames, days, _month_keys(first, last), min_price=0.0, min_dollar_volume=0.0, top_n=len(frames), lookback=LOOKBACK)
+    stocks = {key: frame for key, frame in frames.items() if key not in spec.funds}
+    by_key = monthly_lists(
+        stocks,
+        calendar,
+        _month_keys(first, last),
+        min_price=spec.min_price,
+        min_dollar_volume=spec.min_dollar_volume,
+        top_n=spec.top_n or len(stocks),
+        lookback=LOOKBACK,
+    )
+    if empty := [month for month, keys in by_key.items() if not keys]:
+        raise UniverseHistoryError(f"no stock passes the filters in {', '.join(empty)}")
     history = UniverseHistory(
         built=now,
         pool_date=pool_date,
-        top_n=0,  # no limit
-        min_price=0.0,
-        min_dollar_volume=0.0,
+        top_n=spec.top_n,
+        min_price=spec.min_price,
+        min_dollar_volume=spec.min_dollar_volume,
         lookback=LOOKBACK,
         months={month: tuple(ticker_of[key] for key in keys) for month, keys in by_key.items()},
         pool_size=len(live.symbols),
         unanswered=tuple(live.unanswered),
         bars_absent=tuple(live_without),
     )
-    dead = sum(listing.key not in live_keys for listing in listings)
-    counts = {"live": len(listings) - dead, "dead": dead, "dead_without_bars": len(dead_without), "still_trading": len(still_trading), "filers_without_ticker": without_ticker}
+    dead = sum(key not in live_keys for key in stocks)
+    counts = {"live": len(stocks) - dead, "dead": dead, "dead_without_bars": len(dead_without), "still_trading": len(still_trading), "filers_without_ticker": without_ticker}
     content = {"counts": counts, "dead_without_bars": dead_without, "still_trading": still_trading, "listings": [asdict(listing) for listing in listings]}
     temporary = cache_dir / "listings.json.tmp"
     temporary.write_text(json.dumps(content, default=str))
@@ -188,13 +272,13 @@ def _build(
     return AllStocks(history, listings, cache_dir, counts)
 
 
-def _load(history: UniverseHistory, cache_dir: Path) -> AllStocks:
+def _load(history: UniverseHistory, path: Path, cache_dir: Path) -> AllStocks:
     """The universe saved by an earlier build."""
     try:
         content = json.loads((cache_dir / "listings.json").read_text())
         listings = [Listing(**{**row, "first_session": date.fromisoformat(row["first_session"]), "last_session": date.fromisoformat(row["last_session"])}) for row in content["listings"]]
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise UniverseHistoryError(f"the listings in {cache_dir} are missing or unreadable, delete {HISTORY_FILE} to build again: {exc}") from exc
+        raise UniverseHistoryError(f"the listings in {cache_dir} are missing or unreadable, delete {path} to build again: {exc}") from exc
     return AllStocks(history, listings, cache_dir, content["counts"])
 
 
