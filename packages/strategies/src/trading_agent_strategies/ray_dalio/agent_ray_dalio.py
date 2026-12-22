@@ -1,4 +1,4 @@
-"""RayDalioStrategy: three macro analysts and a disagreement agent choose a basket of macro ETFs, once a session, and code trades it.
+"""RayDalioStrategy: three macro analysts and a disagreement agent choose a basket of macro ETFs every session; once a week code trades the average of the last ones.
 
 Adapted from LumiBot's idea-meritocracy example (see `prompts.py`). The flow is the LangGraph graph of
 `_build_graph`, built once in `initialize`; agents are created once there and the nodes only run them.
@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
-from trading_agent_framework.agents.tools.account import account_tools
 from trading_agent_framework.agents.tools.fundamentals import fundamentals_tools
 from trading_agent_framework.agents.tools.indicators import indicator_tools
 from trading_agent_framework.agents.tools.macro import macro_tools
@@ -25,8 +25,10 @@ from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
-from trading_agent_strategies.ray_dalio.basket import MIN_STOCK_WEIGHT, basket_tool
+from trading_agent_strategies.common.sessions import parse_rebalance_time
+from trading_agent_strategies.ray_dalio.basket import MIN_STOCK_WEIGHT, average_basket, basket_tool, trade_due
 from trading_agent_strategies.ray_dalio.prompts import ANALYSTS, CONTEXT, DISAGREEMENT, SYSTEM_PROMPTS, TASK_PROMPTS, UNIVERSE
+from trading_agent_strategies.ray_dalio.store import basket_store
 from trading_agent_strategies.ray_dalio.trends import NO_HISTORY, trend_label
 
 if TYPE_CHECKING:
@@ -48,13 +50,13 @@ class _RebalanceSettings:
 class DalioState(TypedDict, total=False):
     """The shared state of one session (one writer per slot).
 
-    The date, each ETF's trend label and the holdings (weights, without SHV) are set before the graph starts; then come
+    The date, each ETF's trend label and the last session's basket are set before the graph starts; then come
     each analyst's view, the disagreement round and its basket.
     """
 
     date: str
     trends: dict[str, str]
-    holdings: dict[str, float]
+    last_basket: dict[str, float]
     growth: str
     inflation: str
     liquidity: str
@@ -63,7 +65,7 @@ class DalioState(TypedDict, total=False):
 
 
 class RayDalioStrategy(OrderLoggingStrategy):
-    """Once a session: growth, inflation and debt/liquidity analysts in parallel, a disagreement round, then code trades its basket."""
+    """Once a session: growth, inflation and debt/liquidity analysts in parallel, a disagreement round that submits a basket; code trades their average on Tuesday."""
 
     sleeptime = "1D"
 
@@ -80,16 +82,19 @@ class RayDalioStrategy(OrderLoggingStrategy):
     def initialize(self) -> None:
         """Create the four agents (once per run: names are unique), the rebalancer, and compile the graph."""
         self.sleeptime = "1D"
+        self.iteration_start_time = parse_rebalance_time("11:00")
         require_news_provider(self.broker, "ray_dalio's agents need")
         self._basket: dict[str, float] = {}  # filled by the disagreement agent's submit_basket tool
         for name in ANALYSTS:
             self.agents.create(name=name, system_prompt=SYSTEM_PROMPTS[name], tools=self._research_tools())
-        self.agents.create(name=DISAGREEMENT, system_prompt=SYSTEM_PROMPTS[DISAGREEMENT], tools=[*self._research_tools(), *account_tools(self), basket_tool(self._basket, self.log_info)])
+        self.agents.create(name=DISAGREEMENT, system_prompt=SYSTEM_PROMPTS[DISAGREEMENT], tools=[*self._research_tools(), basket_tool(self._basket, self.log_info)])
         self._rebalancer = Rebalancer(self, _RebalanceSettings())
+        self._store = basket_store(self.state_file("ray_dalio"), log=self._log, fresh=self.is_backtesting)
+        self._saved = self._store.load()
         self._graph = self._build_graph()
 
     def _research_tools(self) -> list[Callable[..., dict[str, Any]]]:
-        """Read-only tools, new instances on every call (the news tool keeps a per-instance run memo); no account tools: the analysts must not see what is held."""
+        """Read-only tools, new instances on every call (the news tool keeps a per-instance run memo); no account tools: no agent sees what is held."""
         return [*macro_tools(self), *news_tools(self), *fundamentals_tools(self), *market_data_tools(self), *indicator_tools(self)]
 
     def _node(self, name: str, slot: str, upstream: tuple[str, ...]):
@@ -107,18 +112,30 @@ class RayDalioStrategy(OrderLoggingStrategy):
     def _disagreement_node(self, state: DalioState) -> dict[str, Any]:
         """Run the disagreement agent; its accepted basket (empty if it never submitted one) goes to the state."""
         self._basket.clear()  # a basket never carries over from an earlier session
-        update = self._node(DISAGREEMENT, "disagreement", ("trends", "holdings", *_DEBATE))(state)
+        update = self._node(DISAGREEMENT, "disagreement", ("trends", "last_basket", *_DEBATE))(state)
         return {**update, "basket": dict(self._basket)}
 
     def _rebalance_node(self, state: DalioState) -> dict[str, Any]:
-        """Trade the account to the basket: holdings it leaves out are sold, the rest of the book goes to SHV. Plain code, no agent."""
+        """Keep the session's basket and, once a week, trade the account to the average of the last ones. Plain code, no agent."""
+        today, saved = self._today(), self._saved
         basket = state.get("basket", {})
-        if not basket:
-            self.log_warning("no basket submitted: holding the current book")
+        if basket:
+            saved.add(today, basket)
+            self._store.save(saved)
+        else:
+            self.log_warning("no basket submitted: keeping the earlier ones")
+        if not saved.baskets or not trade_due(today, saved.traded_on):
             return {}
-        stocks = {symbol: weight for symbol, weight in basket.items() if symbol != "SHV"}  # SHV is whatever the stocks leave over
-        self._rebalancer.rebalance(target_portfolio(stocks, cash_buffer=float(BUY_BUFFER)))
+        target = average_basket(list(saved.baskets.values()))
+        weights = ", ".join(f"{symbol} {weight:.1%}" for symbol, weight in target.items())
+        self.log_info(f"weekly rebalance to the average of {len(saved.baskets)} basket(s): {weights}")
+        self._rebalancer.rebalance(target_portfolio(target, cash_buffer=float(BUY_BUFFER)))
+        saved.traded_on = today  # only once the rebalance went through: a failed one is tried again next session
+        self._store.save(saved)
         return {}
+
+    def _today(self) -> date:
+        return self.clock.now().astimezone(MARKET_TZ).date()
 
     def _build_graph(self) -> Any:
         """Compile START -> three analysts in parallel -> disagreement -> rebalance -> END."""
@@ -137,11 +154,13 @@ class RayDalioStrategy(OrderLoggingStrategy):
 
     def on_trading_iteration(self) -> None:
         """Run the graph; an agent error goes to the executor, which logs it and runs again next session."""
+        today = self._today()
+        self._saved.drop_old(today)
         self._graph.invoke(
             {
-                "date": self.get_datetime().date().isoformat(),
+                "date": today.isoformat(),
                 "trends": self._trends(),
-                "holdings": self._rebalancer.current_weights(),
+                "last_basket": self._saved.last_basket(),
             }
         )
 
@@ -153,7 +172,7 @@ class RayDalioStrategy(OrderLoggingStrategy):
         symbols = [symbol for symbol in UNIVERSE if symbol != "SHV"]
         bars = GateBars(
             lambda symbol, length: self.get_historical_prices(symbol, length, "day"),
-            today=lambda: self.clock.now().astimezone(MARKET_TZ).date(),
+            today=self._today,
             warn=self._warn,
         ).load(symbols, ())
         return {symbol: trend_label(bars[symbol].closes) if symbol in bars else NO_HISTORY for symbol in symbols}

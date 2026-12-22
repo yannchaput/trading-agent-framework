@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
@@ -66,7 +67,7 @@ class _FakeAgents:
         return self.handles[name]
 
 
-def _strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, news: bool = True, held: dict[str, int] | None = None) -> tuple[RayDalioStrategy, _FakeAgents]:
+def _strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, news: bool = True, held: dict[str, int] | None = None, mode: TradingMode = TradingMode.PAPER) -> tuple[RayDalioStrategy, _FakeAgents]:
     """A paper strategy with fake agents. The book is worth 10,000; every fund costs 50 and SHV 100; `held` maps a symbol to shares."""
     monkeypatch.setenv("FRED_API_KEY", "key")
     monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "test test@example.com")
@@ -77,7 +78,7 @@ def _strategy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, news: bool = T
     invested = sum(shares * 50 for shares in (held or {}).values())
     broker.account = AccountBalances(cash=Decimal(10_000 - invested), portfolio_value=Decimal(10_000), buying_power=Decimal(1_000_000))
     broker.bar_frames["SPY"] = make_bars_frame(range(1, 251), start=et(2025, 1, 1))  # the only ETF with a price history
-    strategy = RayDalioStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path)
+    strategy = RayDalioStrategy(broker, mode=mode, project_root=tmp_path)
     agents = _FakeAgents()
     strategy._agents = cast(AgentManager, agents)
     return strategy, agents
@@ -94,6 +95,27 @@ def _submits(basket: dict[str, float]) -> Callable[[dict[str, Callable[..., Any]
         tools["submit_basket"](weights=basket, reason="test")
 
     return run
+
+
+_BASKET = {"SPY": 0.4, "GLD": 0.3, "SHV": 0.3}
+
+
+def _session(strategy: RayDalioStrategy, day: int, month: int = 9) -> None:
+    """Run the iteration of that day of 2026, in September unless told otherwise (the 15th and the 22nd are Tuesdays)."""
+    clock = cast(FakeClock, strategy.clock)
+    clock.advance((et(2026, month, day, 11) - clock.now()).total_seconds())
+    strategy.on_trading_iteration()
+
+
+def _record_targets(strategy: RayDalioStrategy, monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, dict[str, float]]]:
+    """Replace the rebalance: (day of the month, target weights) of every one asked for."""
+    targets: list[tuple[int, dict[str, float]]] = []
+    monkeypatch.setattr(strategy._rebalancer, "rebalance", lambda target: targets.append((strategy.clock.now().day, dict(target.weights))))
+    return targets
+
+
+def _raise_broker_error(target: Any) -> None:
+    raise BrokerError("no connection")
 
 
 def _bought(strategy: RayDalioStrategy) -> set[str]:
@@ -123,12 +145,11 @@ def test_only_the_disagreement_agent_can_submit_a_basket(tmp_path: Path, monkeyp
     assert not any("submit_order" in agent_tools for agent_tools in tools.values())
 
 
-def test_the_analysts_cannot_read_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_agent_can_read_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    tools = _tools(agents)
 
-    assert [name for name in _NAMES if {"get_positions", "get_account_balance"} & set(tools[name])] == [DISAGREEMENT]
+    assert not any({"get_positions", "get_account_balance"} & set(agent_tools) for agent_tools in _tools(agents).values())
 
 
 def test_each_agent_gets_its_own_news_and_macro_tool_instances(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,7 +185,7 @@ def test_an_iteration_runs_analysts_then_disagreement(tmp_path: Path, monkeypatc
         assert len(agents[name].runs) == 1 and agents[name].runs[0][0] == TASK_PROMPTS[name]
     for name in ANALYSTS:
         assert agents[name].runs[0][1] == base
-    assert agents[DISAGREEMENT].runs[0][1] == {**base, "holdings": {}, **views}
+    assert agents[DISAGREEMENT].runs[0][1] == {**base, "last_basket": {}, **views}
     assert agents.order[-1] == DISAGREEMENT and set(agents.order[:3]) == set(ANALYSTS)
 
 
@@ -198,14 +219,16 @@ def test_a_failed_price_fetch_costs_only_that_label(tmp_path: Path, monkeypatch:
     assert trends["SPY"] == "no price history" and trends["GLD"] == _RISING
 
 
-def test_only_the_disagreement_agent_sees_the_holdings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TLT": 40})  # 2,000 of 10,000
+def test_only_the_disagreement_agent_sees_its_last_basket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch, held={"TLT": 40})
     strategy.initialize()
+    agents[DISAGREEMENT].script = _submits(_BASKET)
 
-    strategy.on_trading_iteration()
+    _session(strategy, 14)
+    _session(strategy, 15)
 
-    assert agents[DISAGREEMENT].runs[0][1]["holdings"] == {"TLT": 0.2}
-    assert all("holdings" not in agents[name].runs[0][1] for name in ANALYSTS)
+    assert [context["last_basket"] for _, context in agents[DISAGREEMENT].runs] == [{}, _BASKET]  # what it said, not the TLT it holds
+    assert all("last_basket" not in context for name in ANALYSTS for _, context in agents[name].runs)
 
 
 def test_an_analyst_error_stops_the_iteration_before_any_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,24 +295,119 @@ def test_a_leveraged_fund_left_from_the_old_version_is_sold(tmp_path: Path, monk
     assert _sold(strategy) == {"TQQQ"}
 
 
-def test_the_basket_is_bought_and_the_rest_parked_in_shv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    strategy, agents = _strategy(tmp_path, monkeypatch)
+def test_the_book_is_fully_invested_without_shv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch, held={"SHV": 60})  # 6,000 of SHV at 100
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
+    agents[DISAGREEMENT].script = _submits(_BASKET)
 
     strategy.on_trading_iteration()
 
-    assert _bought(strategy) == {"SPY", "GLD", "SHV"} and _sold(strategy) == set()
+    assert _bought(strategy) == {"SPY", "GLD"} and _sold(strategy) == {"SHV"}
 
 
-def test_shv_in_a_basket_is_the_remainder_not_a_stock_weight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_code_trades_on_tuesday_towards_the_average_of_the_baskets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"SPY": 0.5, "GLD": 0.4, "SHV": 0.3})  # with SHV counted as a stock this is 120% and the target is refused
+    targets = _record_targets(strategy, monkeypatch)
 
-    strategy.on_trading_iteration()
+    for day, basket in ((14, {"SPY": 0.5, "GLD": 0.4, "SHV": 0.1}), (15, _BASKET), (16, _BASKET), (21, _BASKET), (22, {"TLT": 0.5, "GLD": 0.4, "SHV": 0.1})):
+        agents[DISAGREEMENT].script = _submits(basket)
+        _session(strategy, day)
 
-    assert _bought(strategy) == {"SPY", "GLD", "SHV"}
+    assert [day for day, _ in targets] == [14, 22]  # the first session, then the next week's Tuesday
+    assert targets[1][1] == pytest.approx({"SPY": 0.98 * 1.7 / 3.9, "GLD": 0.98 * 1.7 / 3.9, "TLT": 0.98 * 0.5 / 3.9})
+
+
+def test_only_the_last_ten_baskets_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    targets = _record_targets(strategy, monkeypatch)
+    agents[DISAGREEMENT].script = _submits({"TLT": 0.5, "IEF": 0.4, "SHV": 0.1})
+    _session(strategy, 1)
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+
+    for day in (2, 3, 4, 7, 8, 9, 10, 11, 14, 15):
+        _session(strategy, day)
+
+    assert targets[-1][0] == 15 and set(targets[-1][1]) == {"SPY", "GLD"}
+
+
+def test_a_restart_keeps_the_baskets_and_does_not_trade_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, agents = _strategy(tmp_path, monkeypatch)
+    first.initialize()
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+    _session(first, 14)
+
+    second, agents = _strategy(tmp_path, monkeypatch)
+    second.initialize()
+    targets = _record_targets(second, monkeypatch)
+    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "TLT": 0.3, "SHV": 0.3})
+    _session(second, 15)
+    _session(second, 22)
+
+    assert agents[DISAGREEMENT].runs[0][1]["last_basket"] == _BASKET
+    assert [day for day, _ in targets] == [22] and "GLD" in targets[0][1]
+
+
+def test_baskets_older_than_thirty_days_are_ignored_after_a_long_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    targets = _record_targets(strategy, monkeypatch)
+    agents[DISAGREEMENT].script = _submits({"TLT": 0.5, "IEF": 0.4, "SHV": 0.1})
+    _session(strategy, 14)
+    agents[DISAGREEMENT].script = _submits({"EEM": 0.5, "IEF": 0.4, "SHV": 0.1})
+    _session(strategy, 15)
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+
+    _session(strategy, 15, month=10)  # 31 days after the first basket, 30 after the second
+
+    assert set(targets[-1][1]) == {"EEM", "IEF", "SPY", "GLD"}
+    _session(strategy, 24, month=11)
+    assert agents[DISAGREEMENT].runs[-1][1]["last_basket"] == {}  # the agent is not shown an old basket either
+    assert set(targets[-1][1]) == {"SPY", "GLD"}
+
+
+def test_the_baskets_are_saved_in_the_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+
+    _session(strategy, 15)
+
+    saved = json.loads((tmp_path / "data" / "ray_dalio_state_paper.json").read_text(encoding="utf-8"))
+    assert saved == {"version": 1, "baskets": {"2026-09-15": _BASKET}, "traded_on": "2026-09-15"}
+
+
+def test_a_failed_rebalance_is_tried_again_the_next_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+    _session(strategy, 8)
+    with monkeypatch.context() as patch, pytest.raises(BrokerError):
+        patch.setattr(strategy._rebalancer, "rebalance", _raise_broker_error)
+        _session(strategy, 15)
+    targets = _record_targets(strategy, monkeypatch)
+
+    _session(strategy, 16)
+
+    assert [day for day, _ in targets] == [16]
+
+
+def test_a_backtest_starts_without_the_last_runs_baskets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(2):
+        strategy, agents = _strategy(tmp_path, monkeypatch, mode=TradingMode.BACKTESTING)
+        strategy.initialize()
+        agents[DISAGREEMENT].script = _submits(_BASKET)
+        _session(strategy, 14)
+
+        assert agents[DISAGREEMENT].runs[0][1]["last_basket"] == {}
+
+
+def test_the_daily_run_starts_at_eleven(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, _ = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+
+    assert strategy.iteration_start_time == time(11, 0)
 
 
 def test_an_accepted_basket_and_its_reason_are_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
@@ -313,15 +431,15 @@ def test_no_basket_means_no_order_and_a_warning(tmp_path: Path, monkeypatch: pyt
     assert cast(FakeBroker, strategy.broker).submitted == [] and "no basket submitted" in caplog.text
 
 
-def test_a_basket_is_not_reused_the_next_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_session_without_a_basket_trades_on_the_earlier_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     strategy, agents = _strategy(tmp_path, monkeypatch)
     strategy.initialize()
-    agents[DISAGREEMENT].script = _submits({"SPY": 0.4, "GLD": 0.3, "SHV": 0.3})
-    strategy.on_trading_iteration()
-    first_session = len(cast(FakeBroker, strategy.broker).submitted)
+    targets = _record_targets(strategy, monkeypatch)
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+    _session(strategy, 14)
     agents[DISAGREEMENT].script = None  # the agent submits nothing this time
 
     with caplog.at_level(logging.WARNING):
-        strategy.on_trading_iteration()
+        _session(strategy, 22)
 
-    assert len(cast(FakeBroker, strategy.broker).submitted) == first_session and "no basket submitted" in caplog.text
+    assert [day for day, _ in targets] == [14, 22] and targets[0][1] == targets[1][1] and "no basket submitted" in caplog.text
