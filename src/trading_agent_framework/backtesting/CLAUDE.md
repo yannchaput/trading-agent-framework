@@ -20,6 +20,8 @@
 - **Trailing stops are simulated** (`fills.evaluate_trailing_stop`): the level is tested from the previous bars before the bar's own high may raise it (ties go against the trader).
 - **Fees come from `BROKER`**, per order and per side, via `TradingFeeFactory.from_env()` (`BacktestBroker(fees=None)` charges nothing). Rates are dated constants in `brokers/fees.py`, so an older period pays today's rates.
 - **`get_account()` nets only `buying_power`, never `cash`.** `buying_power` is `_projection(now).cash` because backtest fills land a session after submission and a strategy sizing on settled cash would double-spend it. `cash` stays raw because `Strategy.spendable_cash()` already adds the unfilled part of every open order to it; netting `cash` too would count them twice. Strategies and agents size from `spendable_cash()` only.
+- **A holding whose stock stopped trading is closed, for every source and with no option.** Stopped means more than 10 of the run's sessions after its last bar (fewer cannot be told from a halt, so it keeps its last price). The close is at the first advance after that bar: a buyout pays the last price, a bankruptcy 0 (a failed bank is halted at its last quote), an unknown ending 45% (Shumway and Warther 1999).
+- **`last_bar_close` looks past the clock**: only the broker calls it, and nothing it says may reach a strategy before the last bar has closed. A source whose `bars()` depends on the cutoffs it has seen must override it (`YearChunkedData`).
 
 ## Data
 
