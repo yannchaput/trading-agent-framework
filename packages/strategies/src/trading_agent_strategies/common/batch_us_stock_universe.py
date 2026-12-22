@@ -23,9 +23,13 @@ History mode (`--history`): the point-in-time universe, one list per month with 
 It is built by `all_stocks/build.py`; this module supplies the pool of today's stocks and the files of the cache.
 
 Usage:
-  uv run batch-universe
-  uv run batch-universe --output-dir /custom/path
-  uv run batch-universe --history --start 2023-01 --end 2024-12
+  With market caps (bull bear & cross momentum):
+    uv run batch-universe
+    uv run batch-universe --output-dir /custom/path
+    uv run batch-universe --history --start 2023-01 --end 2024-12
+  Without market caps (Diamonds):
+    uv run batch-universe --all-stocks --env-file env/.env.diamonds_in_the_rough.backtesting
+    uv run --no-sync --env-file env/.env.diamonds_in_the_rough.backtesting batch-universe --all-stocks --history --start 2022-06 --end 2026-12
 """
 
 import argparse
