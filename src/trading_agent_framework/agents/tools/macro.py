@@ -1,7 +1,7 @@
 """Plain typed macro tool for a LangChain agent: FRED time series, gated on the strategy clock."""
 
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from trading_agent_framework.config.env import FredCredentials
@@ -74,6 +74,16 @@ def _fetch_series(client: FredSeriesClient, series_id: str, start_date: str | No
         raise MacroDataError(f"Failed to fetch FRED series {series_id!r}: {exc}") from exc
 
 
+def _cutoff(strategy: Strategy) -> date:
+    """Last day whose FRED data the strategy may see: today, or the day before in a backtest.
+
+    A FRED vintage covers a whole day, so today's already holds what was published after the
+    decision (that evening's VIX close at 09:30). Live cannot see it; a backtest would.
+    """
+    today = strategy.clock.now().date()
+    return today - timedelta(days=1) if strategy.is_backtesting else today
+
+
 def macro_tools(
     strategy: Strategy,
     *,
@@ -91,7 +101,7 @@ def macro_tools(
     def get_fred_series(series_id: str, start_date: str | None = None, limit: int = 60) -> dict[str, Any]:
         """Fetch a FRED macro time series (e.g. M2SL, FEDFUNDS, CPIAUCSL, UNRATE) up to the current date."""
         clamped_limit = min(max(int(limit), MIN_LIMIT), MAX_LIMIT)
-        cutoff = strategy.clock.now().date()
+        cutoff = _cutoff(strategy)
         try:
             series = _fetch_series(fred_client_factory(), series_id, start_date, cutoff)
         except MacroDataError as exc:
@@ -105,7 +115,7 @@ def macro_tools(
 
     def get_fred_latest(series_id: str) -> dict[str, Any]:
         """Get the latest FRED macro observation available as of the current date."""
-        cutoff = strategy.clock.now().date()
+        cutoff = _cutoff(strategy)
         try:
             series = _fetch_series(fred_client_factory(), series_id, None, cutoff).dropna()
         except MacroDataError as exc:
@@ -127,7 +137,7 @@ def macro_tools(
         if not ids or len(ids) > MAX_SNAPSHOT_SERIES:
             return {"error": f"give between 1 and {MAX_SNAPSHOT_SERIES} FRED series ids"}
         return {
-            "as_of": strategy.clock.now().date().isoformat(),
+            "as_of": _cutoff(strategy).isoformat(),
             "series": [get_fred_latest(series_id) for series_id in ids],
         }
 
