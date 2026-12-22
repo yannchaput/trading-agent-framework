@@ -52,13 +52,13 @@ class Research:
     Attributes:
         weights: Target weight of every stock to hold.
         holdings: The kept holdings with their milestones brought up to date, and the new ones.
-        reasons: The researcher's reason per reviewed holding.
+        reviews: The review of each holding as submitted.
         picks: The new picks as submitted.
     """
 
     weights: dict[str, float] = field(default_factory=dict)
     holdings: dict[str, Holding] = field(default_factory=dict)
-    reasons: dict[str, str] = field(default_factory=dict)
+    reviews: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     picks: dict[str, Mapping[str, Any]] = field(default_factory=dict)
 
 
@@ -98,7 +98,8 @@ class ResearchRecorder(SubmitRecorder):
             if review.get("verdict") not in ("keep", "sell"):
                 raise HandoffError(f"{symbol}: verdict must be keep or sell, got {review.get('verdict')!r}")
             holding = apply_review(state.holdings[symbol], review, sources, today, self._params)
-            research.reasons[symbol] = required_text(review, "reason", symbol, _MAX_CHARS)
+            required_text(review, "reason", symbol, _MAX_CHARS)
+            research.reviews[symbol] = review
             if review["verdict"] == "keep":
                 research.weights[symbol] = self._target_weight(symbol, review)
                 research.holdings[symbol] = holding

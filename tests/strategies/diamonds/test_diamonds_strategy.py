@@ -441,6 +441,37 @@ def test_an_old_live_list_stops_purchases_but_not_reviews(world: _World, tmp_pat
     assert world.orders == [("sell", "ACME")]
 
 
+def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DiamondsStrategy, "run_file", lambda self, name: tmp_path / name)
+    world.session(date(2026, 9, 14), [_picks("ACME", "NEXT")], [_buys("ACME", 10)])
+    world.hold("ACME", 10)
+    world.session(date(2026, 9, 16), [_reviews(_review("ACME", "sell", "missed"))])
+    world.drop("ACME")
+    with pytest.raises(AgentError):
+        world.session(date(2026, 9, 17), [AgentError("model down")])
+
+    first, second, third = (json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines())
+
+    assert (first["date"], first["pool"]) == ("2026-09-14", 2)
+    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 16.0, 10.0), ("NEXT", "buy", 16.0, 0.0)]
+    assert [pick["symbol"] for pick in first["picks"]] == ["ACME", "NEXT"]
+    assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
+    assert second["reviews"][0]["reason"] == "ACME reviewed."
+    assert third == {"date": "2026-09-17", "ended": [], "pool": 2}
+
+
+def test_the_log_says_how_each_holding_ended(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DiamondsStrategy, "run_file", lambda self, name: tmp_path / name)
+    world.session(date(2026, 9, 14), [_picks("ACME")], [_buys("ACME", 16)])
+    world.session(date(2026, 9, 15), [_picks("ACME")], [_buys("ACME", 16)])  # the first one never filled
+    world.hold("ACME", 16)
+    world.session(date(2026, 11, 5), [_picks()])
+
+    records = [json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines()]
+
+    assert [end["how"] for record in records for end in record["ended"]] == ["never bought", "forced"]
+
+
 def test_it_refuses_to_start_without_news(tmp_path: Path, world: _World) -> None:
     world.broker.news = None
 

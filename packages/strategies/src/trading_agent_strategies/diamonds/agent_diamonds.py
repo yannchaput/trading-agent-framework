@@ -26,6 +26,7 @@ from trading_agent_strategies.common.batch_us_stock_universe import default_outp
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import in_flight_quantities
+from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.diamonds.companies import Companies, ListedCompanies, PastCompanies
@@ -91,6 +92,8 @@ class DiamondsStrategy(OrderLoggingStrategy):
             self._companies = ListedCompanies(default_output_dir() / LIVE_FILE, self._edgar, max_age_days=params.max_list_age_days, warn=self._warn)
         self._pool: list[PoolRow] = []
         self._sources, self._recorder, self._desk = Sources(), ResearchRecorder(params), OrderDesk(self)
+        self._decisions = RunLog(lambda: self.run_file("decisions.jsonl"), what="decision log")
+        self._session: dict[str, Any] = {}  # what `decisions.jsonl` gets for this session
         self._last_sale: dict[str, Decimal] = {}  # price of the last sale filled per stock, for the thesis of a delisted one
         shared = [*fundamentals_tools(self, client=self._edgar, cik_of=self._cik_of), *news_tools(self)]
         own = diamond_tools(self, pool=lambda: self._pool, cik_of=self._cik_of, sources=self._sources, edgar=self._edgar, params=params)
@@ -112,15 +115,21 @@ class DiamondsStrategy(OrderLoggingStrategy):
     def on_trading_iteration(self) -> None:
         """One session. A failure of the researcher leaves here: nothing more is traded and the next session starts again."""
         today = self._today()
-        held = self._held()
-        self._match_book(held, today)
-        self._sell_overdue(held, today)
-        self._pool = self._find_pool(today)
-        research = self._research(held, today)
-        if research is None:
-            self.log_warning("no valid research today: nothing else is bought or sold")
-            return
-        self._trade(research, held, today)
+        self._session = {"date": today, "ended": []}
+        try:
+            held = self._held()
+            self._match_book(held, today)
+            self._sell_overdue(held, today)
+            self._pool = self._find_pool(today)
+            self._session["pool"] = len(self._pool)
+            research = self._research(held, today)
+            if research is None:
+                self.log_warning("no valid research today: nothing else is bought or sold")
+                return
+            self._session |= {"reviews": list(research.reviews.values()), "picks": list(research.picks.values())}
+            self._trade(research, held, today)
+        finally:
+            self._decisions.append(self._session)
 
     def on_filled_order(self, position: Position | None, order: Order, price: Decimal, quantity: Decimal, multiplier: int) -> None:
         """Log the fill, and keep the price of a sale."""
@@ -135,10 +144,10 @@ class DiamondsStrategy(OrderLoggingStrategy):
         for symbol in self._state.holdings.keys() - held.keys():
             holding = self._state.holdings[symbol]
             if sessions_between(holding.bought_on, today) <= _FILL_SESSIONS:
-                self._forget(symbol, "The purchase was refused or never filled: nothing was bought.")
+                self._forget(symbol, "The purchase was refused or never filled: nothing was bought.", how="never bought")
             else:
                 price = f" for ${self._last_sale[symbol]:.2f} a share" if symbol in self._last_sale else ""
-                self._forget(symbol, f"The position was closed{price} without an order of ours: the stock stopped trading (merger, bankruptcy or delisting).", sold=today)
+                self._forget(symbol, f"The position was closed{price} without an order of ours: the stock stopped trading (merger, bankruptcy or delisting).", how="delisted", sold=today)
         for symbol in held.keys() - self._state.holdings.keys():
             # A sale that did not fill is sent again at once; anything else gets the usual days of grace.
             due = today - timedelta(days=30) if in_cooldown(self._state, symbol, today, self._params) else today
@@ -155,7 +164,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
             text = f"Sold by the deadline rule: no verdict on its milestone ({self._state.holdings[symbol].milestone}), due {self._state.holdings[symbol].due}."
             self.log_info(f"{symbol}: {text}")
             self.memory.remember_decision(text, symbol=symbol, action="sell")
-            self._forget(symbol, text, sold=today)
+            self._forget(symbol, text, how="forced", sold=today)
             del held[symbol]
         self._store.save(self._state)
 
@@ -204,7 +213,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
             self.agents[RESEARCHER].run(retry, context=context, run_id=run_id, force_tool=SUBMIT_RESEARCH, max_steps=_MAX_STEPS)
         research = self._recorder.submission
         if research is not None:
-            self.log_info(f"[{RESEARCHER}] targets: {research.weights}; reasons: {research.reasons}; picks: {research.picks}")
+            self.log_info(f"[{RESEARCHER}] targets: {research.weights}; reviews: {research.reviews}; picks: {research.picks}")
         return research
 
     def _trade(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
@@ -219,6 +228,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         if changed or any(line.action != "leave alone" for line in lines):
             self._run_trader(TRADER_TASK, self._trader_context(research, lines, changed, today))
         self._desk.place_required()
+        self._session["sheet"] = [{"symbol": line.symbol, "action": line.action, "shares": float(line.shares), "sent": float(self._desk.sent.get(line.symbol, 0))} for line in lines]
         self._record(research, held, today)
 
     def _record(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
@@ -236,7 +246,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
             task = "The orders are placed. Record the missing theses: open_thesis for each stock bought, close_thesis for each stock sold. Place no order."
             self._run_trader(task, context, force_tool="open_thesis" if to_open else "close_thesis")
         for symbol in sold:
-            self._forget(symbol, f"Sold: {research.reasons[symbol]}", sold=today)
+            self._forget(symbol, f"Sold: {research.reviews[symbol]['reason']}", how=str(research.reviews[symbol]["state"]), sold=today)
         for symbol, holding in list(self._state.holdings.items()):
             thesis = self._open_thesis(symbol)
             if thesis is None:
@@ -292,8 +302,9 @@ class DiamondsStrategy(OrderLoggingStrategy):
         found = self.memory.search(symbol, kind="thesis", symbol=symbol, status="open", limit=1)["results"]
         return found[0]["id"] if found else None
 
-    def _forget(self, symbol: str, text: str, *, sold: date | None = None) -> None:
-        """Drop a holding from the state and close its thesis; `sold` starts the wait before it can be bought again."""
+    def _forget(self, symbol: str, text: str, *, how: str, sold: date | None = None) -> None:
+        """Drop a holding from the state and close its thesis; `how` goes to the log, `sold` starts the wait before it can be bought again."""
+        self._session["ended"].append({"symbol": symbol, "how": how})
         self._state.holdings.pop(symbol, None)
         if sold is not None:
             self._state.sold_on[symbol] = sold
@@ -330,7 +341,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
                     "shares": float(line.shares),
                     "current_weight": round(line.current_weight, 3),
                     "target_weight": round(line.target_weight, 3),
-                    "reason": research.reasons.get(line.symbol),
+                    "reason": research.reviews.get(line.symbol, {}).get("reason"),
                     "thesis_id": theses.get(line.symbol),
                 }
                 for line in lines
@@ -342,7 +353,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         }
 
     def _closing(self, research: Research, symbol: str) -> dict[str, Any]:
-        return {"symbol": symbol, "thesis_id": self._open_thesis(symbol), "reason": research.reasons[symbol]}
+        return {"symbol": symbol, "thesis_id": self._open_thesis(symbol), "reason": research.reviews[symbol]["reason"]}
 
     def _thesis_text(self, research: Research, symbol: str) -> str:
         """A thesis in the researcher's own words."""

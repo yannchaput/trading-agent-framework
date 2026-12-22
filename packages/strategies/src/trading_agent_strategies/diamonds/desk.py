@@ -24,13 +24,14 @@ class OrderDesk:
     """Places the orders of one session and remembers them, so that nothing is sent twice.
 
     `placed` holds the last order per stock, None when the broker's answer is unknown: such an order counts as sent.
+    `sent` holds the shares ordered per stock.
     """
 
     def __init__(self, strategy: Strategy) -> None:
         """Create the desk for a strategy."""
         self._strategy = strategy
         self._sheet: dict[str, SheetLine] = {}
-        self._sent: dict[str, Decimal] = {}
+        self.sent: dict[str, Decimal] = {}
         self._tried: set[str] = set()
         self._sales: list[Order] = []
         self.placed: dict[str, Order | None] = {}
@@ -38,12 +39,12 @@ class OrderDesk:
     def set_sheet(self, lines: Iterable[SheetLine]) -> None:
         """Work on a new sheet."""
         self._sheet = {line.symbol: line for line in lines}
-        self._sent, self._tried, self.placed = {}, set(), {}  # `_sales` stays: a purchase also waits for the sales of the sheet before
+        self.sent, self._tried, self.placed = {}, set(), {}  # `_sales` stays: a purchase also waits for the sales of the sheet before
 
     def place_required(self) -> None:
         """Place the sales the sheet requires and that were not sent yet. Never a purchase."""
         for line in self._sheet.values():
-            missing = line.required_shares - self._sent.get(line.symbol, Decimal(0))
+            missing = line.required_shares - self.sent.get(line.symbol, Decimal(0))
             if missing > 0 and "error" in (answer := self._send(line, missing)):
                 self._strategy.log_warning(f"required sale of {missing:f} {line.symbol} not placed: {answer['error']}")
 
@@ -57,7 +58,7 @@ class OrderDesk:
                 return {"error": f"{symbol} is not on the order sheet; it lists {', '.join(self._sheet) or 'nothing'}"}
             if _SIDES.get(line.action) != side.strip().lower():
                 return {"error": f"the order sheet says to {line.action} {line.symbol}, not to {side}"}
-            left = line.shares - self._sent.get(line.symbol, Decimal(0))
+            left = line.shares - self.sent.get(line.symbol, Decimal(0))
             wanted = Decimal(str(quantity))
             if not wanted > 0:
                 return {"error": "quantity must be above 0"}
@@ -72,7 +73,7 @@ class OrderDesk:
             line = self._sheet.get(symbol.strip().upper())
             if line is None or line.action != "sell":
                 return {"error": f"the order sheet says to {line.action if line else 'do nothing with'} {symbol}; use submit_order for a trim"}
-            left = line.shares - self._sent.get(line.symbol, Decimal(0))
+            left = line.shares - self.sent.get(line.symbol, Decimal(0))
             return self._send(line, left) if left > 0 else {"error": f"the sale of {line.symbol} was already sent"}
 
         for tool in (submit_order, close_position):
@@ -102,14 +103,14 @@ class OrderDesk:
             else:
                 order = strategy.submit_order(strategy.create_order(symbol, quantity, "sell"))
         except BrokerUncertainError as exc:
-            self._sent[symbol] = line.shares  # it may exist: never sent again
+            self.sent[symbol] = line.shares  # it may exist: never sent again
             self.placed[symbol] = None
             return {"error": f"the outcome of this order is unknown ({exc}); do not send it again"}
         except TradingFrameworkError as exc:
             return {"error": str(exc)}
         if order is None:
             return {"error": f"there is no position in {symbol}"}
-        self._sent[symbol] = self._sent.get(symbol, Decimal(0)) + quantity
+        self.sent[symbol] = self.sent.get(symbol, Decimal(0)) + quantity
         self.placed[symbol] = order
         if line.action != "buy":
             self._sales.append(order)

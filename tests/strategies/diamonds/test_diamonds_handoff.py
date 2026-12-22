@@ -59,7 +59,7 @@ def test_no_pick_is_a_valid_answer_and_a_sold_holding_has_no_target() -> None:
     assert answer == {"status": "recorded"}
     assert research is not None
     assert (research.weights, research.holdings) == ({}, {})
-    assert research.reasons == {"HELD": "on track"}
+    assert research.reviews["HELD"]["reason"] == "on track"
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from scripts.diamonds import decision
 from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, FakeRegimeSource
 from tests.strategies.common.all_stocks.all_stocks_helpers import market_sessions, weekdays
@@ -77,11 +78,13 @@ def stocks(tmp_path: Path) -> AllStocks:
 def source(stocks: AllStocks) -> Callable[..., AllStocksBacktestData]:
     inner = FakeBacktestDataSource()
     inner.set_sessions(market_sessions(DAYS))
-    inner.set_bars(Asset("SPY"), _frame(DAYS, [400.0] * len(DAYS)))
+    inner.set_bars(Asset("SPY"), _frame(DAYS, [400.0 + day % 7 for day in range(len(DAYS))]))
     return partial(AllStocksBacktestData, inner=inner)
 
 
-def test_a_backtest_buys_holds_and_loses_a_dead_company(tmp_path: Path, stocks: AllStocks, source: Callable[..., AllStocksBacktestData], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_backtest_buys_holds_and_loses_a_dead_company(
+    tmp_path: Path, stocks: AllStocks, source: Callable[..., AllStocksBacktestData], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "test test@example.com")
     monkeypatch.setenv("BROKER", "alpaca")
     monkeypatch.setattr(agent_diamonds, "ensure_all_stocks", lambda start, end: stocks)
@@ -128,8 +131,17 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(tmp_path: Path, stocks: 
     assert shown["DEAD"]["company"] == "DEAD CO"
     assert shown["ACME"]["price"] < 10  # the price of that day, not the split-adjusted one
     assert [row["symbol"] for row in pools[-1]] == ["ACME"]  # DEAD is on the February list, but trades no more
+    decisions = [json.loads(line) for line in (result.run_dir / "decisions.jsonl").read_text().splitlines()]
+    assert len(decisions) == len(WINDOW)
+    assert [end for record in decisions for end in record["ended"]] == [{"symbol": "DEAD", "how": "delisted"}]
     universe = json.loads((result.run_dir / "settings.json").read_text())["parameters"]["universe"]
     assert (universe["mode"], universe["dead"]) == ("all_stocks_point_in_time", 1)
+
+    frames = decision.load_frames(stocks, DAYS[-1])
+    decision.report(result.run_dir, stocks, frames, lambda key: 0.0, {}, date(2025, 1, 31))  # it stops when its replay differs from the backtest
+    printed = capsys.readouterr().out
+    assert "How holdings ended: {'delisted': 1}" in printed
+    assert "3 of 3 trades" in printed  # both stocks are thin
 
 
 def test_a_company_is_named_as_it_was_that_day(stocks: AllStocks, source: Callable[..., AllStocksBacktestData]) -> None:
