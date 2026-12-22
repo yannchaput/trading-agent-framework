@@ -1122,6 +1122,25 @@ def _main_history(start: date, end: date, output_dir: Path) -> None:
         console.print(f"  {month}: {len(symbols)} symbols")
 
 
+def _main_all_stocks(start: date | None, end: date, output_dir: Path) -> None:
+    """The `--all-stocks` CLI: the monthly lists from `start` to `end`, or today's list when `start` is None."""
+    from trading_agent_strategies.common.all_stocks import build  # it imports this module
+
+    try:
+        if start is None:
+            pool = build_history_pool()
+            path = build.save_live_list(pool.symbols, output_dir, date.today())
+            console.print(f"[green]Saved {len(pool.symbols)} symbols: {path}[/green]")
+            return
+        built = build.ensure_all_stocks(start, end, output_dir=output_dir)
+    except UniverseHistoryError as exc:
+        console.print(f"[red]ERROR: {exc}[/red]")
+        sys.exit(1)
+    console.print(f"\n[bold green]All-stocks universe: {len(built.history.months)} months, {built.counts}[/bold green]")
+    for month, symbols in built.history.months.items():
+        console.print(f"  {month}: {len(symbols)} symbols")
+
+
 def main():
     """Entry point for the batch-universe CLI."""
     output_dir = default_output_dir()
@@ -1141,14 +1160,18 @@ def main():
     )
     parser.add_argument("--start", type=_parse_month, help="--history: first month, YYYY-MM")
     parser.add_argument("--end", type=_parse_month, help="--history: last month, YYYY-MM (default: this month)")
+    parser.add_argument("--all-stocks", action="store_true", help="No size, price or volume limit; with --history, companies delisted since are included")
     args = parser.parse_args()
 
+    end = args.end or date.today().replace(day=1)
+    if args.history and args.start is None:
+        parser.error("--history needs --start YYYY-MM")
+    if args.history and end < args.start:
+        parser.error("--end is before --start")
+    if args.all_stocks:
+        _main_all_stocks(args.start if args.history else None, end, Path(args.output_dir))
+        return
     if args.history:
-        if args.start is None:
-            parser.error("--history needs --start YYYY-MM")
-        end = args.end or date.today().replace(day=1)
-        if end < args.start:
-            parser.error("--end is before --start")
         _main_history(args.start, end, Path(args.output_dir))
         return
 

@@ -26,7 +26,10 @@ def market_sessions(days: Sequence[date]) -> list[MarketSession]:
 
 @dataclass
 class Company:
-    """A company trading at one price from `first` to `last`; `idle` more sessions follow without volume."""
+    """A company trading at one price from `first` to `last`; `idle` more sessions follow without volume.
+
+    `renamed` is the day it took this ticker, when it traded under another one before: its bars start at `first` all the same.
+    """
 
     ticker: str
     first: date
@@ -35,6 +38,7 @@ class Company:
     traded: float = 100.0
     volume: float = 1000.0
     idle: int = 0
+    renamed: date | None = None
 
 
 class FakeBarsClient:
@@ -54,18 +58,19 @@ class FakeBarsClient:
         assert request_params.start is not None and request_params.end is not None
         payload = {}
         for symbol in request_params.symbol_or_symbols:
-            owners = [company for company in self.companies if company.ticker == symbol and company.first <= asof]
+            owners = [company for company in self.companies if company.ticker == symbol and (company.renamed or company.first) <= asof]
             if not owners:
                 continue
-            owner = max(owners, key=lambda company: company.first)
+            owner = max(owners, key=lambda company: company.renamed or company.first)
             if request_params.asof is None and owner.last < self.today:
                 continue
             days = [*weekdays(owner.first, owner.last), *[day.date() for day in pd.bdate_range(owner.last, periods=owner.idle + 1)[1:]]]
             price = owner.traded if request_params.adjustment is Adjustment.RAW else owner.adjusted
+            stamps = {day: datetime.combine(day, time(), ET).astimezone(UTC) for day in days}
             payload[symbol] = [
-                bar_payload(datetime.combine(day, time(), ET).astimezone(UTC).isoformat(), price, owner.volume if day <= owner.last else 0.0)
-                for day in days
-                if request_params.start.date() <= day <= request_params.end.date()
+                bar_payload(stamp.isoformat(), price, owner.volume if day <= owner.last else 0.0)
+                for day, stamp in stamps.items()
+                if request_params.start <= stamp.replace(tzinfo=None) <= request_params.end  # the SDK turns both into naive UTC
             ]
         return alpaca_data_models.BarSet(payload)
 
