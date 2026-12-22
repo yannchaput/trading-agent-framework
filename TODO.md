@@ -37,7 +37,7 @@
 
 ## Skills
 
-[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works.
+[ ] Add a skill to review, challenge and validate the design of a strategy: e.g check compliance of the design with "good faith violation" (sell and buy the same day before the money settles). I will use this skill with deepseek to check claude works. Also check that reasoning is passed between turns, and that no tool raised HTTP errors (e.g. FRED tools called with made-up series names).
 [ ] Implement a skill scanning the auto memory and session traces to get a finding
 [ ] Install [Alpaca skills](https://alpaca.markets/blog/alpaca-launches-skills-library-for-ai-agents/)
 [x] ~~poneytail~~
@@ -76,6 +76,7 @@
 
 #### News fetch
 
+[ ] Create an MCP server federating open-source (OSS) news sources
 * ~~Update the news_search tool: all news earlier than April 2026 are fetched from GEDLT cache. After it's Alpaca.~~
 * ~~Add a warning in the logs where no news are returned~~
 
