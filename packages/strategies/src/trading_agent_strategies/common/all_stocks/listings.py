@@ -15,8 +15,8 @@ from trading_agent_framework.brokers.alpaca.market_data import EndedSymbol
 from trading_agent_framework.fundamentals.sec import Filer
 
 COMMODITY_TRUST_SIC = "6221"  # funds such as DBA, which file 10-Ks like a company
-# Nasdaq's fifth letter tells the security: a share class here, else a warrant (W), right (R), unit (U), mutual fund (X)...
-_STOCK_TICKER = re.compile(r"[A-Z]{1,4}[ABKL]?(-[A-C])?")
+# Nasdaq's fifth letter tells the security: a share class or foreign share (Y) here, else a warrant (W), right (R), unit (U), mutual fund (X)...
+_STOCK_TICKER = re.compile(r"[A-Z]{1,4}[ABKLY]?(-[A-CV])?")
 BEFORE_END = timedelta(days=7)  # an ended symbol is asked for as of a day it still traded
 
 
@@ -71,12 +71,12 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
     A company is asked for under each of its tickers: Alpaca may only have the exchange one, not the later over-the-counter one.
 
     Args:
-        today: Tickers listed on an exchange today.
+        today: Tickers listed on an exchange today; warrants, units, rights and preferred shares among them are dropped.
         ciks: Tickers per company id in the SEC's current list, which also holds over-the-counter ones.
         filers: 10-K and 10-Q filings of the period.
         ended: Listings ended by a corporate action in the period.
     """
-    listed = set(today)
+    listed = {ticker for ticker in today if _STOCK_TICKER.fullmatch(ticker)}
     cik_of = {ticker: cik for cik, tickers in ciks.items() for ticker in tickers}
     latest: dict[tuple[str, str], Filer] = {}
     funds: set[str] = set()
