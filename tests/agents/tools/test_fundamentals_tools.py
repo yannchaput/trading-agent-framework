@@ -80,7 +80,7 @@ def test_a_backtest_reads_the_company_that_used_the_ticker_then(monkeypatch: pyt
     client.raises = FundamentalsError("No SEC CIK found for ticker 'TWTR'")
     strategy = _strategy()
     monkeypatch.setattr(strategy.broker, "company_id", {"TWTR": "0001418091"}.get)
-    facts, income, balance, filings, document = fundamentals_tools(strategy, client=client)  # type: ignore
+    facts, income, balance, filings, document = fundamentals_tools(strategy, client=client)
 
     results = [facts("TWTR"), income("TWTR"), balance("TWTR"), filings("TWTR"), document("TWTR", "a1")]
 
