@@ -80,6 +80,8 @@ def _download(assets: Sequence[Asset], start: date, end: date, asof: date | None
     for asset in adjusted.keys() & raw.keys():
         traded = pd.DataFrame({"traded_close": raw[asset]["close"], "traded_volume": raw[asset]["volume"]})
         frame = adjusted[asset].join(traded, how="inner")
+        # Alpaca adjusts a few stocks down to 0 or below: nobody can trade at that price.
+        frame = frame.loc[(frame[["open", "high", "low", "close"]] > 0).all(axis=1)]
         # Alpaca can go on quoting a dead stock with empty days: its last real session is the last one with volume.
         with_volume = np.flatnonzero(frame["traded_volume"].to_numpy() > 0)
         if len(with_volume):

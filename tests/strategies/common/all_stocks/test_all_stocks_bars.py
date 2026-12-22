@@ -43,12 +43,12 @@ def test_dead_tickers_are_requested_as_of_a_date_they_were_used_and_live_ones_ar
 
 def test_one_ticker_with_two_companies_gives_two_files(tmp_path: Path) -> None:
     old, new = Candidate("BBBY", "1", "Bed Bath", date(2024, 1, 17)), Candidate("BBBY", "2", "Beyond", None)
-    client = FakeBarsClient(END, [Company("BBBY", START, date(2024, 1, 31), adjusted=1.0), Company("BBBY", date(2024, 2, 15), END, adjusted=9.0)])
+    client = FakeBarsClient(END, [Company("BBBY", START, date(2024, 1, 31), adjusted=5.0), Company("BBBY", date(2024, 2, 15), END, adjusted=9.0)])
 
     _ensure(tmp_path, client, [old, new])
 
     first, second = read_bars(tmp_path, old.key), read_bars(tmp_path, new.key)
-    assert (set(first["close"]), first.index[-1].date()) == ({1.0}, date(2024, 1, 31))
+    assert (set(first["close"]), first.index[-1].date()) == ({5.0}, date(2024, 1, 31))
     assert (set(second["close"]), second.index[0].date()) == ({9.0}, date(2024, 2, 15))
 
 
@@ -103,3 +103,10 @@ def test_no_bars_is_reported_and_leaves_no_older_file(tmp_path: Path) -> None:
     assert _ensure(tmp_path, client, [AAPL], start=date(2023, 6, 1)) == ["AAPL"]
 
     assert not (tmp_path / "bars" / "AAPL.parquet").exists()
+
+
+def test_sessions_whose_adjusted_price_is_not_positive_are_removed(tmp_path: Path) -> None:
+    """Alpaca adjusts a few stocks down to 0 or below (JTAI, PRSR): nobody can trade at that price."""
+    client = FakeBarsClient(END, [Company("BIG", START, date(2024, 1, 31), adjusted=-5386.64, traded=9.82), Company("TUP", START, date(2024, 1, 31), adjusted=0.0)])
+
+    assert _ensure(tmp_path, client, [BIG, Candidate("TUP", "2", "Tupperware", date(2024, 1, 9))]) == ["BIG@2024-01-17", "TUP@2024-01-09"]

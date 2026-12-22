@@ -36,6 +36,7 @@ HISTORY_FILE = "us_stock_universe_all_history.json"
 LIVE_FILE = "us_stock_universe_all.json"
 LOOKBACK = 63  # sessions a stock needs before a month to be listed
 WARMUP_DAYS = 400  # a 52-week high exists on the first day of the window
+SAME_BARS = 20  # two series ending with this many identical closes and volumes are one company
 FIRST_ALPACA_DAY = date(2016, 1, 4)
 
 
@@ -222,10 +223,17 @@ def _listings(candidates: Sequence[Candidate], cache_dir: Path, days: Sequence[d
     still_trading = days[-HALT_SESSIONS - 1]  # a last bar on or after this day is at most a halt
     frames: dict[str, pd.DataFrame] = {}
     by_ticker: dict[str, list[Candidate]] = {}
-    for candidate in candidates:
+    # A company that changed its ticker can be found under both, with the same bars: a stock of today is kept first,
+    # then the one whose company is known, then the latest.
+    seen: set[tuple[float, ...]] = set()
+    for candidate in sorted(candidates, key=lambda candidate: (candidate.asof is not None, candidate.cik is None, -(candidate.asof or date.max).toordinal())):
         frame = read_bars(cache_dir, candidate.key).loc[:, ["traded_close", "traded_volume"]]
         if candidate.asof is not None and frame.index[-1].date() >= still_trading:
             continue  # not dead: a fund, or a stock of today under another id
+        last_bars = (frame.index[-1].timestamp(), *frame.tail(SAME_BARS).to_numpy().ravel())
+        if candidate.asof is not None and last_bars in seen:
+            continue
+        seen.add(last_bars)
         frames[candidate.key] = frame
         by_ticker.setdefault(candidate.ticker, []).append(candidate)
 

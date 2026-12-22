@@ -118,6 +118,18 @@ def test_a_reused_ticker_belongs_to_one_company_at_a_time(market: Market) -> Non
     assert built.history.months["2024-03"].count("BBBY") == 1
 
 
+def test_a_company_found_under_two_tickers_is_listed_once(market: Market) -> None:
+    """Audacy was found as AUD and as AUDA: Alpaca serves the same bars for both."""
+    market.fail("AUD", date(2024, 2, 14))
+    market.bars.companies.append(Company("AUDA", OLD, date(2024, 2, 14), volume=market.bars.companies[-1].volume))
+    market.actions.add_worthless("AUDA", date(2024, 8, 9))
+
+    built = market.build()
+
+    assert [(listing.ticker, listing.cik) for listing in built.listings] == [("AAPL", "0000320193"), ("AUD", "0000768835")]
+    assert "AUDA" not in built.history.months["2024-01"]
+
+
 def test_no_price_volume_or_size_limit(market: Market) -> None:
     market.today = date(2024, 1, 10)
     market.live = [f"S{i:04d}" for i in range(1300)]
