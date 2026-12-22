@@ -57,8 +57,8 @@ def render_metric_card(
 
 def _universe_label(parameters: dict | None) -> str:
     universe = (parameters or {}).get("universe")
-    if isinstance(universe, dict) and universe.get("mode") == "point_in_time":
-        return "as it stood on each date (delisted stocks missing)"
+    if isinstance(universe, dict) and universe.get("mode") in ("point_in_time", "all_stocks_point_in_time"):
+        return f"as it stood on each date (delisted stocks {'included' if 'dead' in universe else 'missing'})"
     return "today's list"
 
 

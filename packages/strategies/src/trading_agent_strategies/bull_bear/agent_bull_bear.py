@@ -33,7 +33,8 @@ from trading_agent_strategies.bull_bear.parameters import BullBearParams
 from trading_agent_strategies.bull_bear.pinned_news import pin_search_news
 from trading_agent_strategies.bull_bear.prompts import BEAR_SYSTEM, BULL_SYSTEM, JUDGE_SYSTEM, researcher_system
 from trading_agent_strategies.bull_bear.state import StateStore
-from trading_agent_strategies.common.batch_us_stock_universe import ensure_universe_history
+from trading_agent_strategies.common.all_stocks.build import ensure_universe_history, universe_parameters
+from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.daily_bars import DailyBars, GateBars, YahooBars
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
@@ -41,7 +42,6 @@ from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.sessions import parse_rebalance_time
-from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData, universe_parameters
 from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
 from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
@@ -252,23 +252,22 @@ class BullBearStrategy(OrderLoggingStrategy):
     # --- backtesting ------------------------------------------------------------------------------------
 
     def run_backtesting(self, **overrides: Any) -> BacktestResult:
-        """Backtest on Yahoo daily bars over the point-in-time universe history, every symbol of the window preloaded.
+        """Backtest on the point-in-time universe history and its cached daily bars, every symbol of the window preloaded.
 
         The history is the only universe of a backtest (never today's universe file, which holds today's winners). It is
         ensured over the window first, so a failure (`UniverseHistoryError`) stops the run before it starts.
         """
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
-        history = ensure_universe_history(market_day(start), market_day(end))
-        self._history = history
+        built = ensure_universe_history(market_day(start), market_day(end))
+        self._history = built.history
         # Recorded in settings.json (the runner writes `dict(strategy.parameters)`)
-        universe = universe_parameters(history)
-        self.parameters["universe"] = universe
+        self.parameters["universe"] = universe_parameters(built)
         benchmark = overrides.get("benchmark", self.parameters["benchmark_symbol"])
-        stocks = window_symbols(history, start, end, exclude={self.settings.parking_symbol})
+        stocks = window_symbols(built.history, start, end, exclude={self.settings.parking_symbol})
         symbols = list(dict.fromkeys([*stocks, self.settings.parking_symbol, benchmark]))
         defaults: dict[str, Any] = dict(
-            data_source=partial(UniverseBacktestData, record=universe),  # Yahoo in batches, failing when Yahoo returns too little
-            preload_assets=[Asset(symbol=symbol) for symbol in symbols],  # one Yahoo download, not 1,200 per review
+            data_source=partial(AllStocksBacktestData, stocks=built),  # prices from the universe's cache, not downloaded
+            preload_assets=[Asset(symbol=symbol) for symbol in symbols],
             timestep="day",
             agent_telemetry=True,
         )

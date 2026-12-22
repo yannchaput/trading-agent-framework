@@ -46,11 +46,11 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError, OrderValidationError
 from trading_agent_framework.utils.helpers import BUY_BUFFER, fractional_qty, get_thread_capacity, parse_insufficient_buying_power
-from trading_agent_strategies.common.batch_us_stock_universe import ensure_universe_history
+from trading_agent_strategies.common.all_stocks.build import ensure_universe_history, universe_parameters
+from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.rebalancer import UncertainRetryError, in_flight_quantities, submit_buy
 from trading_agent_strategies.common.scoring import apply_filters, momentum_inputs, momentum_score
 from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
-from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData, universe_parameters
 from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
 
 from .log_diagnostics import DiagnosticLogger
@@ -966,13 +966,12 @@ class CrossMomentumStrategy(Strategy):
         review date is inside the window, so its month is the first one needed.
         """
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
-        history = ensure_universe_history(market_day(start), market_day(end))
-        self.vars.universe_history = history
+        built = ensure_universe_history(market_day(start), market_day(end))
+        self.vars.universe_history = built.history
         # Recorded in settings.json (the runner writes `dict(strategy.parameters)`)
-        universe = universe_parameters(history)
-        self.parameters["universe"] = universe
+        self.parameters["universe"] = universe_parameters(built)
         sleeve = self._sleeve_symbols()
-        stocks = window_symbols(history, start, end, exclude=sleeve)
+        stocks = window_symbols(built.history, start, end, exclude=sleeve)
         benchmark = overrides.get("benchmark", self.parameters["benchmark_symbol"])
 
         if self.vars.history_file_path.exists():
@@ -985,15 +984,8 @@ class CrossMomentumStrategy(Strategy):
             self.log_info(f"Deleting previous breadth step file for a clean backtest: {self.vars.breadth_file_path}")
             self.vars.breadth_file_path.unlink()
 
-        # Preloading every symbol any month's list holds (via `preload_assets`) avoids
-        # `compute_target_portfolio`'s thread pool falling back to fetching it one
-        # ticker at a time: hundreds of concurrent `yf.download` calls race
-        # yfinance's shared session/crumb handling and trip Yahoo's rate limiting,
-        # which surfaces as the backtest stalling partway through the universe
-        # instead of a clean error.
         defaults: dict[str, Any] = dict(
-            # Yahoo (AlpacaBacktestData has not enough history, approximatively 6 years), loaded in batches, failing when Yahoo returns too little
-            data_source=partial(UniverseBacktestData, record=universe),
+            data_source=partial(AllStocksBacktestData, stocks=built),  # prices from the universe's cache, not downloaded
             preload_assets=self._backtest_preload_assets(stocks, benchmark),  # the window's stocks, the sleeve ETFs and the benchmark, in memory
         )
         return super().run_backtesting(**{**defaults, **overrides})

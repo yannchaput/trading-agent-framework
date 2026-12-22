@@ -1,4 +1,4 @@
-"""Backtest prices of the all-stocks universe, read from its cache: the date decides which company a ticker is."""
+"""Backtest prices of a built universe, read from its cache: the date decides which company a ticker is."""
 
 from __future__ import annotations
 
@@ -23,8 +23,6 @@ from trading_agent_strategies.common.universe_history import market_day
 class AllStocksBacktestData(BacktestDataSource):
     """Daily bars of every listing, dead companies included; other tickers (SPY, a parking fund) come from Alpaca."""
 
-    name = "alpaca_all_stocks"
-
     def __init__(self, start: datetime, end: datetime, *, stocks: AllStocks, inner: BacktestDataSource | None = None) -> None:
         """Create the data source.
 
@@ -36,6 +34,7 @@ class AllStocksBacktestData(BacktestDataSource):
         """
         self.inner = inner if inner is not None else AlpacaBacktestData(start, end)
         self._end = market_day(end)
+        self.name = f"alpaca_{stocks.cache_dir.name}"
         self._cache_dir = stocks.cache_dir
         self._listings: dict[str, list[Listing]] = {}
         for listing in stocks.listings:
@@ -43,7 +42,13 @@ class AllStocksBacktestData(BacktestDataSource):
         self._frames: dict[str, pd.DataFrame] = {}
 
     def load(self, assets: Sequence[Asset], start: datetime, end: datetime, timestep: str) -> None:
-        """Pre-fetch the tickers outside the universe; the others are read from the cache when first asked for."""
+        """Read the assets of the universe from the cache, and fetch the others.
+
+        A ticker that is not loaded is read when first asked for, but another run may have rebuilt the cache by then.
+        """
+        for asset in assets:
+            for listing in self._listings.get(asset.symbol, []):
+                self._frame(listing)
         others = [asset for asset in assets if asset.symbol not in self._listings]
         if others:
             self.inner.load(others, start, end, timestep)

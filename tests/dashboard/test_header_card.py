@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 
@@ -32,6 +33,11 @@ def test_a_point_in_time_run_says_the_universe_is_as_it_stood_on_each_date() -> 
     parameters = {"universe": {"mode": "point_in_time", "history_built": "2026-11-03", "pool_date": "2026-11-01", "top_n": 1200}}
 
     assert "**Universe:** as it stood on each date (delisted stocks missing)" in _markdown(parameters)
+
+
+@pytest.mark.parametrize("mode", ["point_in_time", "all_stocks_point_in_time"])
+def test_a_run_with_delisted_stocks_says_so(mode: str) -> None:
+    assert "**Universe:** as it stood on each date (delisted stocks included)" in _markdown({"universe": {"mode": mode, "live": 4000, "dead": 900}})
 
 
 def test_a_run_without_the_universe_record_says_today_s_list() -> None:

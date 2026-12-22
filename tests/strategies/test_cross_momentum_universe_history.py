@@ -8,35 +8,28 @@ preloads the union of the window's lists.
 import json
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock, et
+from tests.strategies.common.all_stocks.all_stocks_helpers import cached_universe, market_sessions, weekdays
 
+from trading_agent_framework.backtesting.delistings import BANKRUPTCY, EndingLookup
 from trading_agent_framework.config import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FatalStrategyError, UniverseHistoryError
-from trading_agent_strategies.common import batch_us_stock_universe as batch
-from trading_agent_strategies.common.batch_us_stock_universe import RateLimitGate
-from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
+from trading_agent_strategies.common.all_stocks.build import AllStocks
+from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.cross_momentum import agent_cross_momentum
 from trading_agent_strategies.cross_momentum.agent_cross_momentum import CrossMomentumStrategy
 
 PARKING = {"symbol": "SHV", "trend_assets": ("GLD", "IEF")}
-
-
-def _download_without(missing: str):
-    """A `yfinance.download` stand-in: one bar per requested symbol, `missing` never comes back."""
-
-    def download(symbols, **kwargs):
-        row = {"Open": 10.0, "High": 10.0, "Low": 10.0, "Close": 10.0, "Adj Close": 10.0, "Volume": 1e6, "Dividends": 0.0, "Stock Splits": 0.0}
-        frames = {symbol: pd.DataFrame([row], index=pd.to_datetime(["2024-02-05"])) for symbol in symbols if symbol != missing}
-        return pd.concat(frames, axis=1) if frames else pd.DataFrame()
-
-    return download
 
 
 def _history(**months: tuple[str, ...]) -> UniverseHistory:
@@ -130,16 +123,16 @@ def test_paper_and_live_still_refuse_to_run_without_a_universe(mode: TradingMode
 class Recorder:
     """Stands in for `ensure_universe_history` and for `Strategy.run_backtesting`."""
 
-    def __init__(self, history: UniverseHistory | None = HISTORY, error: Exception | None = None):
-        self.history, self.error = history, error
+    def __init__(self, history: UniverseHistory = HISTORY, error: Exception | None = None):
+        self.built, self.error = AllStocks(history, [], Path(), {"live": 3, "dead": 2}), error
         self.ensure_calls: list[tuple[date, date]] = []
         self.runs: list[dict] = []
 
-    def ensure(self, start: date, end: date) -> UniverseHistory:
+    def ensure(self, start: date, end: date) -> AllStocks:
         self.ensure_calls.append((start, end))
         if self.error is not None:
             raise self.error
-        return self.history
+        return self.built
 
     def run(self, strategy, **kwargs):
         self.runs.append(kwargs)
@@ -205,7 +198,8 @@ def test_backtest_records_the_universe_in_parameters(recorder: Recorder, tmp_pat
         "pool_size": 0,
         "unanswered_count": 0,
         "bars_absent_count": 0,
-        "preload_missing": 0,
+        "live": 3,
+        "dead": 2,
     }
     json.dumps(strategy.parameters["universe"])  # strictly serialisable: settings.json writes parameters out
 
@@ -224,22 +218,36 @@ def test_backtest_records_the_pool_counts_of_the_history(monkeypatch: pytest.Mon
     json.dumps(strategy.parameters["universe"])
 
 
-def test_backtest_preloads_through_the_checked_batch_source_and_records_what_it_misses(recorder: Recorder, tmp_path, monkeypatch: pytest.MonkeyPatch):
+def test_a_backtest_reads_every_price_from_the_cache(recorder: Recorder, tmp_path):
     strategy = _runnable(tmp_path)
+    recorder.built = cached_universe(tmp_path / "cache", HISTORY, date(2023, 1, 2), date(2024, 3, 29))
     strategy.run_backtesting()
-    source = recorder.runs[0]["data_source"](datetime(2023, 1, 1, tzinfo=MARKET_TZ), datetime(2024, 3, 29, tzinfo=MARKET_TZ))
-    assert isinstance(source, UniverseBacktestData)
+    download = FakeBacktestDataSource()
+    window = datetime(2023, 1, 2, tzinfo=MARKET_TZ), datetime(2024, 3, 29, tzinfo=MARKET_TZ)
+    source = recorder.runs[0]["data_source"](*window, inner=download)
+    assert isinstance(source, AllStocksBacktestData)
 
-    # Yahoo drops B from every download; with the tolerance lifted for the test, the run goes on and says so.
-    monkeypatch.setattr(batch, "MAX_ABSENT_FRACTION", 0.5)
-    monkeypatch.setattr(batch.time, "sleep", lambda seconds: None)
-    now = [0.0]
-    monkeypatch.setattr(batch, "rate_limit_gate", RateLimitGate(30.0, 300.0, now=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
-    monkeypatch.setattr(UniverseBacktestData, "_real_download", lambda self: _download_without("B"))
-    source.load(recorder.runs[0]["preload_assets"], datetime(2023, 1, 1, tzinfo=MARKET_TZ), datetime(2024, 3, 29, tzinfo=MARKET_TZ), "day")
+    source.load(recorder.runs[0]["preload_assets"], *window, "day")
 
-    assert source.missing == ["B"]
-    assert strategy.parameters["universe"]["preload_missing"] == 1
+    assert all(source.bars(asset, et(2024, 3, 1), 300, "day") for asset in recorder.runs[0]["preload_assets"])
+    assert (download.load_calls, download.bars_calls) == ([], [])
+
+
+def test_a_held_stock_that_is_delisted_is_closed_and_the_run_goes_on(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    history = _history(m2024_02=("DEAD",), m2024_03=("ALIVE",))
+    first, last, stop = date(2022, 10, 3), date(2024, 3, 29), date(2024, 2, 14)
+    built = cached_universe(tmp_path / "cache", history, first, last, ended={"DEAD": stop})
+    sessions = FakeBacktestDataSource()
+    sessions.set_sessions(market_sessions(weekdays(first, last)))
+    monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: built)
+    monkeypatch.setattr(EndingLookup, "__call__", lambda self, symbol, last_session, cik: BANKRUPTCY)
+    (tmp_path / "pyproject.toml").touch()  # the root the run writes its logs under
+    monkeypatch.chdir(tmp_path)
+
+    result = _runnable(tmp_path).run_backtesting(data_source=partial(AllStocksBacktestData, stocks=built, inner=sessions))
+
+    trades = pd.read_parquet(result.run_dir / "trades.parquet")
+    assert list(zip(trades["symbol"], trades["side"], strict=True)) == [("DEAD", "buy"), ("DEAD", "sell"), ("ALIVE", "buy")]
 
 
 def test_a_failing_history_stops_the_backtest_before_it_starts(tmp_path, monkeypatch: pytest.MonkeyPatch):

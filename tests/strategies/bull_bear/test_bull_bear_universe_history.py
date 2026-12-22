@@ -13,10 +13,11 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, cast
 
-import pandas as pd
 import pytest
+from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
 from tests.strategies.bull_bear.test_bull_bear_strategy import _FakeAgents
+from tests.strategies.common.all_stocks.all_stocks_helpers import cached_universe
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
@@ -25,9 +26,8 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError, UniverseHistoryError
 from trading_agent_strategies.bull_bear import agent_bull_bear
 from trading_agent_strategies.bull_bear.agent_bull_bear import BullBearStrategy
-from trading_agent_strategies.common import batch_us_stock_universe as batch
-from trading_agent_strategies.common.batch_us_stock_universe import RateLimitGate
-from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
+from trading_agent_strategies.common.all_stocks.build import AllStocks
+from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.universe_history import UniverseHistory
 
 
@@ -121,13 +121,13 @@ class Recorder:
         self.error = error
         self.ensure_calls: list[tuple[date, date]] = []
         self.runs: list[dict[str, Any]] = []
-        self.counts: dict[str, Any] = {}
+        self.built = AllStocks(HISTORY, [], Path(), {"live": 3, "dead": 2})
 
-    def ensure(self, start: date, end: date) -> UniverseHistory:
+    def ensure(self, start: date, end: date) -> AllStocks:
         self.ensure_calls.append((start, end))
         if self.error is not None:
             raise self.error
-        return replace(HISTORY, **self.counts) if self.counts else HISTORY
+        return self.built
 
     def run(self, strategy: Any, **kwargs: Any) -> str:
         self.runs.append(kwargs)
@@ -179,40 +179,30 @@ def test_bull_bear_backtest_preloads_the_union_and_records_the_universe(monkeypa
         "pool_size": 0,
         "unanswered_count": 0,
         "bars_absent_count": 0,
-        "preload_missing": 0,
+        "live": 3,
+        "dead": 2,
     }
     json.dumps(strategy.parameters["universe"])  # strictly serialisable: settings.json writes parameters out
 
 
-def test_bull_bear_backtest_preloads_through_the_checked_batch_source_and_records_what_it_misses(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_bull_bear_backtest_reads_every_price_from_the_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     recorder = _recorder(monkeypatch)
-    strategy = _runnable()
-    strategy.run_backtesting()
-    window = (datetime(2023, 1, 1, tzinfo=MARKET_TZ), datetime(2024, 3, 29, tzinfo=MARKET_TZ))
-    source = recorder.runs[0]["data_source"](*window)
-    assert isinstance(source, UniverseBacktestData)
+    recorder.built = cached_universe(tmp_path, HISTORY, date(2023, 1, 2), date(2024, 3, 29))
+    _runnable().run_backtesting()
+    download = FakeBacktestDataSource()
+    window = datetime(2023, 1, 2, tzinfo=MARKET_TZ), datetime(2024, 3, 29, tzinfo=MARKET_TZ)
+    source = recorder.runs[0]["data_source"](*window, inner=download)
+    assert isinstance(source, AllStocksBacktestData)
 
-    # Yahoo drops B from every download; with the tolerance lifted for the test, the run goes on and says so.
-    monkeypatch.setattr(batch, "MAX_ABSENT_FRACTION", 0.5)
-    monkeypatch.setattr(batch.time, "sleep", lambda seconds: None)
-    now = [0.0]
-    monkeypatch.setattr(batch, "rate_limit_gate", RateLimitGate(30.0, 300.0, now=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)))
-
-    def download(symbols: list[str], **kwargs: Any) -> pd.DataFrame:
-        row = {"Open": 10.0, "High": 10.0, "Low": 10.0, "Close": 10.0, "Adj Close": 10.0, "Volume": 1e6, "Dividends": 0.0, "Stock Splits": 0.0}
-        frames = {symbol: pd.DataFrame([row], index=pd.to_datetime(["2024-02-05"])) for symbol in symbols if symbol != "B"}
-        return pd.concat(frames, axis=1) if frames else pd.DataFrame()
-
-    monkeypatch.setattr(UniverseBacktestData, "_real_download", lambda self: download)
     source.load(recorder.runs[0]["preload_assets"], *window, "day")
 
-    assert source.missing == ["B"]
-    assert strategy.parameters["universe"]["preload_missing"] == 1
+    assert all(source.bars(asset, et(2024, 3, 1), 300, "day") for asset in recorder.runs[0]["preload_assets"])
+    assert (download.load_calls, download.bars_calls) == ([], [])
 
 
 def test_bull_bear_backtest_records_the_pool_counts_of_the_history(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _recorder(monkeypatch)
-    recorder.counts = {"pool_size": 5400, "unanswered": ("U1",), "bars_absent": ("B1", "B2")}
+    recorder.built = replace(recorder.built, history=replace(HISTORY, pool_size=5400, unanswered=("U1",), bars_absent=("B1", "B2")))
     strategy = _runnable()
 
     strategy.run_backtesting()
