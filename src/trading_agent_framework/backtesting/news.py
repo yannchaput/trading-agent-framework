@@ -108,23 +108,27 @@ def _day_frame(root: Path, day: date) -> pd.DataFrame:
 class GdeltNewsProvider:
     """A `NewsProvider` reading the GDELT GKG day files; the 15-minute `stamp` of an article is its `created_at`."""
 
-    def __init__(self, root: Path = DEFAULT_ROOT, names: Path = DEFAULT_NAMES) -> None:
+    def __init__(self, root: Path = DEFAULT_ROOT, names: Path = DEFAULT_NAMES, *, company_name: Callable[[str, datetime], str | None] | None = None) -> None:
         """Create a provider.
 
         Args:
             root: The cache directory holding `<YYYY>/<YYYY-MM-DD>.parquet` day files (UTC days).
             names: SEC's `company_tickers.json`, to find a company by name as well as by ticker tag. These are
                 today's names: an older article under a former name matches by ticker tag only.
+            company_name: Name of the company that had a ticker at a time, None when today's name applies. Without it, a
+                company renamed since, or whose ticker changed hands, is searched under the wrong name.
         """
         self._root = root
         self._names = _load_names(names)
+        self._company_name = company_name
 
-    def _patterns(self, symbols: Sequence[str]) -> dict[str, re.Pattern[str]]:
+    def _patterns(self, symbols: Sequence[str], at: datetime) -> dict[str, re.Pattern[str]]:
         """Per ticker, what a matching title holds: its `(EXCHANGE:TICKER)` tag, or its alias / company name as whole words."""
         patterns: dict[str, re.Pattern[str]] = {}
         for ticker in (symbol.strip().upper() for symbol in symbols):
             parts = [rf"\(\s*[A-Z][A-Z ]*:\s*{re.escape(ticker)}\s*\)"]
-            name = ALIASES.get(ticker) or self._names.get(ticker)
+            then = self._company_name(ticker, at) if self._company_name else None
+            name = ALIASES.get(ticker) or (short_name(then) if then else self._names.get(ticker))
             if name:
                 parts.append(rf"(?i:\b{re.escape(name)}\b)")
             patterns[ticker] = re.compile("|".join(parts))
@@ -169,7 +173,7 @@ class GdeltNewsProvider:
         articles = pd.concat(frames, ignore_index=True).sort_values("stamp", kind="mergesort")
         in_window = (articles["stamp"] >= f"{start_utc:{_STAMP_FORMAT}}") & (articles["stamp"] <= f"{end_utc:{_STAMP_FORMAT}}")
         articles = articles.loc[in_window]
-        patterns = self._patterns(symbols)
+        patterns = self._patterns(symbols, end)
         if patterns:
             articles = articles.loc[articles["title"].map(lambda title: any(p.search(title) for p in patterns.values()))]
         else:

@@ -14,7 +14,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
-from trading_agent_framework.utils.clock import MARKET_TZ
+from trading_agent_strategies.common.sessions import bar_dates
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,24 +48,6 @@ class ReactionFeatures:
     atr14_pct: float | None
     close: float
     reaction_low: float
-
-
-def bar_dates(frame: pd.DataFrame) -> list[date]:
-    """List the session dates of a daily-bar frame.
-
-    Args:
-        frame: Daily bars indexed by timezone-aware timestamps.
-
-    Returns:
-        The dates in the market timezone, in frame order.
-
-    Raises:
-        ValueError: If the index is not timezone-aware.
-    """
-    index = pd.DatetimeIndex(frame.index)
-    if index.tz is None:
-        raise ValueError("daily bars must be indexed by tz-aware timestamps")
-    return [stamp.date() for stamp in index.tz_convert(MARKET_TZ)]
 
 
 def rows_through(frame: pd.DataFrame, day: date) -> pd.DataFrame:

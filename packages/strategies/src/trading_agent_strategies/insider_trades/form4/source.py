@@ -23,7 +23,7 @@ from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
 from trading_agent_framework.fundamentals.sec import older_pages, raw_form4_document
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError
-from trading_agent_strategies.insider_trades.form4.parse import Form4Filing, parse_form4
+from trading_agent_strategies.common.form4 import Form4Filing, parse_form4
 
 _IGNORED_FORMS = frozenset({"4/A", "5", "5/A"})
 

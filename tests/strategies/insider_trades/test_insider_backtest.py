@@ -20,8 +20,8 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.errors import AgentError, BacktestError
+from trading_agent_strategies.common.form4 import Form4Filing, Form4Trade
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
-from trading_agent_strategies.insider_trades.form4.parse import Form4Filing, Form4Trade
 from trading_agent_strategies.insider_trades.form4.source import KnownInsiderData, LoadReport
 from trading_agent_strategies.insider_trades.parameters import InsiderParams
 

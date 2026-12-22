@@ -14,7 +14,7 @@ import os
 import re
 import time
 import zipfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +31,9 @@ SEC_DATA_BASE_URL = "https://data.sec.gov"
 SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 
 SEC_FILERS_URL = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/{year}q{quarter}.zip"
+SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/{day:%Y}/QTR{quarter}/form.{day:%Y%m%d}.idx"
 REQUEST_TIMEOUT_SECONDS = 30.0
-FILERS_TIMEOUT_SECONDS = 120.0  # the zip is about 110 MB
+LARGE_FILE_TIMEOUT_SECONDS = 120.0  # a filers zip is about 110 MB, a complete submission about 8 MB
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.=-]+")
 
@@ -179,15 +180,8 @@ class SecEdgarClient:
         cache_path = self._cache_path(*cache_key)
         if cache_path.exists():
             return cache_path.read_text(encoding="utf-8", errors="replace")
-        self._rate_limit()
-        try:
-            response = self._client.get(url, headers=self._headers())
-            response.raise_for_status()
-            text = response.text
-        except httpx.HTTPError as exc:
-            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        cache_path.write_text(text, encoding="utf-8", errors="replace")
+        text = self._get(url).text
+        self._keep(cache_path, text)
         return text
 
     def ticker_to_cik(self, symbol: str) -> str:
@@ -214,17 +208,54 @@ class SecEdgarClient:
         if cache_path.exists():
             return cache_path.read_text(encoding="utf-8")
         url = SEC_FILERS_URL.format(year=year, quarter=quarter)
-        response = self._get(url, timeout=FILERS_TIMEOUT_SECONDS)
+        response = self._get(url, timeout=LARGE_FILE_TIMEOUT_SECONDS)
         try:
             with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                 text = archive.read("sub.txt").decode("utf-8", errors="replace")
         except (zipfile.BadZipFile, KeyError) as exc:
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
+        self._keep(cache_path, text)
+        return text
+
+    def _keep(self, cache_path: Path, text: str) -> None:
+        """Cache a text that is never fetched again: a killed write must not leave a short file behind."""
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = cache_path.with_name(cache_path.name + ".tmp")
         temporary.write_text(text, encoding="utf-8")
-        temporary.replace(cache_path)  # a killed write must not leave a short table behind: it is never fetched again
+        temporary.replace(cache_path)
+
+    def get_daily_index(self, day: date) -> str:
+        """The SEC's index of the filings of one past day, by form type, cached for good (see `sec.parse_daily_index`).
+
+        Raises `FundamentalsNotFoundError` for a day without index, such as a weekend.
+        """
+        cache_path = self._cache_path("daily_index", f"{day.isoformat()}.idx")
+        if cache_path.exists():
+            return cache_path.read_text(encoding="utf-8")
+        url = SEC_DAILY_INDEX_URL.format(day=day, quarter=(day.month - 1) // 3 + 1)
+        try:
+            text = self._get(url).text
+        except FundamentalsError as exc:
+            if isinstance(exc.__cause__, httpx.HTTPStatusError) and exc.__cause__.response.status_code == 403:  # its answer for a missing index
+                raise FundamentalsNotFoundError(f"Not found: {url}") from exc
+            raise
+        if not text.startswith("Description:"):
+            raise FundamentalsError(f"Failed to fetch {url}: not an index")  # a throttle page comes with a 2xx status
+        self._keep(cache_path, text)
         return text
+
+    def get_press_release(self, cik: str, accession_number: str) -> str | None:
+        """Text of a filing's press release (exhibit 99), None when it has none. Only this text is cached, not the whole submission."""
+        cache_path = self._cache_path("press_releases", cik, f"{accession_number}.txt")
+        if cache_path.exists():
+            return cache_path.read_text(encoding="utf-8") or None
+        url = sec.filing_url(cik, accession_number, f"{accession_number}.txt")
+        submission = self._get(url, timeout=LARGE_FILE_TIMEOUT_SECONDS).text
+        if "<DOCUMENT>" not in submission:
+            raise FundamentalsError(f"Failed to fetch {url}: not a filing")  # a throttle page comes with a 2xx status
+        release = sec.press_release(submission)
+        self._keep(cache_path, release or "")
+        return release
 
     def get_company_facts_payload(self, cik: str, *, as_of: datetime | None = None, max_age_days: int | None = DEFAULT_MAX_AGE_DAYS) -> dict[str, Any]:
         """A company's XBRL facts, cached and refreshed when older than `max_age_days` at `as_of`."""

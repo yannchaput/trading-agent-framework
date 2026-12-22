@@ -7,7 +7,8 @@ import pytest
 from tests.fakes import weekday_sessions
 
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_strategies.earnings_drift.reaction import bar_dates, reaction_features
+from trading_agent_strategies.common.sessions import bar_dates
+from trading_agent_strategies.earnings_drift.reaction import reaction_features
 
 SESSIONS = weekday_sessions(date(2026, 7, 1), 31)
 DAY = SESSIONS[-1].open.date()

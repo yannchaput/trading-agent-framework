@@ -26,6 +26,13 @@ def test_a_company_that_changed_its_ticker_is_asked_for_under_each() -> None:
     assert [candidate.key for candidate in merge_candidates([], {}, [renamed, BIG], [])] == ["BIG@2022-12-07", "BIGL@2024-06-12"]
 
 
+def test_warrants_units_rights_and_preferred_shares_of_today_are_dropped() -> None:
+    """Yahoo calls them equity. HUBCW, a warrant at $0.02, looks like a fallen stock that rises again."""
+    today = ["HUBC", "RYAAY", "HUBCW", "HUBCZ", "AFJKU", "AFJKR", "AGNCP", "GOOGL", "FWONK", "BRK-B", "MKC-V"]
+
+    assert [candidate.key for candidate in merge_candidates(today, {}, [], [])] == ["BRK-B", "FWONK", "GOOGL", "HUBC", "MKC-V", "RYAAY"]
+
+
 def test_a_company_still_listed_is_not_added_under_an_old_ticker_or_another_share_class() -> None:
     ciks = {"0001326801": {"META"}, "0001067983": {"BRK-A", "BRK-B"}}
     filers = [Filer("0001326801", "FACEBOOK", "FB", "7370", FILED), Filer("0001067983", "BERKSHIRE", "BRKA", "6331", FILED)]

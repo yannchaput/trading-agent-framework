@@ -34,10 +34,28 @@ def parse_rebalance_time(value: str) -> time:
     return parsed
 
 
+def bar_dates(frame: pd.DataFrame) -> list[date]:
+    """List the session dates of a daily-bar frame.
+
+    Args:
+        frame: Daily bars indexed by timezone-aware timestamps.
+
+    Returns:
+        The dates in the market timezone, in frame order.
+
+    Raises:
+        ValueError: If the index is not timezone-aware.
+    """
+    index = pd.DatetimeIndex(frame.index)
+    if index.tz is None:
+        raise ValueError("daily bars must be indexed by tz-aware timestamps")
+    return [stamp.date() for stamp in index.tz_convert(MARKET_TZ)]
+
+
 def completed_bars(df: pd.DataFrame, today: date) -> pd.DataFrame:
-    """`df` without its bars dated `today` (market time): while a session is open its daily bar is partial.
+    """`df` without its bars dated `today` or later (market time): while a session is open its daily bar is partial.
 
     The strategy only iterates between its start time and the close, so a bar dated today is always partial
     there. In backtests the data gate already hides it and this is a no-op.
     """
-    return df.loc[[ts.date() != today for ts in pd.DatetimeIndex(df.index).tz_convert(MARKET_TZ)]]
+    return df.loc[df.index < pd.Timestamp(today, tz=MARKET_TZ)]

@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -478,3 +478,61 @@ def test_tickers_by_cik_groups_share_classes(tmp_path: Path) -> None:
     payload = {"0": {"cik_str": 1067983, "ticker": "BRK-B"}, "1": {"cik_str": 1067983, "ticker": "BRK-A"}, "2": {"cik_str": 320193, "ticker": "aapl"}}
 
     assert _client(tmp_path, lambda request: httpx.Response(200, json=payload)).tickers_by_cik() == {"0001067983": {"BRK-A", "BRK-B"}, "0000320193": {"AAPL"}}
+
+
+_INDEX = "Description:           Daily Index of EDGAR Dissemination Feed by Form Type\n8-K  X INC  1084869  20250508  edgar/data/1/a.txt\n"
+
+
+def test_the_daily_index_is_read_once_from_its_quarters_folder(tmp_path: Path) -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, text=_INDEX)
+
+    client = _client(tmp_path, handler)
+
+    assert client.get_daily_index(date(2025, 5, 8)) == client.get_daily_index(date(2025, 5, 8)) == _INDEX
+    assert urls == ["https://www.sec.gov/Archives/edgar/daily-index/2025/QTR2/form.20250508.idx"]
+
+
+@pytest.mark.parametrize("status", [403, 404])  # the SEC answers 403 for a day it has no index for
+def test_a_day_without_index_is_not_found_and_asked_again(tmp_path: Path, status: int) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status)
+
+    client = _client(tmp_path, handler)
+    for _ in range(2):
+        with pytest.raises(FundamentalsNotFoundError):
+            client.get_daily_index(date(2025, 5, 10))
+
+    assert len(calls) == 2
+
+
+def test_a_throttle_page_is_never_cached_as_an_index_or_a_filing(tmp_path: Path) -> None:
+    client = _client(tmp_path, lambda request: httpx.Response(200, text="<html>Request Rate Threshold Exceeded</html>"))
+
+    with pytest.raises(FundamentalsError):
+        client.get_daily_index(date(2025, 5, 8))
+    with pytest.raises(FundamentalsError):
+        client.get_press_release("0001084869", "0001437749-25-015520")
+
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
+@pytest.mark.parametrize(("kind", "release"), [("EX-99.1", "Revenue rose"), ("EX-10.1", None)])
+def test_only_the_press_release_of_a_filing_is_kept(tmp_path: Path, kind: str, release: str | None) -> None:
+    urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, text=f"<SEC-DOCUMENT>\n<DOCUMENT>\n<TYPE>{kind}\n<TEXT>\n<p>Revenue rose</p>\n</TEXT>\n</DOCUMENT>" + "x" * 10_000)
+
+    client = _client(tmp_path, handler)
+
+    assert [client.get_press_release("0001084869", "0001437749-25-015520") for _ in range(2)] == [release, release]
+    assert urls == ["https://www.sec.gov/Archives/edgar/data/1084869/000143774925015520/0001437749-25-015520.txt"]
+    assert sum(path.stat().st_size for path in tmp_path.rglob("*") if path.is_file()) < 100

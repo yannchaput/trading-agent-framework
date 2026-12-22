@@ -23,11 +23,11 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import AgentError, BrokerError, InsiderDataError
+from trading_agent_strategies.common.form4 import Form4Filing, Form4Trade
 from trading_agent_strategies.common.pipeline import PendingTrade
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.trade_desk import TradeDesk
 from trading_agent_strategies.insider_trades.facts import InsiderFacts
-from trading_agent_strategies.insider_trades.form4.parse import Form4Filing, Form4Trade
 from trading_agent_strategies.insider_trades.form4.source import KnownInsiderData, LoadReport
 from trading_agent_strategies.insider_trades.handoff import InsiderRecorder, submit_tools
 from trading_agent_strategies.insider_trades.parameters import InsiderParams

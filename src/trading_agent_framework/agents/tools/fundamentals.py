@@ -18,14 +18,20 @@ def fundamentals_tools(
     strategy: Strategy,
     *,
     client: SecEdgarClient | None = None,  # noqa: UP037
+    cik_of: Callable[[str], str] | None = None,
 ) -> list[Callable[..., dict[str, Any]]]:
-    """SEC fundamentals tools bound to `strategy`, backed by one shared `SecEdgarClient`."""
+    """SEC fundamentals tools bound to `strategy`, backed by one shared `SecEdgarClient`.
+
+    `cik_of` gives the company behind a ticker, raising `FundamentalsError` when unknown. By default it is the ticker's
+    owner today, which is the wrong company for a backtest when the ticker has changed hands since.
+    """
     edgar = client if client is not None else default_client(strategy.project_root)
+    find_cik = cik_of if cik_of is not None else edgar.ticker_to_cik
 
     def _statement(symbol: str, build: Callable[..., dict[str, dict[str, Any]]]) -> dict[str, Any]:
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = find_cik(symbol)
             payload = edgar.get_company_facts_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
@@ -39,7 +45,7 @@ def fundamentals_tools(
         """Get a company's latest SEC XBRL facts (revenue, assets, EPS, ...) as of now."""
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = find_cik(symbol)
             payload = edgar.get_company_facts_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
@@ -59,19 +65,19 @@ def fundamentals_tools(
         clamped_limit = min(max(int(limit), MIN_FILINGS_LIMIT), MAX_FILINGS_LIMIT)
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = find_cik(symbol)
             submissions = edgar.get_submissions_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
         rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, form=form, limit=clamped_limit)
-        filings = [{k: v for k, v in row.items() if k != "primary_document"} for row in rows]
+        filings = [{k: v for k, v in row.items() if k not in ("primary_document", "items")} for row in rows]
         return {"symbol": symbol.upper(), "as_of": as_of.isoformat(), "filings": filings}
 
     def get_filing_document(symbol: str, accession_number: str, max_chars: int = 8000) -> dict[str, Any]:
         """Fetch the readable text of one SEC filing document."""
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = find_cik(symbol)
             submissions = edgar.get_submissions_payload(cik, as_of=as_of)
             rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, limit=1000)
             match = next((row for row in rows if row["accession_number"] == accession_number), None)

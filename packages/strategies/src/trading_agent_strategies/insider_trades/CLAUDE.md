@@ -3,7 +3,7 @@
 ## Architecture
 
 - A researcher (one run per changed stock with trades in its window; a changed stock with an empty window gets a note written by code) then one trader (two submits) over the Form 4 filings of `InsiderParams.watchlist`. `sleeptime="1D"` at 10:00, but `InsiderPipeline` acts only when a stock's filings changed.
-- `form4/` is pure except `source.py` (`Form4Source`, the only SEC I/O: `load(as_of, since)` once, `known(as_of)` cheap). The order desk is `common/trade_desk.py`'s `TradeDesk`, the run log `common/run_log.py`'s, as in congress_trades. `tools.py` also has no `from __future__ import annotations`. State: `data/insider_trades_state_<mode>.json`.
+- The Form 4 parser is `common/form4.py` (diamonds reads it too); `form4/` is pure except `source.py` (`Form4Source`, the only SEC I/O: `load(as_of, since)` once, `known(as_of)` cheap). The order desk is `common/trade_desk.py`'s `TradeDesk`, the run log `common/run_log.py`'s, as in congress_trades. `tools.py` also has no `from __future__ import annotations`. State: `data/insider_trades_state_<mode>.json`.
 
 ## Decisions
 
