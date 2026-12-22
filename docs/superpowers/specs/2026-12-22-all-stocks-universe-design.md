@@ -135,8 +135,8 @@ The default is "never", so every existing source and backtest behaves as before.
 
 - **Zero for a bankruptcy (call).** The last exchange price can be far too high: Silicon Valley Bank stopped at $106.04. Shares
   may still fetch a little over the counter, so zero is slightly pessimistic, which suits a test meant to reject.
-- **45% when unknown (call).** The 55% loss follows the delisting return academics commonly use for Nasdaq failures (Shumway
-  and Warther, 1999). It is quoted from memory: check the figure before coding it. One named constant.
+- **45% when unknown (call).** The 55% loss is the correction Shumway and Warther (Journal of Finance, 1999) estimate for missing
+  returns of Nasdaq stocks delisted for poor performance. One named constant.
 - If both a merger and a bankruptcy are found, the bankruptcy wins **(call)**.
 
 Broker behaviour:
