@@ -300,3 +300,30 @@ def test_month_universe_excludes_and_keeps_the_order() -> None:
 def test_month_universe_missing_month_is_fatal() -> None:
     with pytest.raises(FatalStrategyError, match="2024-03"):
         month_universe(_two_month_history(), date(2024, 3, 4), exclude=())
+
+
+def test_the_header_comes_first_then_the_months() -> None:
+    assert list(_history().to_json()) == [
+        "built",
+        "source",
+        "pool_date",
+        "top_n",
+        "min_market_cap",
+        "min_price",
+        "min_dollar_volume",
+        "lookback",
+        "pool_size",
+        "unanswered",
+        "bars_absent",
+        "months",
+    ]
+
+
+@pytest.mark.parametrize(("top_n", "source"), [(1200, "yahoo"), (0, "alpaca")])
+def test_a_file_saved_before_the_source_existed(top_n: int, source: str) -> None:
+    data = _history(top_n=top_n).to_json()
+    del data["source"], data["min_market_cap"]
+
+    old = UniverseHistory.from_json(data)
+
+    assert (old.source, old.min_market_cap) == (source, 0.0)

@@ -10,7 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol
+from typing import Protocol, cast
+
+import pandas as pd
 
 from trading_agent_framework.backtesting.data.yahoo import traded_series
 from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, UnusableBatch, fetch_usable_batch
@@ -34,12 +36,14 @@ class DailySeries:
         volumes: Adjusted volumes, same rows.
         traded_closes: The close as traded, same rows as `closes`; None when the source carries none.
         traded_volumes: The volume as traded, same rows; None when the source carries none.
+        last_session: Day of the last close.
     """
 
     closes: list[float]  # oldest first
     volumes: list[float]
     traded_closes: list[float] | None = None  # the close and volume as traded, same rows as `closes`; None when the source carries none
     traded_volumes: list[float] | None = None
+    last_session: date | None = None
 
 
 class DailyBars(Protocol):
@@ -68,6 +72,7 @@ def _series(bars: Bars, today: date) -> DailySeries | None:
         volumes=[float(value) for value in frame["volume"]],
         traded_closes=traded[0] if traded else None,
         traded_volumes=traded[1] if traded else None,
+        last_session=cast(pd.Timestamp, frame.index[-1]).date(),
     )
 
 

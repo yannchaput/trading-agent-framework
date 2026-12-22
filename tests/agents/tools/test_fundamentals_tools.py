@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.agents.tools.fundamentals import fundamentals_tools
@@ -18,6 +19,7 @@ class _FakeEdgarClient:
         self.submissions: dict[str, object] = {"filings": {"recent": {}}}
         self.filing_text = "<p>Annual report text</p>"
         self.raises: FundamentalsError | None = None
+        self.ciks: list[str] = []  # the company of every payload and document read
         self.freshness_args: list[tuple[str, object, object]] = []  # (endpoint, as_of, max_age_days) of every payload read
 
     def ticker_to_cik(self, symbol: str) -> str:
@@ -26,10 +28,12 @@ class _FakeEdgarClient:
         return _CIK
 
     def get_company_facts_payload(self, cik: str, *, as_of: object = None, max_age_days: object = _DEFAULT) -> dict[str, object]:
+        self.ciks.append(cik)
         self.freshness_args.append(("companyfacts", as_of, max_age_days))
         return self.company_facts
 
     def get_submissions_payload(self, cik: str, *, as_of: object = None, max_age_days: object = _DEFAULT) -> dict[str, object]:
+        self.ciks.append(cik)
         self.freshness_args.append(("submissions", as_of, max_age_days))
         return self.submissions
 
@@ -68,6 +72,20 @@ def test_get_company_facts_returns_symbol_cik_and_compact_facts() -> None:
     assert result["symbol"] == "AAPL"
     assert result["cik"] == _CIK
     assert "NetIncomeLoss" in result["facts"]
+
+
+def test_a_backtest_reads_the_company_that_used_the_ticker_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SEC's ticker list is today's: a delisted company is missing from it, or its ticker is another company's."""
+    client = _FakeEdgarClient()
+    client.raises = FundamentalsError("No SEC CIK found for ticker 'TWTR'")
+    strategy = _strategy()
+    monkeypatch.setattr(strategy.broker, "company_id", {"TWTR": "0001418091"}.get)
+    facts, income, balance, filings, document = fundamentals_tools(strategy, client=client)
+
+    results = [facts("TWTR"), income("TWTR"), balance("TWTR"), filings("TWTR"), document("TWTR", "a1")]
+
+    assert client.ciks == ["0001418091"] * 5
+    assert [result.get("error") for result in results] == [None] * 4 + ["unknown accession_number 'a1'"]
 
 
 def test_get_company_facts_returns_error_on_unknown_ticker() -> None:

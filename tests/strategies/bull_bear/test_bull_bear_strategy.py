@@ -16,8 +16,9 @@ from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
 from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals
 from trading_agent_strategies.bull_bear.parameters import BullBearParams
 from trading_agent_strategies.bull_bear.state import BullBearState, StateStore
+from trading_agent_strategies.common.all_stocks.build import AllStocks
+from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.pipeline import RunOutcome
-from trading_agent_strategies.common.universe_backtest_data import UniverseBacktestData
 from trading_agent_strategies.common.universe_history import UniverseHistory
 
 UNIVERSE = ["AAA", "BBB", "CCC", "SHV"]
@@ -332,15 +333,15 @@ def _history_of(*symbols: str) -> UniverseHistory:
     return UniverseHistory(built=date(2026, 11, 3), pool_date=date(2026, 10, 30), top_n=1200, min_price=5.0, min_dollar_volume=20_000_000.0, lookback=63, months=months)
 
 
-def test_run_backtesting_passes_the_class_window_the_daily_yahoo_source_and_the_preloads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_backtesting_passes_the_class_window_the_cached_prices_and_the_preloads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: _history_of("AAA", "BBB", "CCC", "SHV"))
+    monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(_history_of("AAA", "BBB", "CCC", "SHV"), [], tmp_path, {}))
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: captured.update(kwargs))
     strategy, _ = _strategy(tmp_path, mode=TradingMode.BACKTESTING)
 
     strategy.run_backtesting()
 
-    assert isinstance(captured["data_source"](BullBearStrategy.parameters["backtesting_start"], BullBearStrategy.parameters["backtesting_end"]), UniverseBacktestData)
+    assert isinstance(captured["data_source"](BullBearStrategy.parameters["backtesting_start"], BullBearStrategy.parameters["backtesting_end"]), AllStocksBacktestData)
     assert captured["timestep"] == "day"
     assert {asset.symbol for asset in captured["preload_assets"]} == {"AAA", "BBB", "CCC", "SHV", "SPY"}
 

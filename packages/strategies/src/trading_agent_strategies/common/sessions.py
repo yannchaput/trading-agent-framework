@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Mapping
 from datetime import date, time
 
 import pandas as pd
@@ -59,3 +60,17 @@ def completed_bars(df: pd.DataFrame, today: date) -> pd.DataFrame:
     there. In backtests the data gate already hides it and this is a no-op.
     """
     return df.loc[df.index < pd.Timestamp(today, tz=MARKET_TZ)]
+
+
+def stopped_trading(last_sessions: Mapping[str, date], held: Collection[str]) -> set[str]:
+    """The stocks a backtest must not rank: their last bar is older than the newest one, so they are halted or delisted.
+
+    Without this a delisted stock keeps its rank, and a place that nothing can be bought for, until the month's list drops
+    it. Backtests only: live, Yahoo can miss the last day of a stock that trades.
+
+    Args:
+        last_sessions: Day of the last completed bar of every stock.
+        held: Held stocks, never returned: the broker closes the delisted ones, so these are only halted.
+    """
+    newest = max(last_sessions.values(), default=None)
+    return {symbol for symbol, day in last_sessions.items() if day != newest and symbol not in held}

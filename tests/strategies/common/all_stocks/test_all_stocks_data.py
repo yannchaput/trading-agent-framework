@@ -100,6 +100,20 @@ def test_only_unknown_tickers_are_loaded(source: AllStocksBacktestData) -> None:
     assert source.inner.load_calls == [(SPY,)]
 
 
+def test_the_loaded_prices_no_longer_depend_on_the_cache(source: AllStocksBacktestData, tmp_path: Path) -> None:
+    """Another run can rebuild the cache meanwhile, on another adjustment base."""
+    source.load([BBBY], SESSIONS[0].open, SESSIONS[-1].close, "day")
+    for path in (tmp_path / "bars").iterdir():
+        path.unlink()
+
+    assert source.bars(BBBY, _close(date(2024, 1, 10)), 1, "day") is not None
+    assert source.bars(BBBY, _close(date(2024, 2, 7)), 1, "day") is not None
+
+
+def test_the_name_tells_which_universe(source: AllStocksBacktestData, tmp_path: Path) -> None:
+    assert source.name == f"alpaca_{tmp_path.name}"
+
+
 def test_minute_bars_of_a_listing_are_refused(source: AllStocksBacktestData) -> None:
     with pytest.raises(BacktestDataError, match="BBBY"):
         source.bars(BBBY, _close(date(2024, 1, 10)), 1, "minute")

@@ -22,11 +22,13 @@ def fundamentals_tools(
 ) -> list[Callable[..., dict[str, Any]]]:
     """SEC fundamentals tools bound to `strategy`, backed by one shared `SecEdgarClient`.
 
-    `cik_of` gives the company behind a ticker, raising `FundamentalsError` when unknown. By default it is the ticker's
-    owner today, which is the wrong company for a backtest when the ticker has changed hands since.
+    `cik_of` gives the company behind a ticker, raising `FundamentalsError` when unknown. By default it is the
+    one the broker knows, else the ticker's owner today, which is the wrong company when the ticker has changed hands since.
     """
     edgar = client if client is not None else default_client(strategy.project_root)
-    find_cik = cik_of if cik_of is not None else edgar.ticker_to_cik
+
+    def find_cik(symbol: str) -> str:
+        return cik_of(symbol) if cik_of is not None else strategy.broker.company_id(symbol) or edgar.ticker_to_cik(symbol)
 
     def _statement(symbol: str, build: Callable[..., dict[str, dict[str, Any]]]) -> dict[str, Any]:
         as_of = strategy.clock.now()

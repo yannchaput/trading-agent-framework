@@ -40,7 +40,8 @@ _END = datetime(2026, 10, 5, tzinfo=MARKET_TZ)
 _WINDOW_BASELINE_2Y_HI_TECH_FALL = (datetime(2025, 1, 6, tzinfo=MARKET_TZ), datetime(2026, 12, 4, tzinfo=MARKET_TZ))
 _LATEST_END = datetime(2026, 12, 4, tzinfo=MARKET_TZ)
 _STARTS = {
-    PredefinedWindow.DECADE: datetime(2016, 1, 1, tzinfo=MARKET_TZ),
+    # Alpaca's prices start in January 2016, and the momentum strategies need a year of them before the first day.
+    PredefinedWindow.DECADE: datetime(2017, 3, 1, tzinfo=MARKET_TZ),
     PredefinedWindow.SEMI_DECADE: datetime(2021, 9, 20, tzinfo=MARKET_TZ),
     PredefinedWindow.BI_YEAR: datetime(2024, 9, 2, tzinfo=MARKET_TZ),
     PredefinedWindow.YEAR: datetime(2025, 9, 29, tzinfo=MARKET_TZ),

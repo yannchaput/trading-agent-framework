@@ -21,6 +21,7 @@ from trading_agent_framework.backtesting.delistings import HALT_SESSIONS
 from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, build_bars_request, chunk_assets, parse_bars
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
+from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.listings import Candidate
 
@@ -30,7 +31,10 @@ RESTART_JUMP = 3.0  # after a halt, adjusted prices this many times higher are n
 
 def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
     """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`."""
-    return pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
+    frame = pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
+    if "traded_close" not in frame:
+        raise UniverseHistoryError(f"{key} was cached from Yahoo by an earlier version: move {cache_dir} away to download every price again")
+    return frame
 
 
 def split_lives(frame: pd.DataFrame, days: Sequence[date]) -> list[pd.DataFrame]:

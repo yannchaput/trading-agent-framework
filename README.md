@@ -363,11 +363,11 @@ News-driven trading through the framework's `search_news` tool (broker-agnostic 
 | **Model** | none |
 | **Agents** | none |
 | **Tools** | none |
-| **Asset universe** | backtest: the top 1,200 US stocks as they stood each month (point-in-time); paper/live: the `batch-universe` file; parking sleeve GLD, IEF, SHV |
+| **Asset universe** | backtest: the top 1,200 US stocks as they stood each month (point-in-time, delisted stocks included); paper/live: the `batch-universe` file; parking sleeve GLD, IEF, SHV |
 | **Agent frequency** | one tick a session at 12:00 ET; the rebalance runs on Tuesdays only |
 | **Trading modes** | backtest, paper, live |
 | **Benchmark** | SPY |
-| **Env file** | `env/.env.cross_momentum.<mode>`: `BROKER`, `ALPACA_API_*`, `ALPACA_DATA_*` in paper/live |
+| **Env file** | `env/.env.cross_momentum.<mode>`: `BROKER`, `ALPACA_API_*` in paper/live; `ALPACA_DATA_*`; `SEC_EDGAR_USER_AGENT` in backtests |
 
 Final Version of the **cross_momentum** strategy is `V5` drawn from `V2.3c` and `V2` flavors. This strategy keeps a good tradeoff between risk appetence and performance (Sortino, CAGR) and loss (DrawDown).
 
@@ -388,15 +388,21 @@ to analyze the parquet file.
 Run `uv run batch-universe` to retrieve an extended list of US shares and filter them based on market cap, vol, etc.
 The strategy will rely on those symbols as input.
 
-Backtests of `cross_momentum` and `bull_bear` do not use that file: they trade the top 1,200 as it stood on each month (ranked by traded dollar volume over the 63 sessions before the month, $10 and $20M screens, common stocks only, data before each month only). Run `uv run batch-universe --history --start YYYY-MM [--end YYYY-MM]` to build or extend that history by hand; a backtest also does it automatically as a pre-step, reusing `data/universe/us_stock_universe_history.json` and the bars cached in `cache/universe_history/`. The first build takes tens of minutes to over an hour, and a failing build stops the backtest with an error: Yahoo failing to answer for more than 1% of the candidates or of the pool symbols, or of the symbols the backtest preloads, is such a failure (a few are tolerated; their count is in the history file and in `settings.json` under `parameters.universe`). Stocks delisted inside the window are still missing from Yahoo, so a small survivorship bias remains. The other strategies' backtests still use the universe file.
+Backtests of `cross_momentum` and `bull_bear` do not use that file: they trade the top 1,200 as it stood on each month, **with the companies delisted since** (ranked by traded dollar volume over the 63 sessions before the month, $10 and $20M screens, common stocks only, data before each month only). A backtest builds or extends that history by itself before it starts, in `data/universe/us_stock_universe_history.json`, and reads its daily prices from `cache/universe_history/` without downloading them again. To build it by hand:
 
-`uv run batch-universe --all-stocks` saves every US common stock, without any size, price or volume limit, to `data/universe/us_stock_universe_all.json`. With history, it also includes the companies that were delisted since (found in SEC filings and Alpaca corporate actions), with Alpaca prices from 2016 on:
+```bash
+uv run --env-file env/.env.<strategy>.paper batch-universe --history --start YYYY-MM [--end YYYY-MM]
+```
+
+It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, also in the `backtesting` env files. The first build is long (about 16,000 stocks). Months start in March 2017, because Alpaca's prices start in January 2016 and the strategies need a year of them. A build that misses more than 1% of the stocks stops the backtest with an error; the counts are in the history file and in `settings.json` under `parameters.universe`. The other strategies' backtests still use the universe file.
+
+`uv run batch-universe --all-stocks` saves every US common stock, without any size, price or volume limit, to `data/universe/us_stock_universe_all.json`. Its history is built the same way as the one above, without the filters:
 
 ```bash
 uv run --env-file env/.env.<strategy>.paper batch-universe --all-stocks --history --start YYYY-MM [--end YYYY-MM]
 ```
 
-It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, and caches in `cache/universe_all_stocks/` and `cache/sec/`.
+It caches in `cache/universe_all_stocks/` and `cache/sec/`.
 
 ### 📈 `bill_ackman` — Bill Ackman portfolio (researcher, short seller, trader)
 

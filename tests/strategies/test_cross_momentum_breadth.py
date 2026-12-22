@@ -264,6 +264,9 @@ class FakeScoringStrategy:
         self._indicators = indicators
         self.errors: list[str] = []
 
+    def get_positions(self):
+        return []
+
     def _compute_indicators_for_ticker(self, ticker):
         return self._indicators[ticker]
 

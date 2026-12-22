@@ -1,9 +1,8 @@
 """The point-in-time stock universe: for each month, the top-N US stocks ranked only on data dated before that month's first session.
 
-cross_momentum and bull_bear backtest on a universe file built today, which holds today's winners and so leaks
-the future into every past date. A `UniverseHistory` instead carries one list per month, each ranked on the
-dollar volume stocks actually traded at (`traded_close * traded_volume`, split-unadjusted, from
-`parse_yahoo_frame`) over the `lookback` sessions before the month began. `monthly_lists` is the pure ranking;
+A universe file built today holds today's winners, so a backtest on it would leak the future into every past date. A
+`UniverseHistory` instead carries one list per month, each ranked on the dollar volume stocks actually traded at
+(`traded_close * traded_volume`, split-unadjusted) over the `lookback` sessions before the month began. `monthly_lists` is the pure ranking;
 the history file is its saved result. No I/O beyond `save` and `load`.
 """
 
@@ -28,9 +27,12 @@ if TYPE_CHECKING:
 
 
 # A symbol's last bar before a month must fall within this many sessions before the month's first session, else it
-# is no longer trading (acquired, delisted, a long halt or data hole) and its average is stale. 10 tolerates a Yahoo
+# is no longer trading (acquired, delisted, a long halt or data hole) and its average is stale. 10 tolerates a data
 # gap or a short halt.
 _MAX_STALE_SESSIONS = HALT_SESSIONS
+
+YAHOO_SOURCE = "yahoo"
+ALPACA_SOURCE = "alpaca"
 
 
 def _month_key(day: date) -> str:
@@ -54,11 +56,12 @@ class UniverseHistory:
     `months` maps "YYYY-MM" to that month's
     symbols, best first.
 
-    `pool_date`, `pool_size`, `unanswered` and `bars_absent` describe the candidate pool of the LATEST build, which
-    also ranked every month of an earlier build that this one extended: an extension keeps the older months as they
-    were saved. `pool_size` is the number of pool symbols; `unanswered` the candidates whose common-stock check got
-    no answer from Yahoo (left out of the pool); `bars_absent` the pool symbols Yahoo had no bars for, even after the
-    retry pass (left out of every month). Files saved before these fields existed load with their defaults (0, empty).
+    `source` says where the prices come from, and `min_market_cap` is 0 for a history: past market caps are unknown.
+
+    `pool_date`, `pool_size`, `unanswered` and `bars_absent` describe the candidate pool, one for every month.
+    `pool_size` is the number of pool symbols; `unanswered` the candidates whose common-stock check got no answer from
+    Yahoo (left out of the pool); `bars_absent` the pool symbols without bars (left out of every month). Files saved
+    before these fields existed load with their defaults (0, empty).
     """
 
     built: date
@@ -71,6 +74,8 @@ class UniverseHistory:
     pool_size: int = 0
     unanswered: tuple[str, ...] = ()
     bars_absent: tuple[str, ...] = ()
+    source: str = ALPACA_SOURCE
+    min_market_cap: float = 0.0
 
     def on(self, day: date) -> list[str]:
         """The list of `day`'s month. Never falls back to another month: a missing month is an error."""
@@ -93,24 +98,25 @@ class UniverseHistory:
             symbols.update(self.months[key])
         return sorted(symbols)
 
-    def to_json(self) -> dict[str, Any]:
-        """Serialise the history.
-
-        Returns:
-            A JSON-ready mapping with the build parameters, counts and each month's symbols.
-        """
+    def header(self) -> dict[str, Any]:
+        """The build parameters and counts, JSON-ready: what a live universe file and a history file both start with."""
         return {
             "built": self.built.isoformat(),
+            "source": self.source,
             "pool_date": self.pool_date.isoformat(),
             "top_n": self.top_n,
+            "min_market_cap": self.min_market_cap,
             "min_price": self.min_price,
             "min_dollar_volume": self.min_dollar_volume,
             "lookback": self.lookback,
             "pool_size": self.pool_size,
             "unanswered": list(self.unanswered),
             "bars_absent": list(self.bars_absent),
-            "months": {key: list(symbols) for key, symbols in self.months.items()},
         }
+
+    def to_json(self) -> dict[str, Any]:
+        """Serialise the history: its header, then each month's symbols."""
+        return {**self.header(), "months": {key: list(symbols) for key, symbols in self.months.items()}}
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> UniverseHistory:
@@ -133,6 +139,9 @@ class UniverseHistory:
             pool_size=int(data.get("pool_size", 0)),
             unanswered=tuple(data.get("unanswered", ())),
             bars_absent=tuple(data.get("bars_absent", ())),
+            # Before `source` was saved, the top 1,200 came from Yahoo and the list without a limit (0) from Alpaca.
+            source=data.get("source", YAHOO_SOURCE if data["top_n"] else ALPACA_SOURCE),
+            min_market_cap=float(data.get("min_market_cap", 0.0)),
         )
 
     def save(self, path: Path) -> None:
@@ -188,7 +197,7 @@ def monthly_lists(
 ) -> dict[str, tuple[str, ...]]:
     """For each "YYYY-MM" in `months`, the top-`top_n` symbols ranked on data dated before that month's first session.
 
-    `frames` are `parse_yahoo_frame` outputs (a row belongs to the session of its index date). A symbol is eligible
+    `frames` have `traded_close` and `traded_volume` columns (a row belongs to the session of its index date). A symbol is eligible
     for a month when it has at least `lookback` rows before the month's first session and its last such row is dated
     within the `_MAX_STALE_SESSIONS` sessions immediately before that session (a stock that stopped trading is not
     ranked on its old volume); its average is the mean of

@@ -23,6 +23,7 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import DAILY_WARMUP_FLOOR, Strategy
 from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
+from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy, agent_cross_momentum
@@ -52,8 +53,8 @@ def _broker(name: str) -> FakeBroker:
 def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strategy:
     mode = TradingMode.BACKTESTING
     if name in ("bull_bear", "cross_momentum"):
-        monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: HISTORY)
-        monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: HISTORY)
+        monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
+        monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),
         "bull_bear": lambda: BullBearStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, bars_source=object(), sector_of=lambda s: "Tech", fundamentals_of=lambda s, d: {}),
@@ -77,7 +78,7 @@ EXPECTED: dict[str, tuple[tuple[datetime, datetime], int, str]] = {
     "bill_ackman": (YEAR, 260, "day"),
     "bull_bear": (backtest_window(PredefinedWindow.BI_YEAR_LATEST), 300, "day"),
     "congress_trades": (YEAR, 10, "day"),
-    "cross_momentum": ((et(2016, 1, 1), et(2026, 10, 5)), 300, "day"),
+    "cross_momentum": ((et(2017, 3, 1), et(2026, 10, 5)), 300, "day"),
     "earnings_drift": (YEAR, 283, "day"),
     "insider_trades": (YEAR, 10, "day"),
     "news_builtin": (YEAR, 10, "minute"),

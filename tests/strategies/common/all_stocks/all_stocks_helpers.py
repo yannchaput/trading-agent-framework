@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 
 import alpaca.data.models as alpaca_data_models
 import pandas as pd
@@ -13,6 +14,9 @@ from alpaca.data.requests import StockBarsRequest
 from tests.fakes import ET, bar_payload, make_session
 
 from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_strategies.common.all_stocks.build import TOP_STOCKS, AllStocks
+from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 
 def weekdays(start: date, end: date) -> list[date]:
@@ -87,3 +91,17 @@ class FakeBarsClient:
     def requested(self) -> list[tuple[list[str], str | None]]:
         """The symbols and `asof` of each adjusted-price request."""
         return [(list(request.symbol_or_symbols), request.asof) for request in self.requests if request.adjustment is Adjustment.ALL]
+
+
+def cached_universe(cache_dir: Path, history: UniverseHistory, first: date, last: date, *, ended: Mapping[str, date] | None = None) -> AllStocks:
+    """A built universe with its price files: every stock of `history` and the funds, rising unevenly, from `first` to `last` or its `ended` day."""
+    ended = ended or {}
+    (cache_dir / "bars").mkdir(parents=True)
+    listings = []
+    for ticker in sorted({*TOP_STOCKS.funds, *(symbol for symbols in history.months.values() for symbol in symbols)}):
+        end = ended.get(ticker, last)
+        index = pd.DatetimeIndex([session.close for session in market_sessions(weekdays(first, end))], name="timestamp")
+        price = pd.Series([100.0 + day / 10 + day % 3 for day in range(len(index))], index=index)
+        pd.DataFrame({**dict.fromkeys(["open", "high", "low", "close", "traded_close"], price), "volume": 1e7, "traded_volume": 1e7}).to_parquet(cache_dir / "bars" / f"{ticker}.parquet")
+        listings.append(Listing(ticker, ticker, ticker, None, ticker, first, end))
+    return AllStocks(history, listings, cache_dir, {"live": len(listings) - len(ended), "dead": len(ended)})

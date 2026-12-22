@@ -17,26 +17,10 @@ Filters:
   - Average daily dollar volume > $20M
   - Top 1200 by market cap
 
-Output: JSON file with date, source metadata, and sorted symbol list.
+Output: JSON file with the same header as the history file, then the symbols, largest first.
 
-History mode (`--history`): the point-in-time universe of strategies/common/universe_history.py, one top-1200 list
-per month ranked only on data dated before that month, for backtests (`ensure_universe_history`). Its Yahoo bars
-are cached in `cache/universe_history/` (git-ignored), laid out as:
-  - `pool.json`: the candidate pool and its date, reused while it is dated in or after the last month needed;
-  - `bars/<SYMBOL>.parquet`: one symbol's raw `auto_adjust=False, actions=True` download (SPY included, for the
-    market calendar);
-  - `bars/index.json`: per symbol, the window [start, end] its file was downloaded over.
-One file per symbol (not per batch) so a changed pool, or a rerun after a crash, downloads only the symbols not
-yet cached. A symbol is cached for a request when its window covers it; a larger window (earlier start, later
-end) downloads that symbol again over the whole new window instead of appending, because Yahoo restates `Close`
-for every split up to the download date and a spliced frame would mix two adjustment bases. An index entry whose
-file is gone counts as not cached, and a batch's entries are dropped from the index before its files are replaced
-(written to a temp file, then renamed), so a crash can never leave an entry claiming a window its file lacks.
-yfinance reports a rate limit as missing data, not an error: an all-empty batch is retried, symbols still without
-data are asked for once more after a pause, and the build stops (nothing saved) when more than 1% of the pool
-remain without data. Symbols without data are not cached. The history file records the pool size, the candidates
-whose common-stock check got no answer and the pool symbols still without bars. A build holds an exclusive lock
-(`<cache>/.lock`), so two backtests starting at once build once: the second waits, then finds the first one's history.
+History mode (`--history`): the point-in-time universe, one list per month with the stocks delisted since, for backtests.
+It is built by `all_stocks/build.py`; this module supplies the pool of today's stocks and the files of the cache.
 
 Usage:
   uv run batch-universe
@@ -53,11 +37,10 @@ import logging
 import sys
 import threading
 import time
-from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
@@ -68,27 +51,15 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from yfinance.exceptions import YFRateLimitError
 
-from trading_agent_framework.backtesting.data.yahoo import (
-    CALENDAR_SYMBOL,
-    DownloadFn,
-    extract_ticker_frame,
-    parse_yahoo_frame,
-    yfinance_download,
-)
 from trading_agent_framework.config import find_project_root
 from trading_agent_framework.utils.errors import UniverseHistoryError
-from trading_agent_strategies.common.universe_history import UniverseHistory, _month_keys, monthly_lists
-from trading_agent_strategies.common.universe_params import MIN_DOLLAR_VOLUME, MIN_MARKET_CAP, MIN_PRICE
+from trading_agent_strategies.common.universe_history import UniverseHistory
+from trading_agent_strategies.common.universe_params import LOOKBACK, MIN_DOLLAR_VOLUME, MIN_MARKET_CAP, MIN_PRICE, TOP_N
 
 
 def default_output_dir() -> Path:
     """Directory of the universe files: `<project root>/data/universe`, the root found from the working directory when called."""
     return find_project_root() / "data" / "universe"
-
-
-def default_cache_dir() -> Path:
-    """Directory of the universe-history Yahoo cache: `<project root>/cache/universe_history`."""
-    return find_project_root() / "cache" / "universe_history"
 
 
 logger = logging.getLogger(__name__)
@@ -486,7 +457,7 @@ def _screen_single_ticker(ticker: str) -> tuple[dict | None, str]:
     return row, ""
 
 
-def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
+def screen_tickers(tickers: list[str], max_workers: int = 3) -> tuple[list[dict], dict[str, list[str]]]:
     """Screen a list of tickers using yfinance in parallel.
 
     Prints how many passed and how many were rejected, with the rejections split by reason: most of a run's
@@ -498,11 +469,11 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
         max_workers: Number of parallel threads for yfinance calls.
 
     Returns:
-        List of dicts for tickers that passed all filters.
+        A dict per ticker that passed all filters, and the rejected tickers by reason.
     """
     passed: list[dict] = []
     total = len(tickers)
-    rejections: Counter[str] = Counter()
+    rejected: dict[str, list[str]] = {}
 
     # [progress.description] = style
     # {task.description} = dynamic text
@@ -523,16 +494,16 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
                 if result is not None:
                     passed.append(result)
                 else:
-                    rejections[reason] += 1
-                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {rejections.total()} rejected")
+                    rejected.setdefault(reason, []).append(futures[future])
+                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {sum(map(len, rejected.values()))} rejected")
 
-    split = ", ".join(f"{count} {reason}" for reason, count in rejections.most_common())
-    console.print(f"[bold green]Screening complete: {len(passed)} passed, {rejections.total()} rejected[/bold green]" + (f" ({split})" if split else ""))
-    return passed
+    split = ", ".join(f"{len(names)} {reason}" for reason, names in sorted(rejected.items(), key=lambda item: len(item[1]), reverse=True))
+    console.print(f"[bold green]Screening complete: {len(passed)} passed, {total - len(passed)} rejected[/bold green]" + (f" ({split})" if split else ""))
+    return passed, rejected
 
 
 # ── History pool ────────────────────────────────────────────────────────────
-# The candidate symbols for the point-in-time universe history (strategies/common/universe_history.py). Same
+# The candidate symbols for the point-in-time universe history. Same
 # sources as the live batch, but no market-cap or price pre-filter (a stock that is large in 2024 may have been
 # small, or cheap, years before; the history ranks on traded dollar volume instead) and no tolerance for a failing
 # source (a silently smaller pool would bias every month of the history).
@@ -719,22 +690,9 @@ def build_history_pool(
     return HistoryPool(pool, unanswered)
 
 
-# ── History build ───────────────────────────────────────────────────────────
-# `ensure_universe_history`: the backtest pre-step. Cache layout: see the module docstring.
-
-_HISTORY_TOP_N = 1200
-_HISTORY_LOOKBACK = 63
-HISTORY_BATCH_SIZE = 100  # symbols per Yahoo download
-# The bars start this many calendar days before the first needed month: 63 sessions are about 90 calendar days.
-_HISTORY_WARMUP_DAYS = 120
-_DOWNLOAD_ATTEMPTS = 3
-_DOWNLOAD_RETRY_BACKOFF = 2.0  # seconds, doubled per attempt, on a non-rate-limit error
-_HISTORY_FILE = "us_stock_universe_history.json"
-
-
-def _same_parameters(history: UniverseHistory) -> bool:
-    """True when `history` was built with the parameters this build would use (else its months are not comparable)."""
-    return history.top_n == _HISTORY_TOP_N and history.lookback == _HISTORY_LOOKBACK and history.min_price == float(MIN_PRICE) and history.min_dollar_volume == float(MIN_DOLLAR_VOLUME)
+# ── Universe cache ──────────────────────────────────────────────────────────
+# What the point-in-time builds (`all_stocks/`) keep on disk: `pool.json` (today's stocks and their date) and `bars/`, one price
+# file per stock with `index.json`, the window each was downloaded over.
 
 
 def _load_pool(cache_dir: Path) -> tuple[date, HistoryPool] | None:
@@ -750,11 +708,11 @@ def _save_pool(cache_dir: Path, pool_date: date, pool: HistoryPool) -> None:
     (cache_dir / "pool.json").write_text(json.dumps({"date": pool_date.isoformat(), "symbols": pool.symbols, "unanswered": pool.unanswered}))
 
 
-def _resolve_pool(cache_dir: Path, last_month_start: date, today: date, pool: Callable[[], HistoryPool] | None) -> tuple[date, HistoryPool]:
-    """The saved pool when it is dated in or after the last month needed; else a fresh one, saved."""
+def _resolve_pool(cache_dir: Path, today: date, pool: Callable[[], HistoryPool] | None) -> tuple[date, HistoryPool]:
+    """The saved pool when it is dated this month; else a fresh one, saved."""
     try:
         saved = _load_pool(cache_dir)
-        if saved is not None and saved[0] >= last_month_start:
+        if saved is not None and saved[0] >= today.replace(day=1):
             console.print(f"  Reusing the saved pool of {len(saved[1].symbols)} symbols (dated {saved[0]})")
             return saved
         fresh = build_history_pool() if pool is None else pool()
@@ -767,50 +725,6 @@ def _resolve_pool(cache_dir: Path, last_month_start: date, today: date, pool: Ca
         raise UniverseHistoryError("the history pool is empty")
     _save_pool(cache_dir, today, resolved)
     return today, resolved
-
-
-def download_batch(download: DownloadFn, symbols: list[str], start: date, end: date, *, empty_is_failure: bool) -> pd.DataFrame:
-    """One batched Yahoo download, through the live batch's rate-limit gate, retried.
-
-    `end` is inclusive here; Yahoo's is exclusive, so the call passes the day after. yfinance swallows a rate limit or
-    a per-ticker failure into an empty frame instead of raising, so with `empty_is_failure` a batch that came back
-    with no data at all counts as a failed attempt (retried with a backoff); when the last attempt is still empty
-    the empty frame is returned, and the caller treats its symbols as absent. An exception on every attempt raises
-    `UniverseHistoryError`.
-    """
-    gate = rate_limit_gate
-    failure: Exception | None = None
-    for attempt in range(_DOWNLOAD_ATTEMPTS):
-        gate.wait()
-        last = attempt == _DOWNLOAD_ATTEMPTS - 1
-        try:
-            time.sleep(_INTER_REQUEST_DELAY)
-            raw = download(
-                symbols,
-                start=start.isoformat(),
-                end=(end + timedelta(days=1)).isoformat(),
-                auto_adjust=False,
-                actions=True,
-                progress=False,
-                group_by="ticker",
-            )
-        except Exception as exc:
-            failure = exc
-            logger.warning("Yahoo download of %d symbols (from %s) failed, attempt %d: %s", len(symbols), symbols[0], attempt + 1, exc)
-            if is_rate_limit_error(exc):
-                gate.on_rate_limited()  # the next gate.wait() sleeps the shared cooldown
-            elif not last:
-                time.sleep(_DOWNLOAD_RETRY_BACKOFF * 2**attempt)
-            continue
-        if empty_is_failure and raw.dropna(how="all").empty:
-            logger.warning("Yahoo returned no data for any of %d symbols (from %s), attempt %d", len(symbols), symbols[0], attempt + 1)
-            if last:
-                return raw  # still empty on the last attempt: the symbols are absent
-            time.sleep(_DOWNLOAD_RETRY_BACKOFF * 2**attempt)
-            continue
-        gate.on_success()
-        return raw
-    raise UniverseHistoryError(f"the Yahoo download of {len(symbols)} symbols (from {symbols[0]}) failed after {_DOWNLOAD_ATTEMPTS} attempts: {failure}") from failure
 
 
 def _load_bars_index(bars_dir: Path) -> dict[str, tuple[date, date]]:
@@ -862,69 +776,6 @@ def _store_batch(bars_dir: Path, index: dict[str, tuple[date, date]], frames: di
     return [key for key, frame in frames.items() if frame.empty]
 
 
-def _download_symbols(
-    todo: list[str],
-    window_start: date,
-    download_end: date,
-    bars_dir: Path,
-    index: dict[str, tuple[date, date]],
-    download: DownloadFn,
-    *,
-    empty_is_failure: bool,
-) -> list[str]:
-    """Download `todo` in batches over [window_start, download_end] into the cache; returns the symbols with no data."""
-    absent: list[str] = []
-    for offset in range(0, len(todo), HISTORY_BATCH_SIZE):
-        batch_symbols = todo[offset : offset + HISTORY_BATCH_SIZE]
-        raw = download_batch(download, batch_symbols, window_start, download_end, empty_is_failure=empty_is_failure)
-        frames = {symbol: extract_ticker_frame(raw, symbol) for symbol in batch_symbols}
-        absent += _store_batch(bars_dir, index, {symbol: frame if frame.empty else frame.dropna(how="all") for symbol, frame in frames.items()}, (window_start, download_end))
-        console.print(f"  Downloaded {min(offset + HISTORY_BATCH_SIZE, len(todo))}/{len(todo)}")
-    return absent
-
-
-def _ensure_bars(
-    symbols: list[str],
-    window_start: date,
-    window_end: date,
-    download_end: date,
-    cache_dir: Path,
-    download: DownloadFn,
-) -> list[str]:
-    """Make every symbol's raw bars cached over [window_start, window_end]; returns the symbols Yahoo has no data for.
-
-    A symbol already cached over a window covering the request, with its file present, is skipped; the rest are
-    downloaded in batches over [window_start, download_end] (`download_end` is today, so the split data covers every
-    split since the window). A first pass counts an all-empty batch as a failed attempt; every symbol still without
-    data is then requested once more after a pause through the shared rate-limit gate, because yfinance reports a
-    rate limit as missing data. The index is saved after each batch, so a crash keeps the batches already paid for.
-    """
-    bars_dir = cache_dir / "bars"
-    bars_dir.mkdir(parents=True, exist_ok=True)
-    index = _load_bars_index(bars_dir)
-    todo = [symbol for symbol in symbols if not _is_cached(bars_dir, index, symbol, window_start, window_end)]
-    console.print(f"  Bars: {len(symbols) - len(todo)} symbols cached, {len(todo)} to download")
-    absent = _download_symbols(todo, window_start, download_end, bars_dir, index, download, empty_is_failure=True)
-    if absent:
-        console.print(f"  {len(absent)} symbol(s) without data: asking for them once more after a pause")
-        gate = rate_limit_gate
-        gate.on_rate_limited()
-        gate.wait()
-        absent = _download_symbols(absent, window_start, download_end, bars_dir, index, download, empty_is_failure=False)
-    return sorted(absent)
-
-
-def _load_traded_frames(symbols: list[str], bars_dir: Path) -> dict[str, pd.DataFrame]:
-    """Each symbol's `traded_close` and `traded_volume` (the only columns the ranking reads); a missing file is an error."""
-    frames: dict[str, pd.DataFrame] = {}
-    for symbol in symbols:
-        path = bars_dir / f"{symbol}.parquet"
-        if not path.exists():
-            raise UniverseHistoryError(f"the cached bars of {symbol} are missing: {path}")
-        frames[symbol] = parse_yahoo_frame(pd.read_parquet(path)).loc[:, ["traded_close", "traded_volume"]]
-    return frames
-
-
 @contextmanager
 def _build_lock(cache_dir: Path) -> Generator[None]:
     """An exclusive `flock` on `<cache_dir>/.lock`, held for the block: two processes building at once would share the cache's temp files and each save its own bars index over the other's files.
@@ -950,140 +801,34 @@ def _build_lock(cache_dir: Path) -> Generator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _load_usable(path: Path) -> UniverseHistory | None:
-    """The history saved at `path` when it was built with the current parameters, else None."""
-    try:
-        saved = UniverseHistory.load(path)
-    except Exception as exc:
-        raise UniverseHistoryError(f"the universe history at {path} is unreadable: {exc}") from exc
-    return saved if saved is not None and _same_parameters(saved) else None
-
-
-def ensure_universe_history(
-    start: date,
-    end: date,
-    *,
-    path: Path | None = None,
-    cache_dir: Path | None = None,
-    today: Callable[[], date] = date.today,
-    download: DownloadFn | None = None,
-    pool: Callable[[], HistoryPool] | None = None,
-) -> UniverseHistory:
-    """The point-in-time universe history covering every month from `start`'s to `end`'s, built or extended if needed.
-
-    A history file at `path` that covers the window (and was built with the current parameters) is returned as is,
-    with no download. Otherwise the missing months are computed from the pool's Yahoo daily bars (cached in
-    `cache_dir`) plus SPY's sessions, merged with the months already saved, and saved. The build holds an exclusive
-    lock on `cache_dir` and re-reads the history once it has it, so a second process starting at the same time waits and
-    then returns the first one's result without downloading. `download` (default `yfinance.download`) and `pool`
-    (default `build_history_pool`) are injectable for tests. Every failure raises
-    `UniverseHistoryError`: the pool, a download, a month with no session or no symbol, missing SPY sessions.
-    `path` and `cache_dir` default to `default_output_dir() / _HISTORY_FILE` and `default_cache_dir()`, found when called.
-    """
-    path = path or default_output_dir() / _HISTORY_FILE
-    cache_dir = cache_dir or default_cache_dir()
-    existing = _load_usable(path)
-    if existing is not None and existing.covers(start, end):
-        return existing
-    with _build_lock(cache_dir):
-        existing = _load_usable(path)  # another process may have finished while this one waited
-        if existing is not None and existing.covers(start, end):
-            return existing
-        return _build_history(start, end, existing, path, cache_dir, today, download, pool)
-
-
-def _build_history(
-    start: date,
-    end: date,
-    existing: UniverseHistory | None,
-    path: Path,
-    cache_dir: Path,
-    today: Callable[[], date],
-    download: DownloadFn | None,
-    pool: Callable[[], HistoryPool] | None,
-) -> UniverseHistory:
-    """The build path of `ensure_universe_history`, run under the cache lock: compute the missing months and save."""
-    needed = _month_keys(start, end)
-    missing = [month for month in needed if existing is None or month not in existing.months]
-    console.print(f"[bold]Building the universe history for {', '.join(missing)}[/bold]")
-    first_missing = date.fromisoformat(f"{missing[0]}-01")
-    last_month_start = date(end.year, end.month, 1)
-    now = today()
-    window_start = first_missing - timedelta(days=_HISTORY_WARMUP_DAYS)
-    window_end = min(end, now)  # nothing later than today exists to cache
-
-    pool_date, history_pool = _resolve_pool(cache_dir, last_month_start, now, pool)
-    symbols = history_pool.symbols
-    try:
-        fetch = download if download is not None else yfinance_download()
-    except ImportError as exc:
-        raise UniverseHistoryError("yfinance is required to build the universe history") from exc
-    try:
-        absent = _ensure_bars([*symbols, CALENDAR_SYMBOL] if CALENDAR_SYMBOL not in symbols else symbols, window_start, window_end, now, cache_dir, fetch)
-        if CALENDAR_SYMBOL in absent:
-            raise UniverseHistoryError(f"Yahoo has no {CALENDAR_SYMBOL} bars: the market calendar for the universe history is missing")
-        spy = parse_yahoo_frame(pd.read_parquet(cache_dir / "bars" / f"{CALENDAR_SYMBOL}.parquet"))
-        sessions = [ts.date() for ts in spy.index]
-        pool_absent = [symbol for symbol in absent if symbol != CALENDAR_SYMBOL]
-        if len(pool_absent) > MAX_ABSENT_FRACTION * len(symbols):
-            raise UniverseHistoryError(
-                f"Yahoo has no data for {len(pool_absent)} of {len(symbols)} pool symbols, above the {MAX_ABSENT_FRACTION:.0%} limit: "
-                f"Yahoo is failing, no history saved (e.g. {', '.join(pool_absent[:20])})"
-            )
-        frames = _load_traded_frames([symbol for symbol in symbols if symbol != CALENDAR_SYMBOL and symbol not in pool_absent], cache_dir / "bars")
-    except UniverseHistoryError:
-        raise
-    except Exception as exc:
-        raise UniverseHistoryError(f"the universe history bars failed: {exc}") from exc
-    if pool_absent:
-        logger.warning("Yahoo has no data for %d pool symbols: %s", len(pool_absent), ", ".join(pool_absent))
-        console.print(f"  [yellow]{len(pool_absent)} symbol(s) with no Yahoo data[/yellow] left out of the history")
-
-    computed = monthly_lists(
-        frames,
-        sessions,
-        missing,
-        min_price=float(MIN_PRICE),
-        min_dollar_volume=float(MIN_DOLLAR_VOLUME),
-        top_n=_HISTORY_TOP_N,
-        lookback=_HISTORY_LOOKBACK,
-    )
-    for month, listed in computed.items():
-        if not listed:
-            raise UniverseHistoryError(f"the universe of {month} is empty: no symbol passes the price and dollar-volume screens")
-
-    history = UniverseHistory(
-        built=now,
-        pool_date=pool_date,
-        top_n=_HISTORY_TOP_N,
-        min_price=float(MIN_PRICE),
-        min_dollar_volume=float(MIN_DOLLAR_VOLUME),
-        lookback=_HISTORY_LOOKBACK,
-        months=dict(sorted({**(existing.months if existing is not None else {}), **computed}.items())),
-        pool_size=len(symbols),
-        unanswered=tuple(sorted(history_pool.unanswered)),
-        bars_absent=tuple(sorted(pool_absent)),
-    )
-    history.save(path)
-    return history
-
-
 # ── Output ──────────────────────────────────────────────────────────────────
 
 
-def build_universe_json(results: list[dict], source: str) -> dict:
-    """Sort results by market cap descending, take top 1200, build output dict."""
-    results.sort(key=lambda x: x["market_cap"], reverse=True)
+def build_universe_json(results: list[dict], rejected: Mapping[str, list[str]], source: str) -> dict:
+    """The live universe file: the header of a history file, then the `TOP_N` largest stocks that passed, largest first.
 
-    top = results[:_HISTORY_TOP_N]
-
-    return {
-        "date": date.today().isoformat(),
-        "source": source,
-        "total_screened": len(results),
-        "total_passed": len(top),
-        "symbols": [r["symbol"] for r in top],
-    }
+    Args:
+        results: Rows of the stocks that passed the screen.
+        rejected: The other stocks, by reason, from `screen_tickers`.
+        source: Where the candidates come from.
+    """
+    today = date.today()
+    header = UniverseHistory(
+        built=today,
+        pool_date=today,
+        top_n=TOP_N,
+        min_price=float(MIN_PRICE),
+        min_dollar_volume=float(MIN_DOLLAR_VOLUME),
+        lookback=LOOKBACK,  # Yahoo's average volume covers three months
+        months={},
+        pool_size=len(results) + sum(len(tickers) for tickers in rejected.values()),
+        unanswered=tuple(sorted(rejected.get("fetch failed", ()))),
+        bars_absent=tuple(sorted(rejected.get("no volume", ()))),
+        source=source,
+        min_market_cap=float(MIN_MARKET_CAP),
+    ).header()
+    largest = sorted(results, key=lambda row: row["market_cap"], reverse=True)[:TOP_N]
+    return {**header, "symbols": [row["symbol"] for row in largest]}
 
 
 def save_universe(data: dict, output_dir: Path) -> Path:
@@ -1101,7 +846,7 @@ def save_universe(data: dict, output_dir: Path) -> Path:
     latest_path.write_text(content)
     console.print(f"[green]Saved: {latest_path}[/green]")
 
-    dated_path = output_dir / f"us_stock_universe_{data['date']}.json"
+    dated_path = output_dir / f"us_stock_universe_{data['built']}.json"
     dated_path.write_text(content)
     console.print(f"[green]Saved: {dated_path}[/green]")
 
@@ -1119,35 +864,33 @@ def _parse_month(text: str) -> date:
         raise argparse.ArgumentTypeError(f"{text!r} is not a month: expected YYYY-MM") from None
 
 
-def _main_history(start: date, end: date, output_dir: Path) -> None:
-    """The `--history` CLI: ensure the point-in-time history covers [start, end] and print the months and sizes."""
+def _main_history(start: date, end: date, output_dir: Path, *, all_stocks: bool) -> None:
+    """The `--history` CLI: the monthly lists from `start` to `end`, of every stock or of the ones cross_momentum and bull_bear backtest on."""
+    from trading_agent_strategies.common.all_stocks import build  # it imports this module
+
+    ensure = build.ensure_all_stocks if all_stocks else build.ensure_universe_history
     try:
-        history = ensure_universe_history(start, end, path=output_dir / _HISTORY_FILE)
+        built = ensure(start, end, output_dir=output_dir)
     except UniverseHistoryError as exc:
         console.print(f"[red]ERROR: {exc}[/red]")
         sys.exit(1)
-    console.print(f"\n[bold green]Universe history: {len(history.months)} months (pool dated {history.pool_date}, built {history.built})[/bold green]")
+    history = built.history
+    console.print(f"\n[bold green]Universe history: {len(history.months)} months (pool dated {history.pool_date}, built {history.built}), {built.counts}[/bold green]")
     for month, symbols in history.months.items():
         console.print(f"  {month}: {len(symbols)} symbols")
 
 
-def _main_all_stocks(start: date | None, end: date, output_dir: Path) -> None:
-    """The `--all-stocks` CLI: the monthly lists from `start` to `end`, or today's list when `start` is None."""
+def _main_all_stocks(output_dir: Path) -> None:
+    """The `--all-stocks` CLI: today's list."""
     from trading_agent_strategies.common.all_stocks import build  # it imports this module
 
     try:
-        if start is None:
-            pool = build_history_pool()
-            path = build.save_live_list(pool.symbols, output_dir, date.today())
-            console.print(f"[green]Saved {len(pool.symbols)} symbols: {path}[/green]")
-            return
-        built = build.ensure_all_stocks(start, end, output_dir=output_dir)
+        symbols = build_history_pool().symbols
     except UniverseHistoryError as exc:
         console.print(f"[red]ERROR: {exc}[/red]")
         sys.exit(1)
-    console.print(f"\n[bold green]All-stocks universe: {len(built.history.months)} months, {built.counts}[/bold green]")
-    for month, symbols in built.history.months.items():
-        console.print(f"  {month}: {len(symbols)} symbols")
+    path = build.save_live_list(symbols, output_dir, date.today())
+    console.print(f"[green]Saved {len(symbols)} symbols: {path}[/green]")
 
 
 def main():
@@ -1177,11 +920,11 @@ def main():
         parser.error("--history needs --start YYYY-MM")
     if args.history and end < args.start:
         parser.error("--end is before --start")
-    if args.all_stocks:
-        _main_all_stocks(args.start if args.history else None, end, Path(args.output_dir))
-        return
     if args.history:
-        _main_history(args.start, end, Path(args.output_dir))
+        _main_history(args.start, end, Path(args.output_dir), all_stocks=args.all_stocks)
+        return
+    if args.all_stocks:
+        _main_all_stocks(Path(args.output_dir))
         return
 
     console.print("[bold cyan]══════════════════════════════════════════[/bold cyan]")
@@ -1212,7 +955,7 @@ def main():
     console.print("  (This may take several minutes — monthly batch, acceptable runtime)")
     start = time.monotonic()
     # The max concurrent threads is set to _MAX_CONCURRENT_YF (3) to avoid yfinance rate-limiting issues.
-    results = screen_tickers(tickers, max_workers=_MAX_CONCURRENT_YF)
+    results, rejected = screen_tickers(tickers, max_workers=_MAX_CONCURRENT_YF)
     elapsed = time.monotonic() - start
     console.print(f"  Screening took {elapsed:.1f}s ({elapsed / 60:.1f} min)")
 
@@ -1222,10 +965,10 @@ def main():
 
     # Step 4: Build and save
     console.print("\n[bold]Step 4: Building universe JSON...[/bold]")
-    data = build_universe_json(results, source="nasdaq_screener+ishares_iwb+ishares_iwm+vanguard_vti")
+    data = build_universe_json(results, rejected, source="nasdaq_screener+ishares_iwb+ishares_iwm+vanguard_vti")
     save_universe(data, output_dir)
 
-    console.print(f"\n[bold green]Done! Universe: {data['total_passed']} symbols saved.[/bold green]")
+    console.print(f"\n[bold green]Done! Universe: {len(data['symbols'])} symbols saved.[/bold green]")
     console.print(f"[bold green]Top 10: {', '.join(data['symbols'][:10])}[/bold green]")
 
 

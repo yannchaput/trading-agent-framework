@@ -5,7 +5,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -148,6 +148,7 @@ def _harness(
     state: BullBearState | None = None,
     fundamentals_of: Callable[[str, datetime], Mapping[str, Any]] | None = None,
     universe_on: Callable[[date], Sequence[str]] | None = None,
+    mode: TradingMode = TradingMode.PAPER,
 ) -> Harness:
     """Tuesday 2026-10-06 12:00, portfolio value 10,000; every stock costs 50, SHV 100; `held` maps a symbol to shares."""
     params = params or BullBearParams()
@@ -157,7 +158,7 @@ def _harness(
     broker.positions = [Position(strategy_name="bull_bear", asset=Asset(symbol), quantity=Decimal(str(shares)), side=PositionSide.LONG) for symbol, shares in held.items()]
     invested = sum(shares * 50 for shares in held.values())
     broker.account = AccountBalances(cash=Decimal(str(10_000 - invested)), portfolio_value=Decimal(10_000), buying_power=Decimal(1_000_000))
-    strategy = Strategy(broker, mode=TradingMode.PAPER, project_root=tmp_path)
+    strategy = Strategy(broker, mode=mode, project_root=tmp_path)
     store = StateStore(tmp_path / "data" / "state.json")
     if state is not None:
         store.save(state)
@@ -406,6 +407,20 @@ def test_max_volatility_filters_new_entries_but_never_forces_a_holding_out(tmp_p
     assert line["forced_exits"] == []
     assert "S03" in line["book"]  # the high-volatility holding the judge put in, kept in the book...
     assert line["targets"]["S03"] == pytest.approx(0.098)  # ...and sized like every other stock, whatever its volatility
+
+
+@pytest.mark.parametrize(("mode", "ranked"), [(TradingMode.BACKTESTING, {"S03"}), (TradingMode.PAPER, {"S01", "S03"})])
+def test_a_backtest_does_not_rank_a_stock_that_stopped_trading_unless_held(tmp_path: Path, mode: TradingMode, ranked: set[str]) -> None:
+    """A holding without a recent bar is only halted: the broker closes the dead ones. Live, Yahoo can miss a day of a stock that trades."""
+    series = {symbol: replace(daily, last_session=date(2026, 10, 5)) for symbol, daily in _default_series().items()}
+    for symbol in ("S01", "S03"):
+        series[symbol] = replace(series[symbol], last_session=date(2026, 10, 2))
+    h = _harness(tmp_path, held={"S03": 20}, series=series, mode=mode)
+
+    assert h.run().completed
+
+    (line,) = h.log_lines()
+    assert {stock["symbol"] for stock in line["debate_set"]} & {"S01", "S03"} == ranked
 
 
 def _cheap_adjusted(growth: float, *, traded: bool) -> DailySeries:

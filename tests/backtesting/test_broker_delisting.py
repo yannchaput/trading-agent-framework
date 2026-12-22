@@ -208,3 +208,11 @@ def test_same_rule_for_every_source(build: Callable[[], BacktestDataSource]) -> 
 
     assert broker.pull_positions() == []
     assert endings.calls == [("BIG", date(2024, 9, 6), None)]
+
+
+def test_the_broker_knows_the_company_of_a_ticker_at_the_simulated_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _fake_source([0])
+    monkeypatch.setattr(source, "company_id", lambda asset, at: f"{asset.symbol} {at:%Y-%m-%d}")
+    broker = _broker(source, _Endings(BANKRUPTCY))
+
+    assert broker.company_id("BIG") == f"BIG {SESSIONS[0].close:%Y-%m-%d}"
