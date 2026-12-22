@@ -52,6 +52,7 @@ def test_a_met_milestone_is_replaced_by_the_next_one() -> None:
         pytest.param(_review("pending", next_due="2025-07-01"), "pending", id="a pending date changed"),
         pytest.param(_review("moved", source="AAA beats estimates", next_due="2025-06-04"), "20 sessions", id="moved by 21 sessions"),
         pytest.param(_review("moved", source="a rumour", next_due="2025-05-20"), "source", id="moved without a source"),
+        pytest.param(_review("moved", source="AAA hires a chief", next_due="2025-05-20"), "after 2025-04-01", id="moved with a source older than the milestone"),
         pytest.param(_review("moved", source="AAA beats estimates", next_due="2025-05-05"), "after today", id="moved to the past"),
         pytest.param(_review("unsure"), "pending, met, missed or moved", id="an unknown state"),
     ],

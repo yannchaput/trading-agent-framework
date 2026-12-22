@@ -21,17 +21,20 @@ import numpy as np
 import pandas as pd
 
 from trading_agent_framework.backtesting.delistings import EndingLookup
+from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks, ensure_all_stocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
 from trading_agent_strategies.common.sessions import bar_dates
+from trading_agent_strategies.diamonds.companies import SecRecords
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import MONTH, YEAR, PoolRow, pool_row
 
 THIN = 1e6  # dollars traded per day
 OWN_COST = 0.0005  # what the backtest charges
 TOLERANCE = 0.001  # the replay must match the backtest's own equity this closely
+MAX_BROKEN = 0.02  # share of the sessions that may have no research
 Figures = dict[str, float]
 
 
@@ -230,6 +233,14 @@ def verdict(run: Mapping[str, Figures]) -> list[tuple[str, bool]]:
     ]
 
 
+def broken_sessions(records: Sequence[Mapping[str, Any]], sessions: int) -> int:
+    """Sessions without research or news. Too many stop the report: a book that only sells drifts to cash, and cash beats a falling basket."""
+    broken = sessions - sum(bool(record.get("healthy")) for record in records)
+    if broken > MAX_BROKEN * sessions:
+        raise SystemExit(f"{broken} of {sessions} sessions had no research or no news: this run says nothing about the strategy")
+    return broken
+
+
 def count_log(records: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
     """How holdings ended, and how often the trader followed, reduced or refused the purchases and trims it could decide on."""
     ended: Counter[str] = Counter()
@@ -273,7 +284,7 @@ def _show(title: str, table: pd.DataFrame) -> None:
     print(f"\n{title}\n{table.to_string(float_format=lambda value: f'{value:.3f}')}")
 
 
-def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], payout: Callable[[str], float], others: Mapping[str, pd.Series], known_until: date | None) -> bool:
+def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], payout: Callable[[str], float], others: Mapping[str, pd.Series], known_until: date | None, records: SecRecords) -> bool:
     """Print everything about one run; True when it passes."""
     settings = json.loads((run_dir / "settings.json").read_text())
     params = DiamondsParams(**{name: value for name, value in settings["parameters"].items() if name in DiamondsParams.__dataclass_fields__})
@@ -288,9 +299,12 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
     if gap > TOLERANCE:
         raise SystemExit(f"{run_dir}: the replay is {gap:.2%} away from the backtest's own equity, so the figures below would be wrong")
 
+    log = [json.loads(line) for line in (run_dir / "decisions.jsonl").read_text().splitlines()]
+    broken = broken_sessions(log, len(days))
     liquid = without_thin(fills)
     months = {f"{day:%Y-%m}": set(built.history.on(day)) for day in days}
-    members = {month: {listing.key for listing in built.listings if listing.ticker in tickers} for month, tickers in months.items()}
+    firsts = {f"{day:%Y-%m}": day for day in reversed(days)}
+    members = {month: {listing.key for listing in built.listings if listing.ticker in tickers and records.identified(listing.cik, listing.ticker, firsts[month])} for month, tickers in months.items()}
     cheap, sizes = basket(frames, members, days, params, payout, cost=lambda price, dollars: OWN_COST)
     strict, _ = basket(frames, members, days, params, payout, cost=trade_cost)
     strict_liquid, _ = basket(frames, members, days, params, payout, cost=trade_cost, min_dollars=THIN)
@@ -313,7 +327,8 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
         after = {name: curve[[day > known_until for day in curve.index]] for name, curve in curves.items()}
         _show(f"After {known_until}, the last month the model knows, strict costs", pd.DataFrame({name: figures(curve) for name, curve in after.items() if len(curve) > 2}).T)
     print(f"\nFrom stocks trading under $1 million a day: {run['strategy']['return'] - run['strategy_liquid']['return']:+.1%} of return, {len(fills) - len(liquid)} of {len(fills)} trades")
-    ended, sheet = count_log(json.loads(line) for line in (run_dir / "decisions.jsonl").read_text().splitlines())
+    ended, sheet = count_log(log)
+    print(f"Sessions without research: {broken} of {len(days)}")
     print(f"How holdings ended: {ended}\nWhat the trader did with the order sheet: {sheet}")
     for name, other in others.items():
         print(f"Correlation of daily returns with {name}: {own.pct_change().corr(other.pct_change()):.2f}")
@@ -347,7 +362,8 @@ def main() -> None:
         equity = pd.read_parquet(args.bull_bear / "equity.parquet")
         others["bull_bear"] = equity["portfolio_value"].set_axis(bar_dates(equity))
     frames = load_frames(built, last)
-    passed = [report(run, built, frames, payout, others, args.known_until) for run in args.runs]
+    records = SecRecords(default_client(Path.cwd()), first, last)
+    passed = [report(run, built, frames, payout, others, args.known_until, records) for run in args.runs]
     if not all(passed):
         answer = "NO GO"
     elif len(passed) < 2:

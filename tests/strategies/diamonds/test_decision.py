@@ -148,6 +148,16 @@ def test_the_verdict_checks_each_condition(changes: dict[str, Any], passed: list
     assert [ok for _, ok in decision.verdict(run | changes)] == passed
 
 
+def test_a_run_with_too_many_broken_sessions_gets_no_verdict() -> None:
+    good, broken = {"healthy": True}, {"ended": []}
+
+    assert decision.broken_sessions([good] * 98 + [broken] * 2, 100) == 2
+    with pytest.raises(SystemExit, match="3 of 100 sessions"):
+        decision.broken_sessions([good] * 97 + [broken] * 3, 100)
+    with pytest.raises(SystemExit, match="50 of 100 sessions"):
+        decision.broken_sessions([good] * 50, 100)  # the run stopped: the other sessions were never written
+
+
 def test_the_log_is_counted() -> None:
     records = [
         {"ended": [{"symbol": "A", "how": "met"}, {"symbol": "B", "how": "forced"}], "sheet": [{"symbol": "C", "action": "buy", "shares": 10, "sent": 0}]},

@@ -34,7 +34,7 @@ time limit on a holding, and nothing coded: every rule is a sentence in a prompt
 | Is there news on them in a backtest? | GDELT has a title in the last 30 days for 33 of 40 sampled, median 3. Titles only, before 2026-04-29 |
 | Do they have a company id for SEC filings? | 95% |
 | What does the local model already know? | **Unknown.** Qwen does not publish Qwen4's cutoff, and it was released in December 2026 |
-| How did such stocks do in the test window? | **Badly.** September 2024 to 4 December 2026, monthly equal weights, 0.05% costs, dead companies included: the pool (fallen and rising) **-28.6%**, drawdown -58.2%; at the stricter costs of the decision -46.2%, and -25.8% without stocks under $1 million a day. SPY: +35.3%, drawdown -18.8% |
+| How did such stocks do in the test window? | **Badly.** September 2024 to 4 December 2026, monthly equal weights, 0.05% costs, dead companies included: the pool (fallen and rising) **-28.6%**, drawdown -58.2%; at the stricter costs of the decision -46.2%, and -25.8% without stocks under $1 million a day. Since the final review, stocks whose ticker would tell the future or that have no SEC number are left out of the pool and the basket: -38.0% (drawdown -59.1%), -53.1% at the stricter costs, -25.7% without thin stocks. SPY: +35.3%, drawdown -18.8% |
 
 ## Goals
 

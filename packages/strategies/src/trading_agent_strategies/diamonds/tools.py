@@ -41,14 +41,25 @@ class Sources:
     def __init__(self) -> None:
         """Start without any source."""
         self.seen: dict[str, dict[str, date]] = {}
+        self._searches: list[bool] = []  # one per news search: whether it was answered
 
     def add(self, symbol: str, name: str, day: date) -> None:
         """Remember a filing number or an article title about a stock, and its day."""
         self.seen.setdefault(symbol.strip().upper(), {})[source_key(name)] = day
 
+    @property
+    def news_down(self) -> bool:
+        """Whether news was searched and no search was answered: a rejected key, or a source that is down."""
+        return bool(self._searches) and not any(self._searches)
+
+    def count_search(self, answered: bool) -> None:
+        """Remember whether a news search was answered."""
+        self._searches.append(answered)
+
     def clear(self) -> None:
         """Forget them all, before a new run."""
         self.seen.clear()
+        self._searches.clear()
 
 
 def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) -> list[Callable[..., dict[str, Any]]]:
@@ -58,6 +69,8 @@ def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) ->
         @functools.wraps(tool)
         def call(*args: Any, **kwargs: Any) -> dict[str, Any]:
             answer = tool(*args, **kwargs)
+            if tool.__name__ == "search_news":
+                sources.count_search("error" not in answer)
             for filing in answer.get("filings", []):
                 sources.add(answer["symbol"], filing["accession_number"], date.fromisoformat(filing["filing_date"]))
             for article in answer.get("facts", {}).get("articles", []):
@@ -113,7 +126,6 @@ def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
         "change_20_sessions_pct": round(row.change_20 * 100),
         "price": round(row.price, 4),
         "dollars_traded_per_day": round(row.dollars_per_day, -3),
-        "sec_filings": row.has_filings,
         "new_forms": list(row.forms),
     }
 

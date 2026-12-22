@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -28,7 +28,7 @@ from trading_agent_strategies.common.all_stocks.listings import Listing
 from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.diamonds import DiamondsStrategy, agent_diamonds
-from trading_agent_strategies.diamonds.companies import PastCompanies
+from trading_agent_strategies.diamonds.companies import PastCompanies, SecRecords
 
 DAYS = weekdays(date(2024, 1, 2), date(2025, 2, 14))
 WINDOW = [day for day in DAYS if day >= date(2025, 1, 20)]  # 20 sessions
@@ -47,6 +47,9 @@ class _Edgar:
         if (year, quarter) == (2024, 3):
             raise FundamentalsNotFoundError("not published")
         return "\n".join([SUB_HEADER, rows.get((year, quarter), "")]).rstrip()
+
+    def tickers_by_cik(self) -> dict[str, set[str]]:
+        return {"0000000001": {"ACME"}}
 
     def get_submissions_payload(self, cik: str, *, as_of: datetime) -> dict[str, Any]:
         return {"sic": {"0000000002": "2834"}[cik]}
@@ -145,9 +148,12 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
     assert (universe["mode"], universe["dead"]) == ("all_stocks_point_in_time", 1)
 
     frames = decision.load_frames(stocks, DAYS[-1])
-    decision.report(result.run_dir, stocks, frames, lambda key: 0.0, {}, date(2025, 1, 31))  # it stops when its replay differs from the backtest
+    decision.report(
+        result.run_dir, stocks, frames, lambda key: 0.0, {}, date(2025, 1, 31), SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1])
+    )  # it stops when its replay differs from the backtest
     printed = capsys.readouterr().out
     assert "How holdings ended: {'delisted': 1}" in printed
+    assert "Sessions without research: 0 of 20" in printed
     assert "3 of 3 trades" in printed  # both stocks are thin
 
 
@@ -161,4 +167,38 @@ def test_a_company_is_named_as_it_was_that_day(stocks: AllStocks, source: Callab
     assert companies.name("ZZZ", sessions[date(2025, 2, 4)]) is None
     assert (companies.still_listed("ACME", sessions[date(2025, 1, 21)]), companies.still_listed("DEAD", sessions[date(2025, 1, 21)])) == (True, False)
     assert companies.cik("DEAD", sessions[date(2025, 1, 21)]) == "0000000002"
-    assert companies.symbols(date(2025, 2, 4)) == ["ACME", "DEAD"]
+    assert companies.symbols(date(2025, 1, 21)) == ["ACME", "DEAD"]
+
+
+def _filings(*rows: tuple[int, str, str]) -> Any:
+    """An SEC client whose tables hold these 10-Q filings (company, day, ticker in the file name); company 1 now has the tickers DFDV and DFDVW."""
+
+    class _Client:
+        def get_filers_table(self, year: int, quarter: int) -> str:
+            chosen = [row for row in rows if (int(row[1][:4]), (int(row[1][4:6]) + 2) // 3) == (year, quarter)]
+            return "\n".join([SUB_HEADER, *(f"{cik}\tCO {cik}\t3760\t10-Q\t{day}\t{ticker}-20240331_htm.xml" for cik, day, ticker in chosen)])
+
+        def tickers_by_cik(self) -> dict[str, set[str]]:
+            return {"0000000001": {"DFDV", "DFDVW"}}
+
+    return _Client()
+
+
+@pytest.mark.parametrize(
+    ("rows", "known"),
+    [
+        pytest.param([(1, "20240510", "jnvr"), (1, "20250203", "dfdv")], False, id="its files still show the old ticker"),
+        pytest.param([(1, "20240510", "jnvr")], False, id="no file with the new ticker yet"),
+        pytest.param([(1, "20240510", "jnvr"), (1, "20250131", "dfdv")], True, id="already renamed"),
+        pytest.param([(1, "20240510", "dfdvw")], True, id="another ticker it still has"),
+        pytest.param([], True, id="no file at all"),
+        pytest.param([(cik, "20240510", "tmb") for cik in range(1, 12)], True, id="a filing agent's mark"),
+        pytest.param([(1, "20240501", "jnvr"), *((cik, "20240510", "tmb") for cik in range(1, 12))], False, id="the old ticker, then a filing agent's mark"),
+    ],
+)
+def test_a_ticker_taken_later_is_not_shown(rows: list[tuple[int, str, str]], known: bool) -> None:
+    """DFDV was JNVR until 2025: its ticker beside its old name tells what it will become."""
+    records = SecRecords(_filings(*rows), date(2025, 1, 2), date(2025, 2, 14))
+
+    assert records.identified("0000000001", "DFDV", date(2025, 2, 3)) is known
+    assert not records.identified(None, "DFDV", date(2025, 2, 3))

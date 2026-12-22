@@ -29,9 +29,8 @@ class PoolRow:
         change_20: Change over 20 sessions.
         price: Price really traded at the last close.
         dollars_per_day: Median dollars traded per day over 20 sessions.
-        company: Company name; set by the strategy, like the two below.
+        company: Company name; set by the strategy, like the one below.
         forms: SEC forms filed in the last sessions.
-        has_filings: Whether the company is known to the SEC.
     """
 
     symbol: str
@@ -42,7 +41,6 @@ class PoolRow:
     dollars_per_day: float
     company: str = ""
     forms: tuple[str, ...] = ()
-    has_filings: bool = False
 
 
 def pool_row(symbol: str, frame: pd.DataFrame, params: DiamondsParams) -> PoolRow | None:

@@ -142,7 +142,8 @@ def apply_review(holding: Holding, review: Mapping[str, Any], sources: Mapping[s
         case "moved":
             if holding.extended:
                 raise HandoffError(f"{who}: its milestone was already moved once; say met or sell")
-            source_day(review.get("source"), sources, who)
+            if source_day(review.get("source"), sources, who) <= holding.set_on:
+                raise HandoffError(f"{who}: a moved milestone needs a source dated after {holding.set_on}, the day it was set")
             due = due_date(next_due, today, params.milestone_sessions, who)
             if not 0 < sessions_between(holding.due, due) <= params.extension_sessions:
                 raise HandoffError(f"{who}: a milestone can move to at most {params.extension_sessions} sessions after {holding.due}")

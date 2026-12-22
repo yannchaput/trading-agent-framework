@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable
 from datetime import date, datetime
@@ -18,7 +19,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import AgentError, BrokerError, ConfigurationError, FundamentalsNotFoundError
+from trading_agent_framework.utils.errors import AgentError, BrokerError, ConfigurationError, FatalStrategyError, FundamentalsNotFoundError
 from trading_agent_strategies.diamonds import DiamondsStrategy, agent_diamonds
 from trading_agent_strategies.diamonds.companies import ListedCompanies
 
@@ -398,9 +399,15 @@ def test_the_researcher_sees_each_open_thesis_and_the_sessions_left(world: _Worl
 
 def test_a_moved_milestone_reaches_the_trader_and_the_state(world: _World) -> None:
     world.buy_acme()
-    moved = _review("ACME", state="moved") | {"source": "Acme wins a big contract", "next_due": "2026-11-10"}
+    article = {"headline": "Acme delays its results", "created_at": "2026-09-16T08:00:00Z", "symbols": ["ACME"], "source": "x", "url": "", "summary": "", "content": ""}
+    world.broker.news = FakeNewsProvider({"ACME": [article]})
+    moved = _review("ACME", state="moved") | {"source": "Acme delays its results", "next_due": "2026-11-10"}
 
-    world.session(date(2026, 9, 16), [_reviews(moved)])
+    def research(tools: dict[str, Callable[..., Any]]) -> None:
+        tools["search_news"](symbols="ACME")
+        _reviews(moved)(tools)
+
+    world.session(date(2026, 9, 16), [research])
 
     assert world.trader.runs[-1]["context"]["changed_milestones"][0]["due"] == "2026-11-10"
     assert world.strategy._state.holdings["ACME"].extended
@@ -439,11 +446,11 @@ def test_an_old_live_list_stops_purchases_but_not_reviews(world: _World, tmp_pat
             return {"0000000001": ["ACME"]}
 
     path = tmp_path / "list.json"
-    path.write_text(json.dumps({"date": "2026-08-10", "symbols": ["ACME"]}))
+    path.write_text(json.dumps({"date": "2026-08-10", "symbols": ["ACME", "ZZZ"]}))
     warnings: list[str] = []
     edgar: Any = _Tickers()
     companies = ListedCompanies(path, edgar, max_age_days=35, warn=warnings.append)
-    assert companies.symbols(date(2026, 9, 14)) == ["ACME"]
+    assert companies.symbols(date(2026, 9, 14)) == ["ACME"]  # ZZZ is unknown to the SEC
     assert companies.symbols(date(2026, 9, 15)) == []
     assert "2026-08-10" in warnings[0]
     assert companies.still_listed("ACME", MONDAY)
@@ -453,6 +460,45 @@ def test_an_old_live_list_stops_purchases_but_not_reviews(world: _World, tmp_pat
     world.strategy._companies = companies
     world.session(date(2026, 9, 16), [_reviews(_review("ACME", "sell", "missed"))])
     assert world.orders == [("sell", "ACME")]
+
+
+def test_a_backtest_stops_after_three_broken_sessions_in_a_row(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else a dead model server leaves a book that drifts to cash, and a report on it that looks right."""
+    monkeypatch.setattr(DiamondsStrategy, "is_backtesting", True)
+    down = AgentError("model down")
+    for day, script in ((14, down), (15, down), (16, _picks()), (17, down), (18, down)):
+        with contextlib.suppress(AgentError):
+            world.session(date(2026, 9, day), [script])
+    world.session(date(2026, 9, 21), [])  # no valid answer, without an error
+
+    with pytest.raises(FatalStrategyError, match="3 sessions in a row"):
+        world.session(date(2026, 9, 22), [_picks()])
+
+
+def test_a_paper_account_never_stops_for_broken_sessions(world: _World) -> None:
+    for day in (14, 15, 16, 17):
+        world.session(date(2026, 9, day), [])
+
+    world.session(date(2026, 9, 18), [_picks("ACME")], [_buys("ACME", 16)])
+    assert world.orders == [("buy", "ACME")]
+
+
+def test_a_session_whose_news_searches_all_fail_is_broken(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DiamondsStrategy, "run_file", lambda self, name: tmp_path / name)
+
+    def research(*days: str) -> Script:
+        def run(tools: dict[str, Callable[..., Any]]) -> None:
+            for day in days:
+                tools["search_news"](symbols="ACME", start=day)
+            tools["submit_research"](reviews=[], picks=[])
+
+        return run
+
+    world.session(date(2026, 9, 14), [research("not a day", "nor this")])
+    world.session(date(2026, 9, 15), [research("not a day", "2026-09-10")])
+    world.session(date(2026, 9, 16), [research()])
+
+    assert [json.loads(line)["healthy"] for line in (tmp_path / "decisions.jsonl").read_text().splitlines()] == [False, True, True]
 
 
 def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,7 +517,8 @@ def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: 
     assert [(pick["symbol"], pick["sector"]) for pick in first["picks"]] == [("ACME", "Technology"), ("NEXT", "Energy")]
     assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
     assert second["reviews"][0]["reason"] == "ACME reviewed."
-    assert third == {"date": "2026-09-17", "ended": [], "pool": 2}
+    assert third == {"date": "2026-09-17", "ended": [], "pool": 2, "healthy": False}
+    assert (first["healthy"], second["healthy"]) == (True, True)
 
 
 def test_both_agents_read_the_sector_of_every_stock(world: _World) -> None:

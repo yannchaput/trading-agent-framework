@@ -56,7 +56,7 @@ class _Edgar:
 
 
 def _row(symbol: str, *, rise: float = 0.5, forms: tuple[str, ...] = ()) -> PoolRow:
-    return PoolRow(symbol, fall=0.612, rise=rise, change_20=0.1, price=4.88, dollars_per_day=281_234.5, company=f"{symbol} Inc", forms=forms, has_filings=True)
+    return PoolRow(symbol, fall=0.612, rise=rise, change_20=0.1, price=4.88, dollars_per_day=281_234.5, company=f"{symbol} Inc", forms=forms)
 
 
 def _cik_of(symbol: str) -> str:
@@ -86,7 +86,7 @@ def test_the_search_shows_companies_with_new_reports_first_and_25_per_page() -> 
     assert (len(first["stocks"]), len(second["stocks"]), first["total"], first["pages"]) == (25, 6, 31, 2)
     assert first["stocks"][0] == {
         "symbol": "NEW", "company": "NEW Inc", "sector": "Technology", "fall_from_high_pct": 61, "rise_from_low_pct": 50, "change_20_sessions_pct": 10,
-        "price": 4.88, "dollars_traded_per_day": 281_000, "sec_filings": True, "new_forms": ["2025-05-07 8-K", "2025-05-02 4"],
+        "price": 4.88, "dollars_traded_per_day": 281_000, "new_forms": ["2025-05-07 8-K", "2025-05-02 4"],
     }  # fmt: skip
 
 

@@ -19,7 +19,7 @@ from trading_agent_framework.entities.enums import OrderSide, PositionSide
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.memory.tools import memory_tools
-from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FundamentalsNotFoundError
+from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FatalStrategyError, FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, all_stocks_parameters, ensure_all_stocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.news import require_news_provider
@@ -50,6 +50,7 @@ _MAX_STEPS = 250  # about 80 tool calls: a model repeating itself is stopped
 _BARS_PER_REQUEST = 200
 _LEAST_SHARES = Decimal("0.000001")
 _FILL_SESSIONS = 3  # a purchase that is not in the account by then was refused; a real holding cannot disappear that fast
+_MAX_BROKEN = 3  # sessions in a row without research or news before a backtest stops
 _UNKNOWN_MILESTONE = "unknown: this holding was found in the account without a record of why it was bought"
 
 
@@ -95,6 +96,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         self._pool: list[PoolRow] = []
         self._sources, self._recorder, self._desk = Sources(), ResearchRecorder(params), OrderDesk(self)
         self._decisions = RunLog(lambda: self.run_file("decisions.jsonl"), what="decision log")
+        self._broken = 0  # sessions in a row without research or news
         self._session: dict[str, Any] = {}  # what `decisions.jsonl` gets for this session
         self._last_sale: dict[str, Decimal] = {}  # price of the last sale filled per stock, for the thesis of a delisted one
         shared = [*fundamentals_tools(self, client=self._edgar, cik_of=self._cik_of), *news_tools(self)]
@@ -116,8 +118,11 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     def on_trading_iteration(self) -> None:
         """One session. A failure of the researcher leaves here: nothing more is traded and the next session starts again."""
+        if self.is_backtesting and self._broken >= _MAX_BROKEN:
+            raise FatalStrategyError(f"{self._broken} sessions in a row without research or news, stopping the backtest (the log has the errors)")
+        self._broken += 1  # until this session proves healthy, whatever breaks it
         today = self._today()
-        self._session = {"date": today, "ended": []}
+        self._session = {"date": today, "ended": [], "healthy": False}
         try:
             held = self._held()
             self._match_book(held, today)
@@ -128,6 +133,10 @@ class DiamondsStrategy(OrderLoggingStrategy):
             if research is None:
                 self.log_warning("no valid research today: nothing else is bought or sold")
                 return
+            if self._sources.news_down:
+                self.log_error("every news search failed today")
+            else:
+                self._broken, self._session["healthy"] = 0, True
             self._session |= {"reviews": list(research.reviews.values()), "picks": self._new_picks(research)}
             self._trade(research, held, today)
         finally:
@@ -197,7 +206,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
                 continue  # halted, or no longer trades
             cik = companies.cik(row.symbol, now)
             company = companies.name(row.symbol, now) or row.symbol
-            named.append(replace(row, company=company, forms=forms.get(cik or "", ()), has_filings=cik is not None))
+            named.append(replace(row, company=company, forms=forms.get(cik or "", ())))
         self.log_info(f"{len(named)} stocks fell at least {self._params.min_fall:.0%} and are rising again")
         return named
 
