@@ -1,4 +1,4 @@
-"""The `submit_basket` tool: how the disagreement agent hands its basket to the code that trades it.
+"""The disagreement agent's baskets: the `submit_basket` tool that records one, and how code turns the recent ones into the weekly target.
 
 The first backtest showed the trader agent ignoring the basket (it kept a fund in 50 of 103 sessions that left it out),
 so the basket is now a checked tool call and code, not an agent, trades it.
@@ -6,12 +6,14 @@ so the basket is now a checked tool call and code, not an agent, trades it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from datetime import date
 from typing import Any
 
 from trading_agent_framework.utils.helpers import BUY_BUFFER
 from trading_agent_strategies.ray_dalio.prompts import MIN_POSITIONS, UNIVERSE
 
+TUESDAY = 1  # date.weekday()
 MIN_STOCK_WEIGHT = 0.03  # the rebalance band: the Rebalancer never buys a fund into an empty position for a target this small
 
 
@@ -38,14 +40,41 @@ def basket_problem(weights: dict[str, float]) -> str | None:
     return None
 
 
+def average_basket(baskets: Sequence[dict[str, float]]) -> dict[str, float]:
+    """The weekly target: the average of `baskets` without SHV, fully invested (the weights add up to 0.98).
+
+    A fund the average leaves too small to buy (see `MIN_STOCK_WEIGHT`) is dropped and its share goes to the others.
+    """
+    totals: dict[str, float] = {}
+    for basket in baskets:
+        for symbol, weight in basket.items():
+            if symbol != "SHV":
+                totals[symbol] = totals.get(symbol, 0.0) + weight
+    target = _invested(totals)
+    return _invested({symbol: weight for symbol, weight in target.items() if weight > MIN_STOCK_WEIGHT})
+
+
+def _invested(weights: dict[str, float]) -> dict[str, float]:
+    """`weights` scaled to add up to 0.98: the framework keeps 2% in cash."""
+    scale = (1 - float(BUY_BUFFER)) / sum(weights.values())
+    return {symbol: weight * scale for symbol, weight in weights.items()}
+
+
+def trade_due(today: date, last: date | None) -> bool:
+    """Whether code trades today: once a week from Tuesday, so a missed Tuesday is caught up; the first session (`last` is None) trades at once."""
+    if last is None:
+        return True
+    return today.weekday() >= TUESDAY and today.isocalendar()[:2] != last.isocalendar()[:2]
+
+
 def basket_tool(store: dict[str, float], log: Callable[[str], object]) -> Callable[..., dict[str, Any]]:
     """Build the `submit_basket` tool; an accepted basket replaces what is in `store` and is logged with its reason, a refused one leaves it alone."""
 
     def submit_basket(weights: dict[str, float], reason: str) -> dict[str, Any]:
         """Submit the basket to hold, as symbol -> fraction of the portfolio (0.35 means 35%), and why.
 
-        The weights other than SHV may add up to at most 0.98, and each must be above 0.03. It is executed exactly as
-        submitted: holdings you leave out are sold, and whatever the weights leave unallocated is parked in SHV. If it is refused, read the error, fix the basket and call this again.
+        The weights other than SHV may add up to at most 0.98, and each must be above 0.03. Code trades once a week,
+        towards the average of your recent baskets. If it is refused, read the error, fix the basket and call this again.
         """
         problem = basket_problem(weights)
         if problem is not None:

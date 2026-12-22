@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from trading_agent_strategies.ray_dalio.basket import basket_problem, basket_tool
+from datetime import date
+
+import pytest
+
+from trading_agent_strategies.ray_dalio.basket import average_basket, basket_problem, basket_tool, trade_due
 
 
 def _ignore(message: str) -> None:
@@ -79,3 +83,38 @@ def test_two_calls_in_one_turn_are_serialized_by_the_agent_manager():
 def test_a_basket_that_is_all_stock_says_the_98_percent_limit_not_fractions():
     message = str(basket_problem({"SPY": 0.4, "GLD": 0.3, "TLT": 0.3}))
     assert "0.98" in message and "fraction" not in message
+
+
+def test_the_average_leaves_shv_out_and_invests_98_percent():
+    average = average_basket([{"SPY": 0.4, "SHV": 0.6}, {"SPY": 0.2, "GLD": 0.2, "SHV": 0.6}])
+    assert average == pytest.approx({"SPY": 0.98 * 0.75, "GLD": 0.98 * 0.25})
+
+
+def test_a_fund_too_small_to_buy_is_dropped_and_its_share_given_to_the_others():
+    average = average_basket([{"SPY": 0.5, "GLD": 0.47}] * 9 + [{"SPY": 0.5, "GLD": 0.37, "XLE": 0.1}])  # XLE averages about 1%
+    assert set(average) == {"SPY", "GLD"} and sum(average.values()) == pytest.approx(0.98)
+
+
+def test_every_averaged_weight_is_one_the_rebalancer_buys():
+    weights = {"SPY": 0.03055, "GLD": 0.9}  # 3.28% of the invested part
+    assert all(weight > 0.03 for weight in average_basket([weights]).values())
+    assert set(average_basket([{"SPY": 0.0305, "GLD": 0.9695}])) == {"GLD"}  # 3.05% before the 2% buffer, 2.99% after it: never bought
+
+
+TUESDAY = date(2026, 9, 15)
+
+
+@pytest.mark.parametrize(
+    ("today", "last", "due"),
+    [
+        (date(2026, 9, 14), None, True),  # the first session trades at once, whatever the weekday
+        (date(2026, 9, 14), date(2026, 9, 8), False),  # Monday: wait for Tuesday
+        (TUESDAY, date(2026, 9, 8), True),
+        (TUESDAY, date(2026, 9, 14), False),  # already traded this week
+        (TUESDAY, TUESDAY, False),  # a restart on the trading day
+        (date(2026, 9, 16), date(2026, 9, 8), True),  # Tuesday was missed (holiday, failed run)
+        (date(2027, 1, 5), date(2026, 12, 29), True),  # across a year end
+    ],
+)
+def test_the_book_trades_once_a_week_from_tuesday(today: date, last: date | None, due: bool):
+    assert trade_due(today, last) is due

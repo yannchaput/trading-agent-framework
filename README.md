@@ -428,14 +428,14 @@ A port of lumibot's "Bull vs Bear AI Stock Trading Bot": instead of a fixed list
 | --- | --- |
 | **File** | `strategies/ray_dalio/agent_ray_dalio.py` (`RayDalioStrategy`) |
 | **Model** | from `LLM_MODEL` in the env file (one model for the four agents; `LLM_REASONING_EFFORT=high`) |
-| **Agents** | `growth_agent`, `inflation_agent`, `debt_liquidity_agent` (in parallel), `thoughtful_disagreement` (submits the basket; plain code then trades it through the `Rebalancer`) |
+| **Agents** | `growth_agent`, `inflation_agent`, `debt_liquidity_agent` (in parallel), `thoughtful_disagreement` (submits the basket; once a week plain code trades the average of the last ten) |
 | **Asset universe** | 21 unleveraged macro ETFs (stocks, bonds, credit, gold, commodities, dollar), plus SHV |
-| **Agent frequency** | once per trading day |
+| **Agent frequency** | once per trading day at 11:00 ET; trades once a week, on Tuesday |
 | **Trading modes** | backtest, paper, live |
 | **Benchmark** | SPY |
 | **Env file** | `env/.env.ray_dalio.<mode>`: `LLM_*`, `ALPACA_NEWS_*`, `FRED_API_KEY`, `SEC_EDGAR_USER_AGENT`, plus the broker keys in paper/live |
 
-Adapted from lumibot's idea-meritocracy regular ETF example; not affiliated with Ray Dalio or Bridgewater. Three analysts argue from macro data (FRED), news and a price-trend label code computes for each ETF. A disagreement agent, the only one shown the current portfolio, challenges them and submits a basket of at least three positions; plain code trades it and parks the rest in SHV. The bar to beat is an equal-weight basket of the same ETFs, not SPY. Run `uv run agent ray_dalio paper` (or `backtesting`, default window `PredefinedWindow.BI_YEAR_LATEST`, about two years of daily agent runs). **Use an account that holds only this strategy's positions:** the rebalance sells every position the basket leaves out. Before 2026-04-29, backtest news is GDELT headlines only, without article text (it needs the `cache/gdelt` files).
+Adapted from lumibot's idea-meritocracy regular ETF example; not affiliated with Ray Dalio or Bridgewater. Three analysts argue from macro data (FRED), news and a price-trend label code computes for each ETF. A disagreement agent, the only one shown its previous basket, challenges them and submits a basket of at least three positions. Every Tuesday plain code trades towards the average of the last ten baskets, without SHV and 98% invested (the very first session trades at once, and a missed Tuesday is caught up the next session). The bar to beat is an equal-weight basket of the same ETFs, not SPY. Run `uv run agent ray_dalio paper` (or `backtesting`, default window `PredefinedWindow.BI_YEAR_LATEST`, about two years of daily agent runs). **Use an account that holds only this strategy's positions:** the rebalance sells every position the average leaves out. Before 2026-04-29, backtest news is GDELT headlines only, without article text (it needs the `cache/gdelt` files).
 
 ### 📈 `sector_pods` — Five sector pods, a risk manager and a portfolio manager over 27 sector ETFs
 

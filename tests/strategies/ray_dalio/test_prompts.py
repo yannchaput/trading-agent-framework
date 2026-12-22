@@ -4,6 +4,7 @@ from trading_agent_strategies.ray_dalio.prompts import (
     ANALYSTS,
     CONTEXT,
     DISAGREEMENT,
+    FRED_SERIES,
     SYSTEM_PROMPTS,
     TASK_PROMPTS,
     UNIVERSE,
@@ -69,6 +70,18 @@ def test_only_the_disagreement_agent_is_told_to_submit_a_basket():
     assert all("submit_order" not in text for text in (*SYSTEM_PROMPTS.values(), *TASK_PROMPTS.values()))
 
 
-def test_every_prompt_explains_the_trends_and_only_the_disagreement_one_the_holdings():
+def test_every_prompt_explains_the_trends_and_only_the_disagreement_one_the_last_basket():
     assert all("`trends`" in text for text in SYSTEM_PROMPTS.values())
-    assert [name for name, text in SYSTEM_PROMPTS.items() if "holdings" in text] == [DISAGREEMENT]
+    assert [name for name, text in SYSTEM_PROMPTS.items() if "`last_basket`" in text] == [DISAGREEMENT]
+
+
+def test_every_agent_gets_the_fred_names_that_exist():
+    for text in SYSTEM_PROMPTS.values():
+        assert all(series in text for series in FRED_SERIES)
+    assert {"BAMLH0A0HYM2", "DTWEXBGS", "DFEDTARU"} <= set(FRED_SERIES)
+    assert not {"HYOAS", "DXY", "DRTSCIL", "TGA", "SP500"} & set(FRED_SERIES)  # names the agents made up, or that FRED refuses at a past date
+
+
+def test_the_disagreement_agent_is_told_when_code_trades():
+    text = SYSTEM_PROMPTS[DISAGREEMENT]
+    assert "once a week" in text and "average" in text and "exactly as submitted" not in text
