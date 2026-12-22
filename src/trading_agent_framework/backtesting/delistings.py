@@ -52,14 +52,26 @@ UNKNOWN = Ending("unknown", UNKNOWN_PAYOUT)
 LOOKUP_FAILED = Ending("lookup failed", UNKNOWN_PAYOUT)
 
 
-def judge_ending(last_session: date, ended: Sequence[EndedSymbol], bankruptcies: Sequence[date]) -> Ending:
-    """The ending the evidence dated around `last_session` shows; a bankruptcy wins over a merger, a merger over a rename."""
+def judge_ending(last_session: date, ended: Sequence[EndedSymbol], bankruptcies: Sequence[date], buyouts: Sequence[date]) -> Ending:
+    """The ending the evidence dated around `last_session` shows.
+
+    A bankruptcy wins over a merger, a merger over a rename. A worthless removal alone is a bankruptcy, but after a merger
+    it only removes what is left of the old shares.
+
+    Args:
+        last_session: Date of the last bar.
+        ended: Alpaca's corporate actions; it has hardly any before 2020.
+        bankruptcies: Dates the company reported a bankruptcy to the SEC.
+        buyouts: Dates the company reported to the SEC that it was bought.
+    """
     first, last = last_session - EVIDENCE_BEFORE, last_session + EVIDENCE_AFTER
     kinds = {item.kind for item in ended if first <= item.day <= last}
-    if kinds & {"worthless", "bankrupt_rename"} or any(first <= day <= last for day in bankruptcies):
+    if "bankrupt_rename" in kinds or any(first <= day <= last for day in bankruptcies):
         return BANKRUPTCY
-    if "merger" in kinds:
+    if "merger" in kinds or any(first <= day <= last for day in buyouts):
         return MERGER
+    if "worthless" in kinds:
+        return BANKRUPTCY
     return RENAME if "rename" in kinds else UNKNOWN
 
 
@@ -92,7 +104,7 @@ class EndingLookup:
         if key in cached:
             return Ending(cached[key]["reason"], Decimal(cached[key]["payout"]))
         try:
-            ending = judge_ending(last_session, self._ended(symbol, last_session), self._bankruptcies(symbol, last_session, cik))
+            ending = judge_ending(last_session, self._ended(symbol, last_session), *self._sec_evidence(symbol, last_session, cik))
         except Exception as exc:  # any source failure (network, SDK, credentials): a long run must not die for one holding
             logger.warning("Could not find how %s ended after %s, paying %s of its last price: %s", symbol, last_session, UNKNOWN_PAYOUT, exc)
             return LOOKUP_FAILED
@@ -116,8 +128,8 @@ class EndingLookup:
         # Asking for a symbol also returns the mergers in which it was the buyer.
         return [item for item in market_data.parse_ended(self._corporate_actions.get_corporate_actions(request)) if item.symbol == symbol]
 
-    def _bankruptcies(self, symbol: str, last_session: date, cik: str | None) -> list[date]:
-        """Dates the company reported a bankruptcy to the SEC; none for a company the SEC does not know."""
+    def _sec_evidence(self, symbol: str, last_session: date, cik: str | None) -> tuple[list[date], list[date]]:
+        """Dates the company reported a bankruptcy, and a buyout, to the SEC; none for a company the SEC does not know."""
         from trading_agent_framework.fundamentals import sec
         from trading_agent_framework.fundamentals.edgar_client import default_client
 
@@ -128,6 +140,6 @@ class EndingLookup:
             as_of = datetime.combine(last_session + EVIDENCE_AFTER, time.max, UTC)  # a copy cached before then may lack the filing
             payload = self._edgar.get_submissions_payload(company, as_of=as_of)
         except FundamentalsNotFoundError:
-            return []
+            return [], []
         pages = [payload, *(self._edgar.get_submissions_page(name) for name in sec.older_pages(payload, last_session - EVIDENCE_BEFORE))]
-        return [day for page in pages for day in sec.bankruptcy_dates(page)]
+        return [day for page in pages for day in sec.bankruptcy_dates(page)], [day for page in pages for day in sec.buyout_dates(page)]
