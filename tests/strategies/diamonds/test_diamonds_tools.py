@@ -137,7 +137,7 @@ def test_the_earnings_release_is_the_latest_one_known_now() -> None:
     answer = _tools(edgar, sources=sources)["get_earnings_release"]("AAPL")
 
     assert (answer["accession_number"], answer["filing_date"], len(answer["text"]), answer["truncated"]) == ("0001-25-000002", "2025-05-07", 8_000, True)
-    assert sources.seen == {"0001-25-000002": date(2025, 5, 7)}
+    assert sources.seen == {"AAPL": {"0001-25-000002": date(2025, 5, 7)}}
 
 
 def test_a_missing_earnings_release_is_said_plainly() -> None:
@@ -167,7 +167,7 @@ def test_insider_trades_are_the_open_market_ones_known_now() -> None:
     assert [(trade["action"], trade["filed"]) for trade in answer["trades"]] == [("sold", "2025-05-06"), ("bought", "2025-05-05")]
     assert [answer["dollars_sold"], answer["dollars_bought"]] == [trade["dollars"] for trade in answer["trades"]]
     assert answer["unreadable_filings"] == 1
-    assert set(sources.seen) == {"0002-25-000001", "0002-25-000002"}
+    assert set(sources.seen["AAPL"]) == {"0002-25-000001", "0002-25-000002"}
 
 
 def test_no_insider_trade_is_an_answer() -> None:
@@ -181,14 +181,15 @@ def test_filings_and_titles_returned_to_the_researcher_become_sources() -> None:
     edgar: Any = _Edgar()
     sources = Sources()
     edgar.file("10-Q", "0001-25-000009", "2025-05-01T20:00:00.000Z")
-    broker.news = FakeNewsProvider({"AAPL": [{"id": 1, "headline": "Apple  Wins a Contract", "created_at": datetime(2025, 5, 8, 2).isoformat() + "+00:00", "symbols": ["AAPL"]}]})
+    broker.news = FakeNewsProvider({"AAPL": [{"id": 1, "headline": "Apple  Wins a Contract", "created_at": datetime(2025, 5, 8, 2).isoformat() + "+00:00", "symbols": ["AAPL", "BRK.B"]}]})
     originals = [*fundamentals_tools(strategy, client=edgar, cik_of=_cik_of), *news_tools(strategy)]
     tools = {tool.__name__: tool for tool in tracked(originals, sources)}
 
     tools["get_filings"]("AAPL")
     tools["search_news"](symbols="AAPL")
 
-    assert sources.seen == {"0001-25-000009": date(2025, 5, 1), "apple wins a contract": date(2025, 5, 7)}  # 22:00 in New York
+    title = {"apple wins a contract": date(2025, 5, 7)}  # 22:00 in New York
+    assert sources.seen == {"AAPL": {"0001-25-000009": date(2025, 5, 1)} | title, "BRK-B": title}  # Alpaca writes BRK.B
     assert [inspect.signature(tool) for tool in tools.values()] == [inspect.signature(tool) for tool in originals]
 
 
@@ -210,7 +211,7 @@ def test_every_tool_has_a_schema_the_model_can_be_given() -> None:
 def test_sources_are_forgotten_between_runs() -> None:
     sources = Sources()
     seen = sources.seen
-    sources.add("A  Title", date(2025, 5, 1))
+    sources.add("AAPL", "A  Title", date(2025, 5, 1))
     sources.clear()
 
     assert seen == {} and seen is sources.seen

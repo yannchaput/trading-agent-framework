@@ -77,21 +77,21 @@ def source_key(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def source_day(text: Any, sources: Mapping[str, date], who: str) -> date:
-    """Day of the source named in `text`, among those the tools returned in this run.
+def source_day(text: Any, sources: Mapping[str, Mapping[str, date]], who: str) -> date:
+    """Day of the source named in `text`, among those about this stock that the tools returned in this run.
 
     Args:
         text: What the agent wrote; it may add words around the filing number or title.
-        sources: Day by `source_key`.
-        who: Ticker, for the message.
+        sources: Day by ticker, then by `source_key`.
+        who: Ticker.
 
     Raises:
-        HandoffError: No tool returned it.
+        HandoffError: No tool returned it for this stock.
     """
     written = source_key(str(text or ""))
-    days = [day for key, day in sources.items() if key and key in written]
+    days = [day for key, day in sources.get(who, {}).items() if key and key in written]
     if not days:
-        raise HandoffError(f"{who}: the source must be the accession number of a filing or the exact title of an article your tools returned in this run, got {text!r}")
+        raise HandoffError(f"{who}: the source must be the accession number of a filing or the exact title of an article about {who} that your tools returned in this run, got {text!r}")
     return max(days)
 
 
@@ -112,13 +112,13 @@ def due_date(value: Any, today: date, latest_sessions: int, who: str) -> date:
     return due
 
 
-def apply_review(holding: Holding, review: Mapping[str, Any], sources: Mapping[str, date], today: date, params: DiamondsParams) -> Holding:
+def apply_review(holding: Holding, review: Mapping[str, Any], sources: Mapping[str, Mapping[str, date]], today: date, params: DiamondsParams) -> Holding:
     """The holding after the researcher's review of its milestone.
 
     Args:
         holding: The holding as it is.
         review: `verdict`, `state`, `source`, `next_milestone`, `next_due`.
-        sources: Day by `source_key` of what the tools returned in this run.
+        sources: Day by ticker, then by `source_key`, of what the tools returned in this run.
         today: The session.
         params: The settings.
 

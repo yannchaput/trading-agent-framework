@@ -72,13 +72,13 @@ class ResearchRecorder(SubmitRecorder):
         super().__init__()
         self._params = params
 
-    def arm(self, *, state: BookState, pool: Collection[str], sources: Mapping[str, date], today: date) -> None:
+    def arm(self, *, state: BookState, pool: Collection[str], sources: Mapping[str, Mapping[str, date]], today: date) -> None:
         """Expect one answer.
 
         Args:
             state: The holdings to review and the recent sales.
             pool: Tickers that may be bought today.
-            sources: Day by `source_key`, filled by the tools while the researcher works.
+            sources: Day by ticker, then by `source_key`, filled by the tools while the researcher works.
             today: The session.
         """
         self._arm(SUBMIT_RESEARCH, {"state": state, "pool": pool, "sources": sources, "today": today})

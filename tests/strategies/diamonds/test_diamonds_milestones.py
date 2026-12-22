@@ -17,7 +17,7 @@ PARAMS = DiamondsParams()
 LOG = ColorLogger(logging.getLogger("diamonds-test"), "diamonds")
 TODAY = date(2025, 5, 7)  # a Wednesday
 HELD = Holding("AAA", bought_on=date(2025, 4, 1), milestone="Q1 results: positive cash flow", due=date(2025, 5, 6), set_on=date(2025, 4, 1), source="old 8-k", exit_trigger="cash under $10M")
-SOURCES = {"0001-25-000001": date(2025, 5, 6), "aaa beats estimates": date(2025, 5, 7), "aaa hires a chief": date(2025, 4, 1)}
+SOURCES = {"AAA": {"0001-25-000001": date(2025, 5, 6), "aaa beats estimates": date(2025, 5, 7), "aaa hires a chief": date(2025, 4, 1)}}
 
 
 def _review(state: str, *, source: str = "", next_milestone: str = "", next_due: str = "", verdict: str = "keep") -> dict[str, Any]:

@@ -117,7 +117,8 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
     start = market_sessions(WINDOW)[0].open - timedelta(hours=1)
     strategy = DiamondsStrategy(FakeBroker(FakeClock(start), "diamonds"), mode=TradingMode.BACKTESTING, project_root=tmp_path)
     strategy.regime_source = FakeRegimeSource()
-    news = FakeNewsProvider({"ACME": [{"headline": "Acme wins a big contract", "created_at": "2025-01-10T08:00:00Z", "symbols": ["ACME"], "source": "x", "url": "", "summary": "", "content": ""}]})
+    article = {"headline": "Acme wins a big contract", "created_at": "2025-01-10T08:00:00Z", "symbols": ["ACME", "DEAD"], "source": "x", "url": "", "summary": "", "content": ""}
+    news = FakeNewsProvider({"ACME": [article]})
 
     result = strategy.run_backtesting(start=start, end=market_sessions(WINDOW)[-1].close, budget=Decimal(10_000), news_source=news)
 

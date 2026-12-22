@@ -92,7 +92,7 @@ class _World:
     def __init__(self, tmp_path: Path) -> None:
         self.clock = FakeClock(MONDAY)
         self.broker = _Broker(self.clock, strategy_name="diamonds")
-        article = {"headline": "Acme wins a big contract", "created_at": "2026-09-14T08:00:00Z", "symbols": ["ACME"], "source": "x", "url": "", "summary": "", "content": ""}
+        article = {"headline": "Acme wins a big contract", "created_at": "2026-09-14T08:00:00Z", "symbols": ["ACME", "NEXT"], "source": "x", "url": "", "summary": "", "content": ""}
         self.broker.news = FakeNewsProvider({"ACME": [article]})
         self.broker.last_prices = {symbol: Decimal(50) for symbol in ("ACME", "FLAT", "NEXT", "HELD")}
         self.broker.bar_frames = {symbol: make_bars_frame(closes, start=et(2025, 12, 1)) for symbol, closes in (("ACME", FELL), ("NEXT", FELL), ("FLAT", [50.0] * 270))}

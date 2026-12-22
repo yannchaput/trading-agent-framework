@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError, TradingFrameworkError
@@ -34,16 +35,16 @@ _MAX_TRADES = 20
 class Sources:
     """The filings and articles the tools returned in this run: what a milestone may be based on.
 
-    `seen` holds their day by `source_key`. It is one mapping for the whole run, so a recorder armed with it sees later additions.
+    `seen` holds their day by ticker, then by `source_key`: a filing says nothing about another company. It is one mapping for the whole run, so a recorder armed with it sees later additions.
     """
 
     def __init__(self) -> None:
         """Start without any source."""
-        self.seen: dict[str, date] = {}
+        self.seen: dict[str, dict[str, date]] = {}
 
-    def add(self, name: str, day: date) -> None:
-        """Remember a filing number or an article title, and its day."""
-        self.seen[source_key(name)] = day
+    def add(self, symbol: str, name: str, day: date) -> None:
+        """Remember a filing number or an article title about a stock, and its day."""
+        self.seen.setdefault(symbol.strip().upper(), {})[source_key(name)] = day
 
     def clear(self) -> None:
         """Forget them all, before a new run."""
@@ -58,9 +59,11 @@ def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) ->
         def call(*args: Any, **kwargs: Any) -> dict[str, Any]:
             answer = tool(*args, **kwargs)
             for filing in answer.get("filings", []):
-                sources.add(filing["accession_number"], date.fromisoformat(filing["filing_date"]))
+                sources.add(answer["symbol"], filing["accession_number"], date.fromisoformat(filing["filing_date"]))
             for article in answer.get("facts", {}).get("articles", []):
-                sources.add(str(article["headline"]), datetime.fromisoformat(str(article["created_at"])).astimezone(MARKET_TZ).date())
+                day = datetime.fromisoformat(str(article["created_at"])).astimezone(MARKET_TZ).date()
+                for symbol in article["symbols"]:
+                    sources.add(from_alpaca_symbol(symbol), str(article["headline"]), day)
             return answer
 
         return call
@@ -193,7 +196,7 @@ def diamond_tools(
             return {"error": str(exc)}
         if text is None:
             return {"error": f"the 8-K {filing['accessionNumber']} of {filing['filingDate']} has no press release attached"}
-        sources.add(filing["accessionNumber"], date.fromisoformat(filing["filingDate"]))
+        sources.add(symbol, filing["accessionNumber"], date.fromisoformat(filing["filingDate"]))
         return {"symbol": symbol, "accession_number": filing["accessionNumber"], "filing_date": filing["filingDate"], "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
 
     def get_insider_trades(symbol: str) -> dict[str, Any]:
@@ -216,7 +219,7 @@ def diamond_tools(
                 if filing.issuer_cik.lstrip("0") != cik.lstrip("0"):
                     continue  # the company trading another company's shares
                 trades += filing.trades
-                sources.add(row["accessionNumber"], filed)
+                sources.add(symbol, row["accessionNumber"], filed)
         except FundamentalsError as exc:
             return {"error": str(exc)}
         answer: dict[str, Any] = {

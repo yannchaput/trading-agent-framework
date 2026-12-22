@@ -11,7 +11,7 @@ from trading_agent_strategies.diamonds.milestones import BookState, Holding
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 
 TODAY = date(2025, 5, 7)
-SOURCES = {"0001-25-000001": date(2025, 5, 6)}
+SOURCES = {symbol: {"0001-25-000001": date(2025, 5, 6)} for symbol in ("NEW", *(f"N{i}" for i in range(12)))} | {"HELD": {"0002-25-000002": date(2025, 5, 6)}}
 
 
 def _held(symbol: str) -> Holding:
@@ -69,6 +69,8 @@ def test_no_pick_is_a_valid_answer_and_a_sold_holding_has_no_target() -> None:
         pytest.param([_review(), _review()], [], "twice", id="a holding reviewed twice"),
         pytest.param([_review(), _review("NEW")], [], "not held", id="a review of a stock not held"),
         pytest.param([_review()], [_pick("HELD")], "already held", id="a pick already held"),
+        pytest.param([_review()], [_pick(source="0002-25-000002")], "about NEW", id="a pick based on another company's filing"),
+        pytest.param([_review(state="met", source="0001-25-000001", next_milestone="Q3", next_due="2025-07-30")], [], "about HELD", id="a milestone met by another company's filing"),
         pytest.param([_review()], [_pick("AAPL")], "search_fallen_stocks", id="a pick outside the pool"),
         pytest.param([_review()], [_pick("SOLD")], "20 sessions", id="a pick in cooldown"),
         pytest.param([_review()], [_pick(), _pick()], "twice", id="a pick twice"),

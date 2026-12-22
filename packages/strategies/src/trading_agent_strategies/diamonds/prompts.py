@@ -33,7 +33,7 @@ HOLDINGS
 - Review every holding in the context, each with its open thesis. Has the reason to own it become stronger or weaker? Sell when its catalyst \
 failed or its exit trigger was hit.
 - Every holding waits for a milestone: a dated event that will show whether the turnaround is real. Report its state:
-  - pending: the event has not happened. Leave next_milestone and next_due empty. You cannot replace a pending milestone.
+  - pending: the event has not happened. Leave source, next_milestone and next_due empty; say what is new in the reason. You cannot replace a pending milestone.
   - met: it happened and it was good. Name a source newer than the milestone, and set the next milestone, or sell.
   - missed: it happened and it was bad, or it will not happen. The verdict must be sell.
   - moved: the company published a new date. Name that source and give next_due, at most {params.extension_sessions} sessions later. This is \
@@ -46,7 +46,7 @@ NEW PICKS
 {params.max_weight:.0%} target weight, and at most {params.invested:.0%} invested in total.
 - Each pick needs why it fell, the catalyst, a clear exit trigger, and a milestone due within {params.milestone_sessions} sessions, such as \
 the next quarterly results with what they must show.
-- The source must be the accession number of a filing or the exact title of an article that your tools returned today.
+- The source must be the accession number of a filing or the exact title of an article about that stock, and one that your tools returned today.
 - A stock sold in the last {params.cooldown_sessions} sessions cannot be bought again.
 
 End by calling submit_research. Weights are fractions of the portfolio (0.08 is a small position). If it returns an error, correct that \
