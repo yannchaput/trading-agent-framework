@@ -15,18 +15,20 @@ import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, TypeIs, cast
 from uuid import uuid4
 
 from trading_agent_framework.backtesting import fills
 from trading_agent_framework.backtesting.data.base import BacktestDataSource
+from trading_agent_framework.backtesting.delistings import Ending, EndingLookup
 from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord, Ledger
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.brokers.news import NewsProvider
 from trading_agent_framework.brokers.tracker import OrderTracker
+from trading_agent_framework.config.env import find_project_root
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
@@ -34,10 +36,12 @@ from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderS
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
-from trading_agent_framework.utils.clock import MarketClock
+from trading_agent_framework.utils.clock import MARKET_TZ, MarketClock, MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BacktestError, BrokerError, OrderValidationError
 
 logger = logging.getLogger(__name__)
+
+HALT_SESSIONS = 10  # a stock without bars for more sessions than this, up to the end of the run, stopped trading
 
 
 @dataclass
@@ -109,6 +113,8 @@ class BacktestBroker(Broker):
         slippage: Decimal = Decimal(0),
         tracker: OrderTracker | None = None,
         news_source: NewsProvider | None = None,
+        sessions: Sequence[MarketSession] = (),
+        endings: Callable[[str, date, str | None], Ending] | None = None,
     ) -> None:
         """Create a simulated broker over a historical data source.
 
@@ -122,6 +128,9 @@ class BacktestBroker(Broker):
             slippage: Fractional price slippage applied against the trader.
             tracker: Order tracker; a fresh one is created when omitted.
             news_source: News provider served to the agent's news tool; an Alpaca provider is built lazily when omitted.
+            sessions: Every session of the run, to tell a stock that stopped trading from one that is halted.
+            endings: Answers how a stock that stopped trading ended, from its symbol, last session and SEC company id; an
+                `EndingLookup` is built lazily when omitted.
         """
         super().__init__(strategy_name, tracker, clock=clock, is_paper=True)
         self._data_source = data_source
@@ -132,6 +141,11 @@ class BacktestBroker(Broker):
         self._positions: dict[Asset, Position] = {}
         self._news_source = news_source
         self._pending: dict[str, _PendingOrder] = {}
+        self._endings = endings
+        self._run_end = sessions[-1].close if sessions else None
+        # A last bar closing before this one leaves more than HALT_SESSIONS sessions without a bar.
+        self._halt_start = sessions[-HALT_SESSIONS - 1].close if len(sessions) > HALT_SESSIONS else None
+        self._last_closes: dict[Asset, datetime | None] = {}
         self.ledger = Ledger()
         # The tripwire (`_one_thread`): the threads inside (thread id -> depth), which of them writes, the first overlap.
         self._entry_lock = threading.Lock()
@@ -182,6 +196,9 @@ class BacktestBroker(Broker):
             raise OrderValidationError("backtesting only supports quantity-based orders, not notional orders")
         if order.order_type is OrderType.TRAIL and (order.trail_price is None) == (order.trail_percent is None):
             raise OrderValidationError("a trailing stop order needs exactly one of trail_price or trail_percent")
+        last_close = self._last_bar_close(order.asset, self.clock.now())
+        if self._stopped(last_close, self.clock.now()):
+            raise OrderValidationError(f"{order.asset.symbol} stopped trading on {last_close.astimezone(MARKET_TZ).date()}: it can no longer be bought or sold")
         # Reject against the projection (cash/holdings once every pending order fills) *before*
         # tracking, so a rejected order never enters the tracker and the caller -- an LLM agent
         # through `submit_order`, which turns the exception into `{"error": ...}` -- finds out
@@ -458,11 +475,14 @@ class BacktestBroker(Broker):
         """Market value of all positions at the latest bars up to `cutoff`."""
         total = Decimal(0)
         for asset, position in self._positions.items():
-            bar = self._latest_bar(asset, cutoff)
-            price = bar.close if bar is not None else (position.avg_fill_price or Decimal(0))
             signed_qty = position.quantity if position.side is PositionSide.LONG else -position.quantity
-            total += signed_qty * price
+            total += signed_qty * self._holding_price(asset, position, cutoff)
         return total
+
+    def _holding_price(self, asset: Asset, position: Position, cutoff: datetime) -> Decimal:
+        """Close of the latest bar up to `cutoff`, else what the position cost."""
+        bar = self._latest_bar(asset, cutoff)
+        return bar.close if bar is not None else (position.avg_fill_price or Decimal(0))
 
     # --- pending-order projection -------------------------------------------------------
 
@@ -537,11 +557,53 @@ class BacktestBroker(Broker):
 
     @_tripwire(write=True)
     def on_advance(self, previous_now: datetime, new_now: datetime) -> None:
-        """Registered as `BacktestClock.on_advance`: process fills, then sample equity; aborts after a two-thread overlap."""
+        """Registered as `BacktestClock.on_advance`: process fills, close stopped holdings, then sample equity; aborts after a two-thread overlap."""
         if self._overlap is not None:
             raise BacktestError(self._overlap)
         self._process_pending(new_now)
+        self._settle_stopped(new_now)
         self._sample_equity(new_now)
+
+    # --- stocks that stopped trading ----------------------------------------------------
+
+    def _last_bar_close(self, asset: Asset, now: datetime) -> datetime | None:
+        """When the last bar of `asset` in the whole run closes. It may lie in the future: never show it to the strategy.
+
+        Not read through `_source_bars`, the only exception: `_stopped` compares it with `now` before anything uses it.
+        """
+        return None if self._run_end is None else self._data_source.last_bar_close(asset, now, self._run_end)
+
+    def _stopped(self, last_close: datetime | None, now: datetime) -> TypeIs[datetime]:
+        """Whether a stock with this last bar has stopped trading, as opposed to being halted at the end of the run."""
+        return last_close is not None and self._halt_start is not None and last_close < min(now, self._halt_start)
+
+    def _settle_stopped(self, now: datetime) -> None:
+        """Cancel the orders on every stock that stopped trading, and close the holding at what a holder received."""
+        assets = {*self._positions, *(pending.asset for pending in self._pending.values())}
+        # Kept only while the asset is held or ordered: another company can take the ticker later.
+        self._last_closes = {asset: self._last_closes[asset] if asset in self._last_closes else self._last_bar_close(asset, now) for asset in assets}
+        for asset, last_close in self._last_closes.items():
+            if not self._stopped(last_close, now):
+                continue
+            for pending in [pending for pending in self._pending.values() if pending.asset == asset]:
+                self.cancel_order(pending.order)
+            position = self._positions.get(asset)
+            if position is not None:
+                self._close_stopped(position, last_close.astimezone(MARKET_TZ).date(), now)
+
+    def _close_stopped(self, position: Position, last_session: date, now: datetime) -> None:
+        """Sell a holding of a stock that stopped trading at its last price times the payout, without fee or slippage."""
+        if self._endings is None:
+            self._endings = EndingLookup(find_project_root())
+        asset = position.asset
+        ending = self._endings(asset.symbol, last_session, self._data_source.company_id(asset, now))
+        price = self._holding_price(asset, position, now) * ending.payout
+        order = Order(strategy_name=self.strategy_name, asset=asset, side=OrderSide.SELL, quantity=position.quantity)
+        order.client_order_id = f"{self.strategy_name}:{order.identifier}"
+        self.tracker.track_unprocessed(order)
+        self.tracker.process_trade_event(order, OrderEvent.NEW)
+        self._book(order, price, fee=Decimal(0), slippage=Decimal(0), time=now, event_kind=f"delisting: {ending.reason}")
+        logger.info("%s stopped trading on %s (%s): %s shares closed for %s", asset.symbol, last_session, ending.reason, position.quantity, position.quantity * price)
 
     def _bars_after(self, asset: Asset, after: datetime, cutoff: datetime) -> list[tuple[fills.Bar, datetime]]:
         """Every bar of `asset` closing in `(after, cutoff]`, oldest first, read through `_source_bars`.
@@ -681,31 +743,37 @@ class BacktestBroker(Broker):
         return None
 
     def _fill(self, order: Order, raw_price: Decimal, bar_time: datetime) -> None:
-        """Execute `order` at `raw_price`: apply slippage and fees, move cash, update positions and the ledger."""
+        """Execute `order` at `raw_price` with slippage and fees."""
+        execution_price, fee, _ = self._execution_terms(order, raw_price)
+        self._book(order, execution_price, fee=fee, slippage=(execution_price - raw_price).copy_abs(), time=bar_time)
+
+    def _book(self, order: Order, price: Decimal, *, fee: Decimal, slippage: Decimal, time: datetime, event_kind: str = "trade") -> None:
+        """Record `order` as filled at `price`: move cash, update positions, the ledger and the tracker."""
         assert order.quantity is not None  # notional orders are rejected at submission
-        execution_price, fee, notional = self._execution_terms(order, raw_price)
         quantity = order.quantity
+        notional = price * quantity
         if order.side is OrderSide.BUY:
             self._cash -= notional + fee
         else:
             self._cash += notional - fee
-        self._apply_to_position(order.asset, order.side, quantity, execution_price)
+        self._apply_to_position(order.asset, order.side, quantity, price)
         self.ledger.record_fill(
             FillRecord(
-                time=bar_time,
+                time=time,
                 identifier=order.identifier,
                 symbol=order.asset.symbol,
                 side=order.side,
                 order_type=order.order_type,
                 quantity=order.quantity,
                 filled_quantity=quantity,
-                price=execution_price,
+                price=price,
                 trade_cost=fee,
-                trade_slippage=(execution_price - raw_price).copy_abs(),
+                trade_slippage=slippage,
+                event_kind=event_kind,
             )
         )
-        order.avg_fill_price = execution_price
-        self.tracker.process_trade_event(order, OrderEvent.FILLED, price=execution_price, filled_quantity=quantity)
+        order.avg_fill_price = price
+        self.tracker.process_trade_event(order, OrderEvent.FILLED, price=price, filled_quantity=quantity)
 
     def _apply_to_position(self, asset: Asset, side: OrderSide, quantity: Decimal, price: Decimal) -> None:
         """Update the held quantity and average price after a fill."""

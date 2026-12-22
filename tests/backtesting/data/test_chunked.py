@@ -148,3 +148,13 @@ def test_a_minute_cutoff_in_the_overlap_is_served_and_one_before_it_raises() -> 
 
 def test_the_name_mirrors_the_inner_source() -> None:
     assert YearChunkedData(START, LONG_END, inner=_Factory()).name == "fake"
+
+
+def test_asking_for_the_last_bar_of_the_run_does_not_move_the_minute_chunk() -> None:
+    factory = _Factory(make_close_indexed_frame([10.0, 11.0], start=START + timedelta(days=1)))
+    data = YearChunkedData(START, LONG_END, inner=factory)
+
+    assert data.last_bar_close(A, START, LONG_END) == START + timedelta(days=2)
+    data.load([A], START, LONG_END, "minute")
+
+    assert factory.windows[-1] == chunk_window(0, START, LONG_END)

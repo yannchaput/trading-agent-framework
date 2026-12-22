@@ -112,6 +112,10 @@ class YearChunkedData(BacktestDataSource):
         """
         return self._whole.sessions(start, end)
 
+    def last_bar_close(self, asset: Asset, at: datetime, end: datetime) -> datetime | None:
+        """Asked of the whole-window source: a `bars()` call at `end` would move the position to the last chunk."""
+        return self._whole.last_bar_close(asset, at, end)
+
     def _minute_for(self, cutoff: datetime) -> BacktestDataSource:
         """The minute source serving `cutoff` (lock held). An earlier chunk is served only within the current fetch window."""
         index = chunk_index(cutoff, self._start, self._end)

@@ -15,6 +15,7 @@ import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock
 
+from trading_agent_framework.backtesting.delistings import BANKRUPTCY, EndingLookup
 from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord
 from trading_agent_framework.backtesting.runner import BacktestResult, _fee_totals, _session_equity_samples, run_backtest
 from trading_agent_framework.backtesting.warmup import warmup_calendar_days
@@ -1002,3 +1003,29 @@ def test_session_equity_ignores_the_next_sessions_pre_open_sample() -> None:
     reduced = _session_equity_samples(samples, sessions)
 
     assert [(s.time, s.portfolio_value) for s in reduced] == [(at(2, 16), Decimal(110)), (at(3, 16), Decimal(120))]
+
+
+def test_run_backtest_closes_a_delisted_holding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(EndingLookup, "__call__", lambda self, symbol, last_session, cik: BANKRUPTCY)
+    sessions = _sessions(date(2026, 1, 5), 20)
+    source = FakeBacktestDataSource()
+    source.set_sessions(sessions)
+    source.set_bars(AAPL, _bars(sessions[:5], [150.0] * 5))
+    source.set_bars(SPY, _bars(sessions, [400.0] * 20))
+    start = sessions[0].open - timedelta(hours=1)
+
+    result = run_backtest(
+        _placeholder_strategy(BuyOnceStrategy, tmp_path, start),
+        start=start,
+        end=sessions[-1].close,
+        budget=Decimal(10000),
+        data_source=source,
+        benchmark="SPY",
+        timestep="day",
+        slippage=Decimal(0),
+        risk_free_rate=0.0,
+    )
+
+    trades = pd.read_parquet(result.run_dir / "trades.parquet")
+    assert list(trades["event_kind"]) == ["trade", "delisting: bankruptcy"]
+    assert pd.read_parquet(result.run_dir / "equity.parquet")["portfolio_value"].iloc[-1] == 9250

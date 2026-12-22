@@ -20,6 +20,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any, cast
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
@@ -55,3 +56,15 @@ class BacktestDataSource(ABC):
     @abstractmethod
     def sessions(self, start: datetime, end: datetime) -> list[MarketSession]:
         """Trading sessions in [start, end], early closes included where known."""
+
+    def last_bar_close(self, asset: Asset, at: datetime, end: datetime) -> datetime | None:
+        """Close of the last daily bar up to `end` of the company that owns the ticker at `at`; None without data.
+
+        It looks past the simulated clock, so only `BacktestBroker` may call it, to detect a stock that stopped trading.
+        """
+        bars = self.bars(asset, end, 1, "day")
+        return None if bars is None or bars.df.empty else cast(Any, bars.df.index)[-1].to_pydatetime()
+
+    def company_id(self, asset: Asset, at: datetime) -> str | None:
+        """SEC company id (CIK) of the owner of the ticker at `at`; None when the source does not know it."""
+        return None

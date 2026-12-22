@@ -263,6 +263,7 @@ def _run(
         fees=fees,
         slippage=slippage,
         news_source=news_source,
+        sessions=sessions,
     )
     clock.on_advance = broker.on_advance
 
