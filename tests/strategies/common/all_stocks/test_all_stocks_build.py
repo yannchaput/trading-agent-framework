@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -35,6 +36,7 @@ class Market:
         self.tmp_path = tmp_path
         self.today = TODAY
         self.live = ["AAPL"]
+        self.unanswered: list[str] = []
         self.bars = FakeBarsClient(YESTERDAY, [Company("AAPL", OLD, YESTERDAY)])
         self.actions = FakeCorporateActionsClient()
         self.filings: list[tuple[int, str, str, str]] = []  # cik, name, ticker, YYYYMMDD
@@ -70,7 +72,7 @@ class Market:
             output_dir=self.tmp_path / "out",
             cache_dir=self.tmp_path / "cache",
             today=lambda: self.today,
-            pool=lambda: HistoryPool(self.live, []),
+            pool=lambda: HistoryPool(self.live, self.unanswered),
             edgar=self.edgar(),
             bars_client=self.bars,
             actions_client=self.actions,
@@ -368,14 +370,15 @@ def test_cli_builds_the_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert calls == [(JANUARY, MARCH, tmp_path)]
 
 
-def test_cli_exits_on_a_failed_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("arguments", [["--all-stocks", "--history"], ["--history"]])
+def test_cli_exits_on_a_failed_build(arguments: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def failing(*_: object, **__: object) -> AllStocks:
         raise UniverseHistoryError("no bars")
 
     monkeypatch.setattr(build, "ensure_all_stocks", failing)
 
     with pytest.raises(SystemExit):
-        _run_cli(monkeypatch, "--all-stocks", "--history", "--start", "2024-01", "--output-dir", str(tmp_path))
+        _run_cli(monkeypatch, *arguments, "--start", "2024-01", "--output-dir", str(tmp_path))
 
 
 def test_the_top_stocks_are_cut_to_the_largest_dollar_volume(top_market: Market) -> None:
@@ -492,3 +495,66 @@ def test_the_parameters_of_the_top_stocks(top_market: Market) -> None:
         "still_trading": 0,
         "filers_without_ticker": 0,
     }
+
+
+def test_a_build_waits_for_another_one_and_uses_its_result(market: Market) -> None:
+    first = market.build()
+    (saved := market.tmp_path / "out" / ALL_STOCKS.history_file).rename(hidden := market.tmp_path / "hidden")
+    market.bars.requests.clear()
+    locked = threading.Event()
+
+    def other_run() -> None:
+        with batch._build_lock(market.tmp_path / "cache"):
+            locked.set()
+            threading.Event().wait(0.3)
+            hidden.rename(saved)
+
+    thread = threading.Thread(target=other_run)
+    thread.start()
+    assert locked.wait(5)
+
+    assert market.build() == first
+    thread.join()
+    assert market.bars.requests == []
+
+
+def test_a_pool_is_reused_until_the_next_month(market: Market) -> None:
+    market.unanswered = ["UN1"]
+    market.build(JANUARY, JANUARY)
+    market.live, market.unanswered = ["AAPL", "MSFT"], []
+    market.bars.companies.append(Company("MSFT", OLD, YESTERDAY))
+
+    reused = market.build(JANUARY, MARCH).history
+    market.today = date(2024, 10, 1)
+    fresh = market.build(JANUARY, date(2024, 9, 2)).history
+
+    assert (reused.pool_size, reused.unanswered) == (1, ("UN1",))
+    assert (fresh.pool_size, fresh.unanswered) == (2, ())
+
+
+def test_one_percent_of_stocks_without_bars_is_recorded_and_more_is_refused(market: Market) -> None:
+    for i in range(98):
+        market.add(f"S{i}")
+    market.live.append("GONE")
+    assert market.build().history.bars_absent == ("GONE",)
+
+    market.live.append("LOST")
+    (market.tmp_path / "cache" / "pool.json").unlink()
+    with pytest.raises(UniverseHistoryError, match="2 of 101.*GONE, LOST"):
+        market.build(JANUARY, date(2024, 4, 1))
+
+
+def test_cli_builds_the_filtered_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top_market: Market, capsys: pytest.CaptureFixture[str]) -> None:
+    built = top_market.build(spec=TOP_STOCKS)
+    calls = []
+
+    def fake(start: date, end: date, *, output_dir: Path) -> AllStocks:
+        calls.append((start, end, output_dir))
+        return built
+
+    monkeypatch.setattr(build, "ensure_universe_history", fake)
+
+    _run_cli(monkeypatch, "--history", "--start", "2024-01", "--end", "2024-03", "--output-dir", str(tmp_path))
+
+    assert calls == [(JANUARY, MARCH, tmp_path)]
+    assert "2024-03: 1 symbols" in capsys.readouterr().out
