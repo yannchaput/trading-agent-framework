@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 # gap or a short halt.
 _MAX_STALE_SESSIONS = HALT_SESSIONS
 
+YAHOO_SOURCE = "yahoo"
+ALPACA_SOURCE = "alpaca"
+
 
 def _month_key(day: date) -> str:
     return f"{day.year:04d}-{day.month:02d}"
@@ -54,6 +57,8 @@ class UniverseHistory:
     `months` maps "YYYY-MM" to that month's
     symbols, best first.
 
+    `source` says where the prices come from, and `min_market_cap` is 0 for a history: past market caps are unknown.
+
     `pool_date`, `pool_size`, `unanswered` and `bars_absent` describe the candidate pool of the LATEST build, which
     also ranked every month of an earlier build that this one extended: an extension keeps the older months as they
     were saved. `pool_size` is the number of pool symbols; `unanswered` the candidates whose common-stock check got
@@ -71,6 +76,8 @@ class UniverseHistory:
     pool_size: int = 0
     unanswered: tuple[str, ...] = ()
     bars_absent: tuple[str, ...] = ()
+    source: str = ALPACA_SOURCE
+    min_market_cap: float = 0.0
 
     def on(self, day: date) -> list[str]:
         """The list of `day`'s month. Never falls back to another month: a missing month is an error."""
@@ -93,24 +100,25 @@ class UniverseHistory:
             symbols.update(self.months[key])
         return sorted(symbols)
 
-    def to_json(self) -> dict[str, Any]:
-        """Serialise the history.
-
-        Returns:
-            A JSON-ready mapping with the build parameters, counts and each month's symbols.
-        """
+    def header(self) -> dict[str, Any]:
+        """The build parameters and counts, JSON-ready: what a live universe file and a history file both start with."""
         return {
             "built": self.built.isoformat(),
+            "source": self.source,
             "pool_date": self.pool_date.isoformat(),
             "top_n": self.top_n,
+            "min_market_cap": self.min_market_cap,
             "min_price": self.min_price,
             "min_dollar_volume": self.min_dollar_volume,
             "lookback": self.lookback,
             "pool_size": self.pool_size,
             "unanswered": list(self.unanswered),
             "bars_absent": list(self.bars_absent),
-            "months": {key: list(symbols) for key, symbols in self.months.items()},
         }
+
+    def to_json(self) -> dict[str, Any]:
+        """Serialise the history: its header, then each month's symbols."""
+        return {**self.header(), "months": {key: list(symbols) for key, symbols in self.months.items()}}
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> UniverseHistory:
@@ -133,6 +141,9 @@ class UniverseHistory:
             pool_size=int(data.get("pool_size", 0)),
             unanswered=tuple(data.get("unanswered", ())),
             bars_absent=tuple(data.get("bars_absent", ())),
+            # Before `source` was saved, the top 1,200 came from Yahoo and the list without a limit (0) from Alpaca.
+            source=data.get("source", YAHOO_SOURCE if data["top_n"] else ALPACA_SOURCE),
+            min_market_cap=float(data.get("min_market_cap", 0.0)),
         )
 
     def save(self, path: Path) -> None:

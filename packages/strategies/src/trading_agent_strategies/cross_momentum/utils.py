@@ -353,6 +353,11 @@ def save_equity_history(value: float, today_str: str, filepath: Path) -> None:
             pass
 
 
+def _universe_date(data: dict) -> str | None:
+    """The day a universe file was built; files saved before 2026-12-22 call it `date`."""
+    return data.get("built") or data.get("date")
+
+
 def load_cross_momentum_universe() -> list[str]:
     """Load the pre-computed universe for cross-sectional momentum.
 
@@ -366,7 +371,7 @@ def load_cross_momentum_universe() -> list[str]:
         try:
             data = json.loads(_UNIVERSE_FILE.read_text())
             symbols = data.get("symbols", [])
-            logger.info("Loaded %s symbols from %s (dated %s)", len(symbols), _UNIVERSE_FILE, data.get("date", "unknown"))
+            logger.info("Loaded %s symbols from %s (dated %s)", len(symbols), _UNIVERSE_FILE, _universe_date(data) or "unknown")
             return symbols
         except (json.JSONDecodeError, KeyError) as e:
             logger.error("Failed to parse universe file %s: %s", _UNIVERSE_FILE, e)
@@ -385,7 +390,7 @@ def get_cross_momentum_universe_last_date() -> datetime | None:
     if _UNIVERSE_FILE.exists():
         try:
             data = json.loads(_UNIVERSE_FILE.read_text())
-            date_str = data.get("date")
+            date_str = _universe_date(data)
             if date_str:
                 return datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=UTC)
         except (json.JSONDecodeError, KeyError, ValueError) as e:

@@ -1173,11 +1173,51 @@ def test_screen_tickers_reports_rejected_with_reason_split(monkeypatch):
     out = io.StringIO()
     monkeypatch.setattr(batch, "console", Console(file=out, width=200))
 
-    passed = batch.screen_tickers(list(infos), max_workers=1)
+    passed, rejected = batch.screen_tickers(list(infos), max_workers=1)
 
     text = out.getvalue()
     assert [row["symbol"] for row in passed] == ["A"]
+    assert {reason: sorted(tickers) for reason, tickers in rejected.items()} == {"market cap below threshold": ["B", "C"], "fetch failed": ["D"]}
     assert "1 passed, 3 rejected" in text
     assert "2 market cap below threshold" in text
     assert "1 fetch failed" in text
     assert "failed," not in text.replace("fetch failed", "")
+
+
+def _live_file() -> dict:
+    rows = [{"symbol": "SMALL", "market_cap": 3e9}, {"symbol": "LARGE", "market_cap": 9e9}]
+    rejected = {"fetch failed": ["B", "A"], "no volume": ["C"], "price below threshold": ["D"]}
+    return batch.build_universe_json(rows, rejected, source="nasdaq")
+
+
+def test_the_live_and_history_files_have_the_same_header() -> None:
+    live, history = _live_file(), _saved_history({"2024-02": ("AAA",)}).to_json()
+
+    assert list(live)[:-1] == list(history)[:-1]
+    assert (list(live)[-1], list(history)[-1]) == ("symbols", "months")
+
+
+def test_the_live_header_describes_the_screen() -> None:
+    today = date.today().isoformat()
+
+    assert _live_file() == {
+        "built": today,
+        "source": "nasdaq",
+        "pool_date": today,
+        "top_n": 1200,
+        "min_market_cap": 2_000_000_000,
+        "min_price": 10.0,
+        "min_dollar_volume": 20_000_000,
+        "lookback": 63,
+        "pool_size": 6,
+        "unanswered": ["A", "B"],
+        "bars_absent": ["C"],
+        "symbols": ["LARGE", "SMALL"],
+    }
+
+
+def test_the_live_file_is_saved_with_a_dated_copy(tmp_path: Path) -> None:
+    batch.save_universe(_live_file(), tmp_path)
+
+    dated = tmp_path / f"us_stock_universe_{date.today().isoformat()}.json"
+    assert dated.read_text() == (tmp_path / "us_stock_universe.json").read_text()

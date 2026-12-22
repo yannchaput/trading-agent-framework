@@ -17,7 +17,7 @@ Filters:
   - Average daily dollar volume > $20M
   - Top 1200 by market cap
 
-Output: JSON file with date, source metadata, and sorted symbol list.
+Output: JSON file with the same header as the history file, then the symbols, largest first.
 
 History mode (`--history`): the point-in-time universe of strategies/common/universe_history.py, one top-1200 list
 per month ranked only on data dated before that month, for backtests (`ensure_universe_history`). Its Yahoo bars
@@ -54,7 +54,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -77,8 +77,8 @@ from trading_agent_framework.backtesting.data.yahoo import (
 )
 from trading_agent_framework.config import find_project_root
 from trading_agent_framework.utils.errors import UniverseHistoryError
-from trading_agent_strategies.common.universe_history import UniverseHistory, _month_keys, monthly_lists
-from trading_agent_strategies.common.universe_params import MIN_DOLLAR_VOLUME, MIN_MARKET_CAP, MIN_PRICE
+from trading_agent_strategies.common.universe_history import YAHOO_SOURCE, UniverseHistory, _month_keys, monthly_lists
+from trading_agent_strategies.common.universe_params import LOOKBACK, MIN_DOLLAR_VOLUME, MIN_MARKET_CAP, MIN_PRICE, TOP_N
 
 
 def default_output_dir() -> Path:
@@ -486,7 +486,7 @@ def _screen_single_ticker(ticker: str) -> tuple[dict | None, str]:
     return row, ""
 
 
-def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
+def screen_tickers(tickers: list[str], max_workers: int = 3) -> tuple[list[dict], dict[str, list[str]]]:
     """Screen a list of tickers using yfinance in parallel.
 
     Prints how many passed and how many were rejected, with the rejections split by reason: most of a run's
@@ -498,11 +498,12 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
         max_workers: Number of parallel threads for yfinance calls.
 
     Returns:
-        List of dicts for tickers that passed all filters.
+        A dict per ticker that passed all filters, and the rejected tickers by reason.
     """
     passed: list[dict] = []
     total = len(tickers)
-    rejections: Counter[str] = Counter()
+    rejected: dict[str, list[str]] = {}
+    rejected_count = 0
 
     # [progress.description] = style
     # {task.description} = dynamic text
@@ -523,12 +524,13 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> list[dict]:
                 if result is not None:
                     passed.append(result)
                 else:
-                    rejections[reason] += 1
-                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {rejections.total()} rejected")
+                    rejected.setdefault(reason, []).append(futures[future])
+                    rejected_count += 1
+                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {rejected_count} rejected")
 
-    split = ", ".join(f"{count} {reason}" for reason, count in rejections.most_common())
-    console.print(f"[bold green]Screening complete: {len(passed)} passed, {rejections.total()} rejected[/bold green]" + (f" ({split})" if split else ""))
-    return passed
+    split = ", ".join(f"{count} {reason}" for reason, count in Counter({reason: len(names) for reason, names in rejected.items()}).most_common())
+    console.print(f"[bold green]Screening complete: {len(passed)} passed, {rejected_count} rejected[/bold green]" + (f" ({split})" if split else ""))
+    return passed, rejected
 
 
 # ── History pool ────────────────────────────────────────────────────────────
@@ -722,8 +724,6 @@ def build_history_pool(
 # ── History build ───────────────────────────────────────────────────────────
 # `ensure_universe_history`: the backtest pre-step. Cache layout: see the module docstring.
 
-_HISTORY_TOP_N = 1200
-_HISTORY_LOOKBACK = 63
 HISTORY_BATCH_SIZE = 100  # symbols per Yahoo download
 # The bars start this many calendar days before the first needed month: 63 sessions are about 90 calendar days.
 _HISTORY_WARMUP_DAYS = 120
@@ -734,7 +734,7 @@ _HISTORY_FILE = "us_stock_universe_history.json"
 
 def _same_parameters(history: UniverseHistory) -> bool:
     """True when `history` was built with the parameters this build would use (else its months are not comparable)."""
-    return history.top_n == _HISTORY_TOP_N and history.lookback == _HISTORY_LOOKBACK and history.min_price == float(MIN_PRICE) and history.min_dollar_volume == float(MIN_DOLLAR_VOLUME)
+    return history.top_n == TOP_N and history.lookback == LOOKBACK and history.min_price == float(MIN_PRICE) and history.min_dollar_volume == float(MIN_DOLLAR_VOLUME)
 
 
 def _load_pool(cache_dir: Path) -> tuple[date, HistoryPool] | None:
@@ -1045,8 +1045,8 @@ def _build_history(
         missing,
         min_price=float(MIN_PRICE),
         min_dollar_volume=float(MIN_DOLLAR_VOLUME),
-        top_n=_HISTORY_TOP_N,
-        lookback=_HISTORY_LOOKBACK,
+        top_n=TOP_N,
+        lookback=LOOKBACK,
     )
     for month, listed in computed.items():
         if not listed:
@@ -1055,14 +1055,15 @@ def _build_history(
     history = UniverseHistory(
         built=now,
         pool_date=pool_date,
-        top_n=_HISTORY_TOP_N,
+        top_n=TOP_N,
         min_price=float(MIN_PRICE),
         min_dollar_volume=float(MIN_DOLLAR_VOLUME),
-        lookback=_HISTORY_LOOKBACK,
+        lookback=LOOKBACK,
         months=dict(sorted({**(existing.months if existing is not None else {}), **computed}.items())),
         pool_size=len(symbols),
         unanswered=tuple(sorted(history_pool.unanswered)),
         bars_absent=tuple(sorted(pool_absent)),
+        source=YAHOO_SOURCE,
     )
     history.save(path)
     return history
@@ -1071,19 +1072,31 @@ def _build_history(
 # ── Output ──────────────────────────────────────────────────────────────────
 
 
-def build_universe_json(results: list[dict], source: str) -> dict:
-    """Sort results by market cap descending, take top 1200, build output dict."""
-    results.sort(key=lambda x: x["market_cap"], reverse=True)
+def build_universe_json(results: list[dict], rejected: Mapping[str, list[str]], source: str) -> dict:
+    """The live universe file: the header of a history file, then the `TOP_N` largest stocks that passed, largest first.
 
-    top = results[:_HISTORY_TOP_N]
-
-    return {
-        "date": date.today().isoformat(),
-        "source": source,
-        "total_screened": len(results),
-        "total_passed": len(top),
-        "symbols": [r["symbol"] for r in top],
-    }
+    Args:
+        results: Rows of the stocks that passed the screen.
+        rejected: The other stocks, by reason, from `screen_tickers`.
+        source: Where the candidates come from.
+    """
+    today = date.today()
+    header = UniverseHistory(
+        built=today,
+        pool_date=today,
+        top_n=TOP_N,
+        min_price=float(MIN_PRICE),
+        min_dollar_volume=float(MIN_DOLLAR_VOLUME),
+        lookback=LOOKBACK,  # Yahoo's average volume covers three months
+        months={},
+        pool_size=len(results) + sum(len(tickers) for tickers in rejected.values()),
+        unanswered=tuple(sorted(rejected.get("fetch failed", ()))),
+        bars_absent=tuple(sorted(rejected.get("no volume", ()))),
+        source=source,
+        min_market_cap=float(MIN_MARKET_CAP),
+    ).header()
+    largest = sorted(results, key=lambda row: row["market_cap"], reverse=True)[:TOP_N]
+    return {**header, "symbols": [row["symbol"] for row in largest]}
 
 
 def save_universe(data: dict, output_dir: Path) -> Path:
@@ -1101,7 +1114,7 @@ def save_universe(data: dict, output_dir: Path) -> Path:
     latest_path.write_text(content)
     console.print(f"[green]Saved: {latest_path}[/green]")
 
-    dated_path = output_dir / f"us_stock_universe_{data['date']}.json"
+    dated_path = output_dir / f"us_stock_universe_{data['built']}.json"
     dated_path.write_text(content)
     console.print(f"[green]Saved: {dated_path}[/green]")
 
@@ -1212,7 +1225,7 @@ def main():
     console.print("  (This may take several minutes — monthly batch, acceptable runtime)")
     start = time.monotonic()
     # The max concurrent threads is set to _MAX_CONCURRENT_YF (3) to avoid yfinance rate-limiting issues.
-    results = screen_tickers(tickers, max_workers=_MAX_CONCURRENT_YF)
+    results, rejected = screen_tickers(tickers, max_workers=_MAX_CONCURRENT_YF)
     elapsed = time.monotonic() - start
     console.print(f"  Screening took {elapsed:.1f}s ({elapsed / 60:.1f} min)")
 
@@ -1222,10 +1235,10 @@ def main():
 
     # Step 4: Build and save
     console.print("\n[bold]Step 4: Building universe JSON...[/bold]")
-    data = build_universe_json(results, source="nasdaq_screener+ishares_iwb+ishares_iwm+vanguard_vti")
+    data = build_universe_json(results, rejected, source="nasdaq_screener+ishares_iwb+ishares_iwm+vanguard_vti")
     save_universe(data, output_dir)
 
-    console.print(f"\n[bold green]Done! Universe: {data['total_passed']} symbols saved.[/bold green]")
+    console.print(f"\n[bold green]Done! Universe: {len(data['symbols'])} symbols saved.[/bold green]")
     console.print(f"[bold green]Top 10: {', '.join(data['symbols'][:10])}[/bold green]")
 
 
