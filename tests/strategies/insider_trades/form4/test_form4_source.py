@@ -8,7 +8,7 @@ from tests.fakes import et
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.insider_trades.form4.source import Form4Source, KnownInsiderData, LoadReport
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[2] / "common" / "fixtures"  # shared with the parser's tests
 SALE = (FIXTURES / "sale_ceo.xml").read_text()  # issuer 0000320193 (AAPL)
 PURCHASE = (FIXTURES / "purchase_director.xml").read_text()
 AS_OF = et(2025, 10, 14, 10)
