@@ -77,8 +77,8 @@ class AllStocksBacktestData(BacktestDataSource):
         if owner is None:
             return None
         frame = self._frame(owner)
-        visible = cast("pd.DatetimeIndex", frame.index[frame.index <= end])
-        return None if visible.empty else visible[-1].to_pydatetime()
+        visible = cast("pd.DataFrame", frame[frame.index <= end])
+        return None if visible.empty else cast("pd.Timestamp", visible.index[-1]).to_pydatetime()
 
     def company_id(self, asset: Asset, at: datetime) -> str | None:
         """SEC company id of the owner of the ticker at `at`."""
@@ -91,7 +91,7 @@ class AllStocksBacktestData(BacktestDataSource):
     def _frame(self, listing: Listing) -> pd.DataFrame:
         """The listing's bars inside its own period and the window, read once."""
         if listing.key not in self._frames:
-            frame = read_bars(self._cache_dir, listing.key)
-            last = min(listing.last_session, self._end)
-            self._frames[listing.key] = cast("pd.DataFrame", frame[[listing.first_session <= stamp.date() <= last for stamp in cast("pd.DatetimeIndex", frame.index)]])
+            # By date, not by instant: the window's end is often written as a bare midnight.
+            first, last = listing.first_session.isoformat(), min(listing.last_session, self._end).isoformat()
+            self._frames[listing.key] = read_bars(self._cache_dir, listing.key).loc[first:last]
         return self._frames[listing.key]
