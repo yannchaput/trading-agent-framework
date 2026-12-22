@@ -37,7 +37,6 @@ import logging
 import sys
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -475,7 +474,6 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> tuple[list[dict]
     passed: list[dict] = []
     total = len(tickers)
     rejected: dict[str, list[str]] = {}
-    rejected_count = 0
 
     # [progress.description] = style
     # {task.description} = dynamic text
@@ -497,11 +495,10 @@ def screen_tickers(tickers: list[str], max_workers: int = 3) -> tuple[list[dict]
                     passed.append(result)
                 else:
                     rejected.setdefault(reason, []).append(futures[future])
-                    rejected_count += 1
-                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {rejected_count} rejected")
+                progress.update(task, advance=1, description=f"Screening... {len(passed)} passed, {sum(map(len, rejected.values()))} rejected")
 
-    split = ", ".join(f"{count} {reason}" for reason, count in Counter({reason: len(names) for reason, names in rejected.items()}).most_common())
-    console.print(f"[bold green]Screening complete: {len(passed)} passed, {rejected_count} rejected[/bold green]" + (f" ({split})" if split else ""))
+    split = ", ".join(f"{len(names)} {reason}" for reason, names in sorted(rejected.items(), key=lambda item: len(item[1]), reverse=True))
+    console.print(f"[bold green]Screening complete: {len(passed)} passed, {total - len(passed)} rejected[/bold green]" + (f" ({split})" if split else ""))
     return passed, rejected
 
 
@@ -711,11 +708,11 @@ def _save_pool(cache_dir: Path, pool_date: date, pool: HistoryPool) -> None:
     (cache_dir / "pool.json").write_text(json.dumps({"date": pool_date.isoformat(), "symbols": pool.symbols, "unanswered": pool.unanswered}))
 
 
-def _resolve_pool(cache_dir: Path, last_month_start: date, today: date, pool: Callable[[], HistoryPool] | None) -> tuple[date, HistoryPool]:
-    """The saved pool when it is dated in or after the last month needed; else a fresh one, saved."""
+def _resolve_pool(cache_dir: Path, today: date, pool: Callable[[], HistoryPool] | None) -> tuple[date, HistoryPool]:
+    """The saved pool when it is dated this month; else a fresh one, saved."""
     try:
         saved = _load_pool(cache_dir)
-        if saved is not None and saved[0] >= last_month_start:
+        if saved is not None and saved[0] >= today.replace(day=1):
             console.print(f"  Reusing the saved pool of {len(saved[1].symbols)} symbols (dated {saved[0]})")
             return saved
         fresh = build_history_pool() if pool is None else pool()
@@ -867,12 +864,13 @@ def _parse_month(text: str) -> date:
         raise argparse.ArgumentTypeError(f"{text!r} is not a month: expected YYYY-MM") from None
 
 
-def _main_history(start: date, end: date, output_dir: Path) -> None:
-    """The `--history` CLI: the point-in-time lists cross_momentum and bull_bear backtest on, from `start` to `end`."""
+def _main_history(start: date, end: date, output_dir: Path, *, all_stocks: bool) -> None:
+    """The `--history` CLI: the monthly lists from `start` to `end`, of every stock or of the ones cross_momentum and bull_bear backtest on."""
     from trading_agent_strategies.common.all_stocks import build  # it imports this module
 
+    ensure = build.ensure_all_stocks if all_stocks else build.ensure_universe_history
     try:
-        built = build.ensure_universe_history(start, end, output_dir=output_dir)
+        built = ensure(start, end, output_dir=output_dir)
     except UniverseHistoryError as exc:
         console.print(f"[red]ERROR: {exc}[/red]")
         sys.exit(1)
@@ -882,23 +880,17 @@ def _main_history(start: date, end: date, output_dir: Path) -> None:
         console.print(f"  {month}: {len(symbols)} symbols")
 
 
-def _main_all_stocks(start: date | None, end: date, output_dir: Path) -> None:
-    """The `--all-stocks` CLI: the monthly lists from `start` to `end`, or today's list when `start` is None."""
+def _main_all_stocks(output_dir: Path) -> None:
+    """The `--all-stocks` CLI: today's list."""
     from trading_agent_strategies.common.all_stocks import build  # it imports this module
 
     try:
-        if start is None:
-            pool = build_history_pool()
-            path = build.save_live_list(pool.symbols, output_dir, date.today())
-            console.print(f"[green]Saved {len(pool.symbols)} symbols: {path}[/green]")
-            return
-        built = build.ensure_all_stocks(start, end, output_dir=output_dir)
+        symbols = build_history_pool().symbols
     except UniverseHistoryError as exc:
         console.print(f"[red]ERROR: {exc}[/red]")
         sys.exit(1)
-    console.print(f"\n[bold green]All-stocks universe: {len(built.history.months)} months, {built.counts}[/bold green]")
-    for month, symbols in built.history.months.items():
-        console.print(f"  {month}: {len(symbols)} symbols")
+    path = build.save_live_list(symbols, output_dir, date.today())
+    console.print(f"[green]Saved {len(symbols)} symbols: {path}[/green]")
 
 
 def main():
@@ -928,11 +920,11 @@ def main():
         parser.error("--history needs --start YYYY-MM")
     if args.history and end < args.start:
         parser.error("--end is before --start")
-    if args.all_stocks:
-        _main_all_stocks(args.start if args.history else None, end, Path(args.output_dir))
-        return
     if args.history:
-        _main_history(args.start, end, Path(args.output_dir))
+        _main_history(args.start, end, Path(args.output_dir), all_stocks=args.all_stocks)
+        return
+    if args.all_stocks:
+        _main_all_stocks(Path(args.output_dir))
         return
 
     console.print("[bold cyan]══════════════════════════════════════════[/bold cyan]")

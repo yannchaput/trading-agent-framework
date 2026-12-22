@@ -562,19 +562,6 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     return clock
 
 
-def _saved_history(months: dict[str, tuple[str, ...]], **overrides: object) -> UniverseHistory:
-    fields = {
-        "built": date(2024, 3, 1),
-        "pool_date": date(2024, 3, 1),
-        "top_n": 1200,
-        "min_price": 10.0,
-        "min_dollar_volume": 20_000_000.0,
-        "lookback": 63,
-        "months": months,
-    }
-    return UniverseHistory(**{**fields, **overrides})
-
-
 # ── concurrent builds ───────────────────────────────────────────────────────
 
 
@@ -677,7 +664,7 @@ def _live_file() -> dict:
 
 
 def test_the_live_and_history_files_have_the_same_header() -> None:
-    live, history = _live_file(), _saved_history({"2024-02": ("AAA",)}).to_json()
+    live, history = _live_file(), UniverseHistory(date(2024, 3, 1), date(2024, 3, 1), 1200, 10.0, 20e6, 63, {"2024-02": ("AAA",)}).to_json()
 
     assert list(live)[:-1] == list(history)[:-1]
     assert (list(live)[-1], list(history)[-1]) == ("symbols", "months")

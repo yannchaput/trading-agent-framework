@@ -19,6 +19,7 @@ from typing import Any, cast
 import pandas as pd
 
 from trading_agent_framework.backtesting.delistings import HALT_SESSIONS
+from trading_agent_framework.backtesting.warmup import warmup_calendar_days
 from trading_agent_framework.brokers.alpaca import account, market_data
 from trading_agent_framework.brokers.alpaca.client import build_corporate_actions_client, build_stock_data_client, build_trading_client
 from trading_agent_framework.config import find_project_root
@@ -36,7 +37,7 @@ from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS, LOOK
 logger = logging.getLogger(__name__)
 
 LIVE_FILE = "us_stock_universe_all.json"
-WARMUP_DAYS = 435  # the 300 sessions the strategies ask for before the first month
+WARMUP_DAYS = warmup_calendar_days(300)  # the sessions the strategies ask for before the first month
 SAME_BARS = 20  # two series ending with this many identical closes and volumes are one company
 FIRST_ALPACA_DAY = date(2016, 1, 4)
 FIRST_MONTH = date(2017, 3, 1)  # the 12-1 month return needs 274 sessions
@@ -115,9 +116,9 @@ def save_live_list(symbols: Sequence[str], output_dir: Path, day: date) -> Path:
     return path
 
 
-def ensure_universe_history(start: date, end: date, **options: Any) -> AllStocks:
+def ensure_universe_history(start: date, end: date, *, output_dir: Path | None = None) -> AllStocks:
     """The top stocks of every month from `start`'s to `end`'s: `ensure_all_stocks` with the filters of `TOP_STOCKS`."""
-    return ensure_all_stocks(start, end, spec=TOP_STOCKS, **options)
+    return ensure_all_stocks(start, end, spec=TOP_STOCKS, output_dir=output_dir)
 
 
 def ensure_all_stocks(
@@ -193,7 +194,8 @@ def _load_usable(path: Path, spec: UniverseSpec) -> UniverseHistory | None:
         saved = UniverseHistory.load(path)
     except Exception as exc:
         raise UniverseHistoryError(f"the universe history at {path} is unreadable: {exc}") from exc
-    if saved is None or (saved.source, saved.top_n, saved.min_price, saved.min_dollar_volume) != (ALPACA_SOURCE, spec.top_n, spec.min_price, spec.min_dollar_volume):
+    wanted = (ALPACA_SOURCE, LOOKBACK, spec.top_n, spec.min_price, spec.min_dollar_volume)
+    if saved is None or (saved.source, saved.lookback, saved.top_n, saved.min_price, saved.min_dollar_volume) != wanted:
         return None
     return saved
 
@@ -214,7 +216,7 @@ def _build(
 ) -> AllStocks:
     """Compute and save every month from `first`'s to `last`'s."""
     bars_start, bars_end = max(first - timedelta(days=WARMUP_DAYS), FIRST_ALPACA_DAY), now - timedelta(days=1)  # today's bar is not final
-    pool_date, live = batch._resolve_pool(cache_dir, now.replace(day=1), now, pool)
+    pool_date, live = batch._resolve_pool(cache_dir, now, pool)
     filers, without_ticker = _filers(edgar, first - timedelta(days=365), last, now)
     ended = market_data.parse_ended(actions_client.get_corporate_actions(market_data.build_ended_request(bars_start, bars_end)))
     candidates = merge_candidates(live.symbols, edgar.tickers_by_cik(), filers, ended)

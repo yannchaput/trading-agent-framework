@@ -20,8 +20,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-import pandas as pd
-
+from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import FIRST_MONTH, AllStocks, ensure_universe_history
 from trading_agent_strategies.common.all_stocks.listings import owner_at
 from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS, MIN_PRICE, TOP_N
@@ -57,7 +56,7 @@ def check_prices_in_2017_06(built: AllStocks) -> tuple[bool, str]:
     below: list[str] = []
     for symbol in built.history.months[CHECK_MONTH]:
         listing = owner_at([listing for listing in built.listings if listing.ticker == symbol], BEFORE_MONTH)
-        frame = pd.read_parquet(built.cache_dir / "bars" / f"{listing.file}.parquet")
+        frame = read_bars(built.cache_dir, listing.file)
         closes = frame.loc[frame.index.date <= BEFORE_MONTH, "traded_close"]
         if closes.empty or float(closes.iloc[-1]) < MIN_PRICE:
             below.append(symbol)

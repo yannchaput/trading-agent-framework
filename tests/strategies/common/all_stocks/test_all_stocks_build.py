@@ -438,7 +438,7 @@ def _save(market: Market, history: UniverseHistory) -> Path:
     return path
 
 
-@pytest.mark.parametrize("change", [{"source": "yahoo"}, {"min_price": 5.0}, {"min_dollar_volume": 1.0}, {"top_n": 10}])
+@pytest.mark.parametrize("change", [{"source": "yahoo"}, {"min_price": 5.0}, {"min_dollar_volume": 1.0}, {"top_n": 10}, {"lookback": 20}])
 def test_a_history_built_another_way_is_replaced(top_market: Market, change: dict[str, object]) -> None:
     """Its months are dropped too: a Yahoo history starts in 2016, before the first month Alpaca allows."""
     saved = replace(UniverseHistory(TODAY, TODAY, 1200, 10.0, 20e6, 63, {"2016-01": ("OLD",), "2024-01": ("OLD",)}), **change)
