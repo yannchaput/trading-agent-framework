@@ -563,6 +563,27 @@ def parse_filers(text: str) -> tuple[list[Filer], int]:
     return filers, len(companies - {filer.cik for filer in filers})
 
 
+_INDEX_ROW = re.compile(r"^(\S.*?)\s{2,}.*\s(\d+)\s+\d{8}\s+edgar/data/\S+\s*$")  # form, company, CIK, date, path
+
+
+def parse_daily_index(text: str) -> dict[str, set[str]]:
+    """The forms each company filed that day, per zero-padded CIK, from the SEC's daily index by form type."""
+    forms: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        if match := _INDEX_ROW.match(line):
+            forms.setdefault(f"{int(match.group(2)):010d}", set()).add(match.group(1))
+    return forms
+
+
+_EXHIBIT_99 = re.compile(r"<DOCUMENT>\s*<TYPE>EX-99\b.*?<TEXT>(.*?)</TEXT>", re.S)
+
+
+def press_release(submission: str) -> str | None:
+    """Readable text of the first exhibit 99 (the press release of an 8-K) of a complete submission file; None without one."""
+    match = _EXHIBIT_99.search(submission)
+    return strip_html(match.group(1)) if match else None
+
+
 def raw_form4_document(primary_document: str) -> str:
     """A Form 4's raw XML file name: the submissions feed's primary document sits in an `xslF345X05/` folder (the rendered HTML view)."""
     return primary_document.rsplit("/", 1)[-1]

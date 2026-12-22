@@ -620,3 +620,33 @@ def test_bankruptcy_dates_reads_item_1_03_of_8ks_only() -> None:
 
     assert sec.bankruptcy_dates({"filings": {"recent": recent}}) == [date(2024, 9, 10)]
     assert sec.bankruptcy_dates(recent) == [date(2024, 9, 10)]  # an older page has its columns at the top level
+
+
+def test_the_daily_index_is_read_in_both_layouts() -> None:
+    """The columns move from one year to another and a form can hold a space: only the right-hand columns are fixed."""
+    text = """Description:           Daily Index of EDGAR Dissemination Feed by Form Type
+Form Type   Company Name                                                  CIK
+      Date Filed  File Name
+-----------------------------------------------------------------------------
+8-K              1 800 FLOWERS COM INC                     1084869     20250508    edgar/data/1084869/0001437749-25-015520.txt
+10-Q             1 800 FLOWERS COM INC                     1084869     20250508    edgar/data/1084869/0001437749-25-015521.txt
+8-K         ACCURAY INC                  1138723     20241125    edgar/data/1138723/0000950170-24-130548.txt
+1-A POS     Armed Forces Brewing Company, Inc.   1832987     20241125    edgar/data/1832987/0001832987-24-000014.txt
+"""
+
+    assert sec.parse_daily_index(text) == {"0001084869": {"8-K", "10-Q"}, "0001138723": {"8-K"}, "0001832987": {"1-A POS"}}
+
+
+def _submission(*documents: tuple[str, str]) -> str:
+    parts = [f"<DOCUMENT>\n<TYPE>{kind}\n<SEQUENCE>1\n<TEXT>\n{text}\n</TEXT>\n</DOCUMENT>" for kind, text in documents]
+    return "<SEC-DOCUMENT>x.txt\n" + "\n".join(parts)
+
+
+def test_the_press_release_is_the_first_exhibit_99_without_its_tags() -> None:
+    submission = _submission(("8-K", "<p>cover</p>"), ("EX-10.1", "a lease"), ("EX-99.1", "<p>Revenue <b>rose</b> 12%</p>"), ("EX-99.2", "slides"))
+
+    assert sec.press_release(submission) == "Revenue rose 12%"
+
+
+def test_a_submission_without_exhibit_99_has_no_press_release() -> None:
+    assert sec.press_release(_submission(("8-K", "cover"))) is None
