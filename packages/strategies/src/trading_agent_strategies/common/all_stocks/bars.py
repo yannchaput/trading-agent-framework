@@ -16,16 +16,39 @@ import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import reindex_to_bar_close
 from trading_agent_framework.backtesting.data.base import FULL_HISTORY
+from trading_agent_framework.backtesting.delistings import HALT_SESSIONS
 from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, build_bars_request, chunk_assets, parse_bars
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.listings import Candidate
 
+MAX_GAP = 90  # sessions without a trade: thin share classes such as BIO-B stay under it, tickers taken over do not
+RESTART_JUMP = 3.0  # after a halt, adjusted prices this many times higher are new shares: DBD's old ones ended worthless
+
 
 def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
     """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`."""
     return pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
+
+
+def split_lives(frame: pd.DataFrame, days: Sequence[date]) -> list[pd.DataFrame]:
+    """Cut a series where another stock starts: Alpaca joins every company that used a ticker, whatever `asof` says.
+
+    Args:
+        frame: Bars from `read_bars`, with at least `close` and `traded_volume`, ending on a day with volume.
+        days: Every market session, ascending.
+
+    Returns:
+        One frame per stock, oldest first, each ending on its last day with volume.
+    """
+    traded = frame.loc[frame["traded_volume"] > 0]
+    missing = np.diff(np.searchsorted(np.array(days, dtype="datetime64[D]"), traded.index.tz_localize(None).values.astype("datetime64[D]"))) - 1
+    closes = traded["close"].to_numpy()
+    restarts = np.flatnonzero((missing > MAX_GAP) | ((missing > HALT_SESSIONS) & (closes[1:] > RESTART_JUMP * closes[:-1])))
+    starts = [frame.index[0], *traded.index[restarts + 1]]
+    ends = [*traded.index[restarts], frame.index[-1]]
+    return [frame.loc[start:end] for start, end in zip(starts, ends, strict=True)]
 
 
 def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cache_dir: Path, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> list[str]:

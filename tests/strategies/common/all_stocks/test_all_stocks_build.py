@@ -92,7 +92,7 @@ def test_a_dead_stock_is_listed_until_it_stops(market: Market) -> None:
     assert {month: sorted(symbols) for month, symbols in built.history.months.items()} == {"2024-01": ["AAPL", "BIG"], "2024-02": ["AAPL", "BIG"], "2024-03": ["AAPL"]}
     big = next(listing for listing in built.listings if listing.ticker == "BIG")
     assert (big.key, big.cik, big.last_session) == ("BIG@2023-12-07", "0000768835", date(2024, 2, 14))
-    assert built.counts == {"live": 1, "dead": 1, "dead_without_bars": 0, "filers_without_ticker": 0}
+    assert built.counts == {"live": 1, "dead": 1, "dead_without_bars": 0, "still_trading": 0, "filers_without_ticker": 0}
 
 
 def test_a_stock_known_only_from_a_merger_is_listed(market: Market) -> None:
@@ -130,6 +130,19 @@ def test_a_company_found_under_two_tickers_is_listed_once(market: Market) -> Non
     assert "AUDA" not in built.history.months["2024-01"]
 
 
+def test_a_company_that_changed_its_ticker_is_listed_under_the_last_one_it_traded_with(market: Market) -> None:
+    """ATI Physical Therapy filed as FAII, a blank-check company, and ended as ATIP; its later over-the-counter ticker is not it."""
+    last = date(2024, 2, 14)
+    market.fail("FAII", last, cik=1815849)
+    market.bars.companies += [Company("ATIP", OLD, last), Company("ATIPQ", OLD, last)]
+    market.actions.add_merger("ATIP", date(2024, 3, 4))  # asked for as of a week before: after its last session, but nearest to it
+    market.filings.append((1815849, "ATI PHYSICAL THERAPY", "ATIPQ", "20240320"))
+
+    built = market.build()
+
+    assert [(listing.ticker, listing.cik) for listing in built.listings] == [("AAPL", "0000320193"), ("ATIP", "0001815849")]
+
+
 def test_no_price_volume_or_size_limit(market: Market) -> None:
     market.today = date(2024, 1, 10)
     market.live = [f"S{i:04d}" for i in range(1300)]
@@ -155,7 +168,40 @@ def test_a_dead_candidate_still_trading_is_dropped(market: Market) -> None:
     built = market.build()
 
     assert [listing.ticker for listing in built.listings] == ["AAPL"]
-    assert built.counts["dead"] == 0
+    assert (built.counts["dead"], built.counts["still_trading"]) == (0, 1)
+
+
+def test_two_companies_in_one_price_series_are_two_listings(market: Market) -> None:
+    """Alpaca serves Bed Bath's last $0.08 and Beyond's first $9 two years later in one `BBBY` series."""
+    market.bars.joined = True
+    market.fail("BBBY", date(2023, 11, 30), cik=886158)
+    market.live.append("BBBY")
+    market.tickers["BBBY"] = 1130713
+    market.bars.companies.append(Company("BBBY", date(2024, 6, 3), YESTERDAY))
+
+    built = market.build()
+
+    assert [(listing.key, listing.file, listing.cik, listing.first_session, listing.last_session) for listing in built.listings if listing.ticker == "BBBY"] == [
+        ("BBBY", "BBBY", "0001130713", date(2024, 6, 3), YESTERDAY),
+        ("BBBY@2023-12-07", "BBBY@2023-12-07", "0000886158", date(2022, 11, 28), date(2023, 11, 30)),
+    ]
+
+
+def test_an_earlier_company_found_only_in_a_live_series_is_listed(market: Market) -> None:
+    """Without a filing of its own candidate, the first life of a live ticker is a dead company; its filings name it."""
+    market.bars.joined = True
+    market.live.append("DBD")
+    market.tickers["DBD"] = 28823
+    market.filings.append((28823, "DIEBOLD NIXDORF", "DBD", "20231107"))
+    market.bars.companies += [Company("DBD", OLD, date(2024, 2, 14), adjusted=2.0), Company("DBD", date(2024, 4, 30), YESTERDAY, adjusted=100.0)]
+
+    built = market.build()
+
+    old, new = sorted((listing for listing in built.listings if listing.ticker == "DBD"), key=lambda listing: listing.first_session)
+    assert (old.key, old.file, old.cik, old.name, old.last_session) == ("DBD@2024-02-14", "DBD", "0000028823", "DIEBOLD NIXDORF", date(2024, 2, 14))
+    assert (new.key, new.file, new.first_session) == ("DBD", "DBD", date(2024, 4, 30))
+    assert (built.counts["live"], built.counts["dead"]) == (2, 1)
+    assert market.build() == built
 
 
 def test_missing_newest_quarter_warns(market: Market, caplog: pytest.LogCaptureFixture) -> None:
@@ -232,6 +278,7 @@ def test_parameters_name_the_mode_and_the_counts(market: Market) -> None:
         "live": 1,
         "dead": 0,
         "dead_without_bars": 0,
+        "still_trading": 0,
         "filers_without_ticker": 0,
     }
 

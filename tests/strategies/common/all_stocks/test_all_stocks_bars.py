@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from tests.strategies.common.all_stocks.all_stocks_helpers import Company, FakeBarsClient, market_sessions, weekdays
 
 from trading_agent_framework.brokers.alpaca import market_data
-from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars
+from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars, split_lives
 from trading_agent_strategies.common.all_stocks.listings import Candidate
 
 START = date(2024, 1, 2)
@@ -110,3 +111,30 @@ def test_sessions_whose_adjusted_price_is_not_positive_are_removed(tmp_path: Pat
     client = FakeBarsClient(END, [Company("BIG", START, date(2024, 1, 31), adjusted=-5386.64, traded=9.82), Company("TUP", START, date(2024, 1, 31), adjusted=0.0)])
 
     assert _ensure(tmp_path, client, [BIG, Candidate("TUP", "2", "Tupperware", date(2024, 1, 9))]) == ["BIG@2024-01-17", "TUP@2024-01-09"]
+
+
+@pytest.mark.parametrize(
+    ("missing", "restart", "lives"),
+    [
+        (90, 1.0, 1),  # BIO-B can go months without a trade
+        (91, 1.0, 2),
+        (52, 80.0, 2),  # DBD came out of bankruptcy with new shares: $0.25, then $20.57
+        (52, 3.0, 1),
+        (10, 80.0, 1),  # a halt
+        (11, 80.0, 2),
+    ],
+)
+def test_a_series_is_split_where_another_stock_starts(missing: int, restart: float, lives: int) -> None:
+    days = weekdays(date(2023, 1, 2), date(2023, 12, 29))
+    traded = [*range(20), *range(20 + missing, 20 + missing + 5)]
+    index = pd.DatetimeIndex([session.close for session in market_sessions(days)])
+    frame = pd.DataFrame({"close": 1.0, "traded_volume": 0.0}, index=index[: traded[-1] + 1])
+    frame.iloc[traded, 1] = 100.0  # the days between are served without volume, as Alpaca does for some stocks
+    frame.iloc[20 + missing :, 0] = restart
+
+    found = split_lives(frame, days)
+
+    assert len(found) == lives
+    assert (found[0].index[0], found[-1].index[-1]) == (index[0], index[traded[-1]])
+    if lives == 2:
+        assert (found[0].index[-1], found[1].index[0]) == (index[19], index[20 + missing])

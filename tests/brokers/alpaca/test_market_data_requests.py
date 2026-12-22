@@ -230,7 +230,7 @@ def test_parse_ended() -> None:
     client = FakeCorporateActionsClient()
     client.add_merger("ATVI", date(2023, 10, 13))
     client.add_worthless("SIVBQ", date(2024, 11, 8))
-    for old, new in [("BIG", "BIGGQ"), ("SAVE", "SAVEQ"), ("FB", "META")]:
+    for old, new in [("BIG", "BIGGQ"), ("WW", "WGHTQ"), ("FB", "META"), ("DXF", "DXFFY")]:
         client.add_rename(old, new, date(2024, 9, 10))
     response = client.get_corporate_actions(build_ended_request(date(2023, 1, 1), date(2024, 12, 31)))
 
@@ -238,7 +238,8 @@ def test_parse_ended() -> None:
         EndedSymbol("ATVI", date(2023, 10, 13), "merger"),
         EndedSymbol("SIVBQ", date(2024, 11, 8), "worthless"),
         EndedSymbol("BIG", date(2024, 9, 10), "bankrupt_rename"),
-        EndedSymbol("SAVE", date(2024, 9, 10), "bankrupt_rename"),
+        EndedSymbol("WW", date(2024, 9, 10), "bankrupt_rename"),
+        EndedSymbol("FB", date(2024, 9, 10), "rename"),  # DXFFY has five letters: DXF left the exchange
     ]
 
 

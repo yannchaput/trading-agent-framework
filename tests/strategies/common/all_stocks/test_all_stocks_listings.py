@@ -19,10 +19,11 @@ def test_a_company_that_disappeared_is_added_as_of_its_last_filing() -> None:
     assert [candidate.key for candidate in result] == ["AAPL", "BIG@2024-06-12"]
 
 
-def test_a_company_that_changed_its_ticker_twice_is_added_once_under_the_latest() -> None:
+def test_a_company_that_changed_its_ticker_is_asked_for_under_each() -> None:
+    """Pennsylvania REIT filed under PEI, then under PRET over the counter, where Alpaca has no bars."""
     renamed = Filer(BIG.cik, "BIG LOTS INC", "BIGL", "5331", date(2024, 6, 12))
 
-    assert [candidate.ticker for candidate in merge_candidates([], {}, [renamed, BIG], [])] == ["BIGL"]
+    assert [candidate.key for candidate in merge_candidates([], {}, [renamed, BIG], [])] == ["BIG@2022-12-07", "BIGL@2024-06-12"]
 
 
 def test_a_company_still_listed_is_not_added_under_an_old_ticker_or_another_share_class() -> None:
@@ -63,15 +64,20 @@ def test_an_ended_symbol_missing_from_the_sec_file_is_added_a_week_before_its_en
     assert merge_candidates([], {}, [], ended) == [Candidate("FRC", None, "FRC", date(2023, 5, 1))]
 
 
-def test_an_ended_symbol_already_known_adds_nothing() -> None:
-    ended = [EndedSymbol("BIG", date(2024, 9, 10), "bankrupt_rename"), EndedSymbol("AAPL", date(2024, 9, 10), "merger")]
+def test_an_ended_symbol_already_a_candidate_or_a_fund_or_only_renamed_adds_nothing() -> None:
+    ended = [EndedSymbol("BIG", date(2024, 9, 10), "bankrupt_rename"), EndedSymbol("DBA", date(2024, 9, 10), "merger"), EndedSymbol("FB", date(2022, 6, 9), "rename")]
+    fund = Filer("0001383062", "INVESCO DB", "DBA", "6221", FILED)
 
-    assert [candidate.key for candidate in merge_candidates(["AAPL"], {}, [BIG], ended)] == ["AAPL", "BIG@2022-12-07"]
+    assert [candidate.key for candidate in merge_candidates([], {}, [BIG, fund], ended)] == ["BIG@2022-12-07"]
+
+
+def test_an_ended_symbol_whose_ticker_is_used_again_is_added() -> None:
+    assert [candidate.key for candidate in merge_candidates(["LION"], {}, [], [EndedSymbol("LION", date(2023, 3, 8), "merger")])] == ["LION", "LION@2023-03-01"]
 
 
 def test_the_owner_of_a_ticker_depends_on_the_date() -> None:
-    first = Listing("BBBY@2022-12-07", "BBBY", "1", "Bed Bath", date(2016, 1, 4), date(2023, 5, 2))
-    second = Listing("BBBY", "BBBY", "2", "Beyond", date(2025, 8, 29), date(2026, 12, 21))
+    first = Listing("BBBY@2022-12-07", "BBBY@2022-12-07", "BBBY", "1", "Bed Bath", date(2016, 1, 4), date(2023, 5, 2))
+    second = Listing("BBBY", "BBBY", "BBBY", "2", "Beyond", date(2025, 8, 29), date(2026, 12, 21))
     listings = [second, first]
 
     assert owner_at(listings, date(2015, 12, 31)) is None

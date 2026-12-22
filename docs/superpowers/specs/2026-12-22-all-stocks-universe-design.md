@@ -85,7 +85,9 @@ Rules:
   kept, because Alpaca links the history across a rename.
 - **A ticker can belong to two companies over time** (`BBBY` died in 2023 and is used again today). The strategy always sees
   the plain ticker, and the date decides which company it is. Prices of the two are never joined. Bars of a dead listing
-  are requested with Alpaca's `asof` set to a date when that company still used the ticker.
+  are requested with Alpaca's `asof` set to a date when that company still used the ticker. Alpaca joins the owners of a
+  ticker in one series all the same, so a series is cut after more than 90 sessions without a trade, or after a halt that
+  ends more than 3 times higher.
 - **Industry code 6221 (commodity trusts such as DBA) is dropped (call)**: they file 10-Ks but are funds.
 - **A listing is dead** when its last bar is more than 10 sessions before the build date, the staleness the ranking already
   uses. A shorter gap is a halt.
@@ -137,7 +139,8 @@ all-stocks cache), with no option to turn it off.**
 |---|---|---|
 | Buyout | Alpaca corporate action: cash, stock or mixed merger | Last traded price |
 | Bankruptcy | 8-K item 1.03 from 30 days before to 90 days after the last session, or an Alpaca worthless removal | Zero |
-| Unknown | Neither | 45% of the last price |
+| New ticker | Alpaca name change to another exchange ticker | Last traded price |
+| Unknown | None of them | 45% of the last price |
 
 - **Zero for a bankruptcy (call).** The last exchange price can be far too high: Silicon Valley Bank stopped at $106.04. Shares
   may still fetch a little over the counter, so zero is slightly pessimistic, which suits a test meant to reject.

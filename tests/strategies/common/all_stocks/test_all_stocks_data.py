@@ -44,8 +44,8 @@ def source(tmp_path: Path) -> AllStocksBacktestData:
     _frame(SESSIONS[0].open.date(), OLD_LAST, 10.0).to_parquet(tmp_path / "bars" / "BBBY@2023-12-07.parquet")
     _frame(SESSIONS[0].open.date(), SESSIONS[-1].open.date(), 50.0).to_parquet(tmp_path / "bars" / "BBBY.parquet")
     listings = [
-        Listing("BBBY", "BBBY", "2", "Beyond", NEW_FIRST, SESSIONS[-1].open.date()),
-        Listing("BBBY@2023-12-07", "BBBY", "1", "Bed Bath", SESSIONS[0].open.date(), OLD_LAST),
+        Listing("BBBY", "BBBY", "BBBY", "2", "Beyond", NEW_FIRST, SESSIONS[-1].open.date()),
+        Listing("BBBY@2023-12-07", "BBBY@2023-12-07", "BBBY", "1", "Bed Bath", SESSIONS[0].open.date(), OLD_LAST),
     ]
     history = UniverseHistory(date(2024, 4, 1), date(2024, 4, 1), 0, 0.0, 0.0, 63, {})
     inner = FakeBacktestDataSource()
@@ -66,6 +66,14 @@ def test_between_two_owners_the_first_ones_bars_are_served(source: AllStocksBack
     bars = source.bars(BBBY, _close(date(2024, 1, 30)), 1, "day")
 
     assert bars is not None and bars.df.index[-1] == _close(OLD_LAST)
+
+
+def test_two_listings_can_share_one_price_file(source: AllStocksBacktestData) -> None:
+    source._listings["BBBY"][1] = replace(source._listings["BBBY"][1], file="BBBY")
+
+    bars = source.bars(BBBY, _close(date(2024, 1, 30)), 100, "day")
+
+    assert bars is not None and (set(bars.df["close"]), bars.df.index[-1]) == ({50.0}, _close(OLD_LAST))
 
 
 def test_no_bars_before_the_first_owner(source: AllStocksBacktestData) -> None:

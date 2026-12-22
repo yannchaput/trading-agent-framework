@@ -16,6 +16,7 @@ from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
 LAST = date(2024, 9, 6)
 MERGER = Ending("merger", Decimal(1))
 BANKRUPTCY = Ending("bankruptcy", Decimal(0))
+RENAME = Ending("rename", Decimal(1))
 UNKNOWN = Ending("unknown", Decimal("0.45"))
 FAILED = Ending("lookup failed", Decimal("0.45"))
 CIK = "0000768835"
@@ -34,6 +35,8 @@ CIK = "0000768835"
         ([], [date(2024, 12, 5)], BANKRUPTCY),  # 90 days after
         ([], [date(2024, 12, 6)], UNKNOWN),
         ([EndedSymbol("X", date(2023, 9, 9), "merger")], [], UNKNOWN),  # another year's merger
+        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [], RENAME),
+        ([EndedSymbol("X", date(2024, 9, 9), "rename")], [date(2024, 9, 10)], BANKRUPTCY),
         ([], [], UNKNOWN),
     ],
 )

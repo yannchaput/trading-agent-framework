@@ -257,7 +257,7 @@ class EndedSymbol:
     Attributes:
         symbol: The ticker that ended.
         day: Alpaca's processing date.
-        kind: `merger`, `worthless` or `bankrupt_rename` (moved to an over-the-counter `...Q` ticker).
+        kind: `merger`, `worthless`, `bankrupt_rename` (moved to an over-the-counter `...Q` ticker) or `rename`.
     """
 
     symbol: str
@@ -266,7 +266,7 @@ class EndedSymbol:
 
 
 def parse_ended(response: object) -> list[EndedSymbol]:
-    """The listings ended by a corporate-actions response; an ordinary rename is left out."""
+    """The listings ended by a corporate-actions response; a ticker left for an over-the-counter one is not a `rename`."""
     data = cast(Mapping[str, Sequence[object]], _field(response, "data") or {})
 
     def ended(row: object, field: str, kind: str) -> EndedSymbol:
@@ -276,8 +276,10 @@ def parse_ended(response: object) -> list[EndedSymbol]:
     result += [ended(row, "symbol", "worthless") for row in data.get("worthless_removals", [])]
     for row in data.get("name_changes", []):
         new = str(_field(row, "new_symbol"))
-        if len(new) == 5 and new.endswith("Q") and new.startswith(str(_field(row, "old_symbol"))):
+        if len(new) == 5 and new.endswith("Q"):
             result.append(ended(row, "old_symbol", "bankrupt_rename"))
+        elif len(new) < 5 and new != _field(row, "old_symbol"):
+            result.append(ended(row, "old_symbol", "rename"))
     return result
 
 

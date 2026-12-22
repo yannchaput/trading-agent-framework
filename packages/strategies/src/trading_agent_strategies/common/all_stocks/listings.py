@@ -47,7 +47,8 @@ class Listing:
     """One company under one ticker, with the first and last session it has bars for.
 
     Attributes:
-        key: Its `Candidate.key`, which names its price file.
+        key: Unique name.
+        file: Name of its price file, which can also hold other companies that used the ticker.
         ticker: Its ticker.
         cik: SEC company id, None when unknown.
         name: Company name.
@@ -56,6 +57,7 @@ class Listing:
     """
 
     key: str
+    file: str
     ticker: str
     cik: str | None
     name: str
@@ -64,7 +66,9 @@ class Listing:
 
 
 def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers: Iterable[Filer], ended: Iterable[EndedSymbol]) -> list[Candidate]:
-    """Today's stocks plus the companies that disappeared, each company once, sorted by key.
+    """Today's stocks plus the companies that disappeared, once per ticker they had, sorted by key.
+
+    A company is asked for under each of its tickers: Alpaca may only have the exchange one, not the later over-the-counter one.
 
     Args:
         today: Tickers listed on an exchange today.
@@ -74,19 +78,23 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
     """
     listed = set(today)
     cik_of = {ticker: cik for cik, tickers in ciks.items() for ticker in tickers}
-    latest: dict[str, Filer] = {}
-    known = set(listed)
+    latest: dict[tuple[str, str], Filer] = {}
+    funds: set[str] = set()
     for filer in filers:
-        known.add(filer.ticker)
-        if filer.sic != COMMODITY_TRUST_SIC and (filer.cik not in latest or filer.filed > latest[filer.cik].filed):
-            latest[filer.cik] = filer
+        company = (filer.cik, filer.ticker)
+        if filer.sic == COMMODITY_TRUST_SIC:
+            funds.add(filer.ticker)
+        elif company not in latest or filer.filed > latest[company].filed:
+            latest[company] = filer
 
-    gone = [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.symbol not in known and _STOCK_TICKER.fullmatch(item.symbol)]
+    gone: list[Candidate] = []
     for filer in latest.values():
         still_listed = bool(ciks.get(filer.cik, set()) & listed)
         owner_unknown = filer.ticker in listed and filer.ticker not in cik_of  # probably the same company
         if not still_listed and not owner_unknown:
             gone.append(Candidate(filer.ticker, filer.cik, filer.name, filer.filed))
+    known = funds | {candidate.ticker for candidate in gone}
+    gone += [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.kind != "rename" and item.symbol not in known and _STOCK_TICKER.fullmatch(item.symbol)]
 
     # Alpaca has one price series for a ticker in a month. When several companies claim it, whose it is stays unknown.
     claims: dict[tuple[str, str], list[Candidate]] = {}

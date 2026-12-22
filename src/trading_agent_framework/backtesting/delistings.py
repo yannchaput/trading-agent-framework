@@ -37,7 +37,7 @@ class Ending:
     """How a stock stopped trading.
 
     Attributes:
-        reason: `merger`, `bankruptcy`, `unknown` or `lookup failed`.
+        reason: `merger`, `rename`, `bankruptcy`, `unknown` or `lookup failed`.
         payout: What a holder receives, as a fraction of the last traded price.
     """
 
@@ -46,18 +46,21 @@ class Ending:
 
 
 MERGER = Ending("merger", Decimal(1))
+RENAME = Ending("rename", Decimal(1))  # the shares go on under another ticker
 BANKRUPTCY = Ending("bankruptcy", Decimal(0))
 UNKNOWN = Ending("unknown", UNKNOWN_PAYOUT)
 LOOKUP_FAILED = Ending("lookup failed", UNKNOWN_PAYOUT)
 
 
 def judge_ending(last_session: date, ended: Sequence[EndedSymbol], bankruptcies: Sequence[date]) -> Ending:
-    """The ending the evidence dated around `last_session` shows; a bankruptcy wins over a merger."""
+    """The ending the evidence dated around `last_session` shows; a bankruptcy wins over a merger, a merger over a rename."""
     first, last = last_session - EVIDENCE_BEFORE, last_session + EVIDENCE_AFTER
     kinds = {item.kind for item in ended if first <= item.day <= last}
     if kinds & {"worthless", "bankrupt_rename"} or any(first <= day <= last for day in bankruptcies):
         return BANKRUPTCY
-    return MERGER if "merger" in kinds else UNKNOWN
+    if "merger" in kinds:
+        return MERGER
+    return RENAME if "rename" in kinds else UNKNOWN
 
 
 class EndingLookup:

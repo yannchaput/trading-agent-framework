@@ -94,5 +94,5 @@ class AllStocksBacktestData(BacktestDataSource):
         if listing.key not in self._frames:
             # By date, not by instant: the window's end is often written as a bare midnight.
             first, last = listing.first_session.isoformat(), min(listing.last_session, self._end).isoformat()
-            self._frames[listing.key] = read_bars(self._cache_dir, listing.key).loc[first:last]
+            self._frames[listing.key] = read_bars(self._cache_dir, listing.file).loc[first:last]
         return self._frames[listing.key]
