@@ -589,15 +589,16 @@ class BacktestBroker(Broker):
                 self.cancel_order(pending.order)
             position = self._positions.get(asset)
             if position is not None:
-                self._close_stopped(position, last_close.astimezone(MARKET_TZ).date(), now)
+                self._close_stopped(position, last_close, now)
 
-    def _close_stopped(self, position: Position, last_session: date, now: datetime) -> None:
+    def _close_stopped(self, position: Position, last_close: datetime, now: datetime) -> None:
         """Sell a holding of a stock that stopped trading at its last price times the payout, without fee or slippage."""
         if self._endings is None:
             self._endings = EndingLookup(find_project_root())
-        asset = position.asset
-        ending = self._endings(asset.symbol, last_session, self._data_source.company_id(asset, now))
-        price = self._holding_price(asset, position, now) * ending.payout
+        asset, last_session = position.asset, last_close.astimezone(MARKET_TZ).date()
+        # Read at the last bar, not at `now`: another company can already own the ticker.
+        ending = self._endings(asset.symbol, last_session, self._data_source.company_id(asset, last_close))
+        price = self._holding_price(asset, position, last_close) * ending.payout
         order = Order(strategy_name=self.strategy_name, asset=asset, side=OrderSide.SELL, quantity=position.quantity)
         order.client_order_id = f"{self.strategy_name}:{order.identifier}"
         self.tracker.track_unprocessed(order)

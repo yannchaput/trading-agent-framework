@@ -1,0 +1,97 @@
+"""Backtest prices of the all-stocks universe, read from its cache: the date decides which company a ticker is."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import cast
+
+import pandas as pd
+
+from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
+from trading_agent_framework.backtesting.data.base import BacktestDataSource
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.bars import Bars
+from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.errors import BacktestDataError
+from trading_agent_strategies.common.all_stocks.bars import read_bars
+from trading_agent_strategies.common.all_stocks.build import AllStocks
+from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
+from trading_agent_strategies.common.universe_history import market_day
+
+
+class AllStocksBacktestData(BacktestDataSource):
+    """Daily bars of every listing, dead companies included; other tickers (SPY, a parking fund) come from Alpaca."""
+
+    name = "alpaca_all_stocks"
+
+    def __init__(self, start: datetime, end: datetime, *, stocks: AllStocks, inner: BacktestDataSource | None = None) -> None:
+        """Create the data source.
+
+        Args:
+            start: First day of the window.
+            end: Last day of the window; no later bar is served.
+            stocks: The built universe.
+            inner: Source of the sessions and of the tickers outside the universe; `AlpacaBacktestData` when omitted.
+        """
+        self.inner = inner if inner is not None else AlpacaBacktestData(start, end)
+        self._end = market_day(end)
+        self._cache_dir = stocks.cache_dir
+        self._listings: dict[str, list[Listing]] = {}
+        for listing in stocks.listings:
+            self._listings.setdefault(listing.ticker, []).append(listing)
+        self._frames: dict[str, pd.DataFrame] = {}
+
+    def load(self, assets: Sequence[Asset], start: datetime, end: datetime, timestep: str) -> None:
+        """Pre-fetch the tickers outside the universe; the others are read from the cache when first asked for."""
+        others = [asset for asset in assets if asset.symbol not in self._listings]
+        if others:
+            self.inner.load(others, start, end, timestep)
+
+    def bars(self, asset: Asset, cutoff: datetime, length: int, timestep: str) -> Bars | None:
+        """The last `length` bars closed by `cutoff` of the company that owns the ticker at `cutoff`.
+
+        Raises:
+            BacktestDataError: For minute bars of a stock of the universe: only daily ones are cached.
+        """
+        if asset.symbol not in self._listings:
+            return self.inner.bars(asset, cutoff, length, timestep)
+        if timestep != "day":
+            raise BacktestDataError(f"only daily bars are available for {asset.symbol}, got timestep {timestep!r}")
+        owner = self._owner(asset, cutoff)
+        if owner is None:
+            return None
+        frame = self._frame(owner)
+        visible = cast("pd.DataFrame", frame[frame.index <= cutoff])
+        return None if visible.empty else Bars(asset=asset, timestep=timestep, df=visible.tail(length))
+
+    def sessions(self, start: datetime, end: datetime) -> list[MarketSession]:
+        """The inner source's sessions."""
+        return self.inner.sessions(start, end)
+
+    def last_bar_close(self, asset: Asset, at: datetime, end: datetime) -> datetime | None:
+        """Close of the last bar up to `end` of the company that owns the ticker at `at`."""
+        if asset.symbol not in self._listings:
+            return self.inner.last_bar_close(asset, at, end)
+        owner = self._owner(asset, at)
+        if owner is None:
+            return None
+        frame = self._frame(owner)
+        visible = cast("pd.DatetimeIndex", frame.index[frame.index <= end])
+        return None if visible.empty else visible[-1].to_pydatetime()
+
+    def company_id(self, asset: Asset, at: datetime) -> str | None:
+        """SEC company id of the owner of the ticker at `at`."""
+        owner = self._owner(asset, at)
+        return owner.cik if owner is not None else None
+
+    def _owner(self, asset: Asset, at: datetime) -> Listing | None:
+        return owner_at(self._listings.get(asset.symbol, []), market_day(at))
+
+    def _frame(self, listing: Listing) -> pd.DataFrame:
+        """The listing's bars inside its own period and the window, read once."""
+        if listing.key not in self._frames:
+            frame = read_bars(self._cache_dir, listing.key)
+            last = min(listing.last_session, self._end)
+            self._frames[listing.key] = cast("pd.DataFrame", frame[[listing.first_session <= stamp.date() <= last for stamp in cast("pd.DatetimeIndex", frame.index)]])
+        return self._frames[listing.key]
