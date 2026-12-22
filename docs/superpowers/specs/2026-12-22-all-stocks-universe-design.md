@@ -26,7 +26,8 @@ Today's point-in-time universe cannot support that decision:
 
 ## Non-goals
 
-- `cross_momentum`, `bull_bear` and the other strategies keep their universe, files and results unchanged.
+- `cross_momentum`, `bull_bear` and the other strategies keep their universe and files. Their backtests do get the delisting rule
+  of section 5, like every backtest.
 - The search tool, agents, theses, catalyst deadlines and prompts belong to project 2, as does wiring the company ID
   into the filings tools and the company name into the news source.
 - No paid data. No EODHD.
@@ -68,7 +69,7 @@ need the `SEC_EDGAR_USER_AGENT` header (403 without it).
 
 A *listing* is one company under one ticker for a period:
 
-    ticker, cik, name, first_session, last_session, end (none | merger | bankruptcy | unknown)
+    ticker, cik, name, first_session, last_session
 
 The pool is the union of:
 
@@ -124,8 +125,13 @@ A `BacktestDataSource` over the cache:
 
 ### 5. Closing a delisted holding
 
-This is the only change to the core. A data source may say that an asset stopped trading, when, and what a holder received.
-The default is "never", so every existing source and backtest behaves as before.
+**This is core backtest behaviour, decided by the user: one rule for every backtest and every data source (Yahoo, Alpaca, the
+all-stocks cache), with no option to turn it off.**
+
+- An asset has stopped trading when its last bar is more than 10 sessions before the end of the source's data.
+- How it ended is looked up only when a held asset stops trading, by one core module, and cached on disk. So a run without
+  a delisted holding makes no lookup.
+- The company ID comes from the listing when the source has one, else from the SEC's current ticker list.
 
 | How it ended | Evidence | Holder receives |
 |---|---|---|
@@ -146,6 +152,9 @@ Broker behaviour:
 - The close appears in the trade ledger as a sell marked as a delisting, with no fee, and reaches the strategy's order hooks
   like any other fill. Project 2 uses that to close the thesis.
 - How a holding ended is never shown before the close happens.
+- A lookup that fails (network, missing credentials) does not abort a long run: the holding is closed as unknown, with a WARNING
+  and the reason `lookup failed` in the ledger **(call)**.
+- An earlier run that held a stock to its delisting kept it at its last price until the end. Such a run can differ from a new one.
 
 ### 6. Failures and reporting
 
@@ -174,7 +183,8 @@ same universe and confirmed in paper trading.
   - each of the three endings;
   - an order on a dead asset;
   - no knowledge of a delisting before it happens;
-  - unchanged behaviour of the existing sources.
+  - the same delisting behaviour from the Yahoo, Alpaca and all-stocks sources;
+  - unchanged results for a run in which no holding stops trading.
 - A real build for 2022-06 to 2024-12. The lists must contain `SIVB` in 2023-03, `BIG`, `TUP` and `SAVE` in early 2024, and not
   after they stopped trading.
 - **A measurement of the bias:** an equal-weight basket of stocks 40% below their high, with and without the dead listings, on
@@ -185,7 +195,7 @@ same universe and confirmed in paper trading.
 
 - Module and class names, the shape of the listing file, and how dead tickers are grouped into `asof` requests.
 - Reading only `sub.txt` from the zip by HTTP range, or downloading the zip and keeping only `sub.txt`.
-- How the delisting fill passes through the order tracker.
+- Where the core delisting module lives, and how the delisting fill passes through the order tracker.
 - Build time is not measured. The number of Alpaca requests grows with the window, so build the window needed first.
 - `data/` and `cache/` are found from the project root, so a build run inside a worktree does not see the main checkout's cache.
 - CLAUDE.md: a few lines in `common/` (why there are two universes, the ticker-by-date rule) and `backtesting/` (delisting rule).
