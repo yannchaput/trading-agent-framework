@@ -78,3 +78,14 @@ def test_the_owner_of_a_ticker_depends_on_the_date() -> None:
     assert owner_at(listings, date(2023, 1, 3)) == first
     assert owner_at(listings, date(2024, 6, 3)) == first
     assert owner_at(listings, date(2025, 8, 29)) == second
+
+
+def test_companies_filing_under_one_ticker_in_the_same_month_are_one_candidate_of_unknown_company() -> None:
+    """Alpaca has one price series for them, and the file name alone does not say whose it is."""
+    bluebird = Filer("0001293971", "BLUEBIRD BIO, INC.", "BLUE", "2836", date(2025, 3, 27))
+    foundry = Filer("0001846017", "BLUE FOUNDRY BANCORP", "BLUE", "6035", date(2025, 3, 4))
+    earlier = Filer("0000000009", "BLUE OLD CORP", "BLUE", "1000", date(2022, 5, 2))
+
+    found = merge_candidates([], {}, [bluebird, foundry, earlier], [])
+
+    assert found == [Candidate("BLUE", "0000000009", "BLUE OLD CORP", date(2022, 5, 2)), Candidate("BLUE", None, "BLUE", date(2025, 3, 4))]

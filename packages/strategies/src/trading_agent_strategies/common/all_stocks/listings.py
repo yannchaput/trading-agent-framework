@@ -78,13 +78,21 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
         if filer.sic != COMMODITY_TRUST_SIC and (filer.cik not in latest or filer.filed > latest[filer.cik].filed):
             latest[filer.cik] = filer
 
-    candidates = {Candidate(ticker, cik_of.get(ticker), ticker, None) for ticker in listed}
+    gone = [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.symbol not in known]
     for filer in latest.values():
         still_listed = bool(ciks.get(filer.cik, set()) & listed)
         owner_unknown = filer.ticker in listed and filer.ticker not in cik_of  # probably the same company
         if not still_listed and not owner_unknown:
-            candidates.add(Candidate(filer.ticker, filer.cik, filer.name, filer.filed))
-    candidates |= {Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.symbol not in known}
+            gone.append(Candidate(filer.ticker, filer.cik, filer.name, filer.filed))
+
+    # Alpaca has one price series for a ticker in a month. When several companies claim it, whose it is stays unknown.
+    claims: dict[tuple[str, str], list[Candidate]] = {}
+    for candidate in gone:
+        claims.setdefault((candidate.ticker, f"{candidate.asof:%Y-%m}"), []).append(candidate)
+    candidates = [Candidate(ticker, cik_of.get(ticker), ticker, None) for ticker in listed]
+    for (ticker, _), claimants in claims.items():
+        first = min(claimants, key=lambda candidate: candidate.key)
+        candidates.append(first if len(claimants) == 1 else Candidate(ticker, None, ticker, first.asof))
     return sorted(candidates, key=lambda candidate: candidate.key)
 
 
