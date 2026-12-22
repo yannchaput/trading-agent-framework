@@ -10,7 +10,7 @@ Money is shown in billions of the REPORTING currency (labelled `currency`, never
 computed is left out, never `None`, never guessed.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from math import isfinite
 from typing import Any, Protocol
@@ -20,7 +20,6 @@ from trading_agent_framework.utils.errors import FundamentalsError, Fundamentals
 
 _DAYS_PER_MONTH = 30.44
 _BILLION = 1e9
-_NOT_A_FILER = "not an SEC filer"
 _REQUEST_FAILED = "SEC request failed"
 _NO_FIGURES = "no SEC figures"
 
@@ -157,17 +156,23 @@ def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mappin
 class SecFundamentals:
     """Reads one stock's latest SEC figures as of a time; a failure becomes `fundamentals_unavailable`, never an exception."""
 
-    def __init__(self, client: _SecClient) -> None:
-        """Create the fundamentals reader over an SEC client."""
+    def __init__(self, client: _SecClient, *, company_id: Callable[[str], str | None] = lambda symbol: None) -> None:
+        """Create the fundamentals reader over an SEC client.
+
+        Args:
+            client: SEC client.
+            company_id: The SEC company id of a ticker, asked first (`Broker.company_id`).
+        """
         self._client = client
+        self._company_id = company_id
 
     def __call__(self, symbol: str, as_of: datetime) -> dict[str, Any]:
         """Fundamentals for `symbol` as known at `as_of`; an error payload when the data is unavailable."""
         try:
-            cik = self._client.ticker_to_cik(symbol)
+            cik = self._company_id(symbol) or self._client.ticker_to_cik(symbol)
             payload = self._client.get_company_facts_payload(cik, as_of=as_of)
         except FundamentalsNotFoundError:
-            return unavailable_fundamentals(_NOT_A_FILER)
+            return unavailable_fundamentals(_NO_FIGURES)  # not "no filer": that would point out the stocks delisted since
         except FundamentalsError:
             return unavailable_fundamentals(_REQUEST_FAILED)
         # A company-facts `filed` is a DATE (read as midnight), so a filing dated the review day would pass `filed <= as_of`

@@ -52,6 +52,7 @@ from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.scoring import MomentumRow, RankedRow, rank, score_stock
+from trading_agent_strategies.common.sessions import stopped_trading
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -389,10 +390,13 @@ class BullBearReview:
         except DataUnavailable as exc:
             raise StageAbandoned("data", str(exc)) from exc
         held_now = set(holdings)
+        stopped: set[str] = set()
+        if self._strategy.is_backtesting:
+            stopped = stopped_trading({symbol: daily.last_session for symbol, daily in series.items() if daily.last_session is not None}, held_now)
         max_volatility = self._momentum["max_volatility"]
         rows: list[MomentumRow] = []
         for symbol in universe:
-            if symbol not in series:
+            if symbol not in series or symbol in stopped:
                 continue
             daily = series[symbol]
             closes, volumes = daily.closes, daily.volumes

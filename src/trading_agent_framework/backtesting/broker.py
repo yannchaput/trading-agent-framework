@@ -262,6 +262,10 @@ class BacktestBroker(Broker):
             self._news_source = CutoffNewsProvider(GdeltNewsProvider(), lazy_news_provider(AlpacaCredentials.for_news))
         return self._news_source
 
+    def company_id(self, symbol: str) -> str | None:
+        """SEC company id of the owner of a ticker at the simulated time; None when the data source does not know it."""
+        return self._data_source.company_id(Asset(symbol.strip().upper()), self.clock.now())
+
     @_tripwire(write=False)
     def get_account(self) -> AccountBalances:
         """Balances, with `buying_power` net of orders still pending.

@@ -58,10 +58,10 @@ class UniverseHistory:
 
     `source` says where the prices come from, and `min_market_cap` is 0 for a history: past market caps are unknown.
 
-    `pool_date`, `pool_size`, `unanswered` and `bars_absent` describe the candidate pool of the LATEST build, which
-    also ranked every month of an earlier build that this one extended: an extension keeps the older months as they
-    were saved. `pool_size` is the number of pool symbols; `unanswered` the candidates whose common-stock check got
-    no answer from Yahoo (left out of the pool); `bars_absent` the pool symbols without bars (left out of every month). Files saved before these fields existed load with their defaults (0, empty).
+    `pool_date`, `pool_size`, `unanswered` and `bars_absent` describe the candidate pool, one for every month.
+    `pool_size` is the number of pool symbols; `unanswered` the candidates whose common-stock check got no answer from
+    Yahoo (left out of the pool); `bars_absent` the pool symbols without bars (left out of every month). Files saved
+    before these fields existed load with their defaults (0, empty).
     """
 
     built: date

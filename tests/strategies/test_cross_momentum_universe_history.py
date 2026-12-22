@@ -18,7 +18,7 @@ from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import FakeBroker, FakeClock, et
 from tests.strategies.common.all_stocks.all_stocks_helpers import cached_universe, market_sessions, weekdays
 
-from trading_agent_framework.backtesting.delistings import BANKRUPTCY, EndingLookup
+from trading_agent_framework.backtesting.delistings import BANKRUPTCY, MERGER, Ending, EndingLookup
 from trading_agent_framework.config import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ
@@ -233,21 +233,33 @@ def test_a_backtest_reads_every_price_from_the_cache(recorder: Recorder, tmp_pat
     assert (download.load_calls, download.bars_calls) == ([], [])
 
 
-def test_a_held_stock_that_is_delisted_is_closed_and_the_run_goes_on(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    history = _history(m2024_02=("DEAD",), m2024_03=("ALIVE",))
-    first, last, stop = date(2022, 10, 3), date(2024, 3, 29), date(2024, 2, 14)
-    built = cached_universe(tmp_path / "cache", history, first, last, ended={"DEAD": stop})
+def _trades(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, history: UniverseHistory, ending: Ending = BANKRUPTCY) -> pd.DataFrame:
+    """The trades of a February-March 2024 backtest on `history`, where DEAD stops trading on 14 February."""
+    first, last = date(2022, 10, 3), date(2024, 3, 29)
+    built = cached_universe(tmp_path / "cache", history, first, last, ended={"DEAD": date(2024, 2, 14)})
     sessions = FakeBacktestDataSource()
     sessions.set_sessions(market_sessions(weekdays(first, last)))
     monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: built)
-    monkeypatch.setattr(EndingLookup, "__call__", lambda self, symbol, last_session, cik: BANKRUPTCY)
+    monkeypatch.setattr(EndingLookup, "__call__", lambda self, symbol, last_session, cik: ending)
     (tmp_path / "pyproject.toml").touch()  # the root the run writes its logs under
     monkeypatch.chdir(tmp_path)
-
     result = _runnable(tmp_path).run_backtesting(data_source=partial(AllStocksBacktestData, stocks=built, inner=sessions))
+    return pd.read_parquet(result.run_dir / "trades.parquet")
 
-    trades = pd.read_parquet(result.run_dir / "trades.parquet")
+
+def test_a_held_stock_that_is_delisted_is_closed_and_the_run_goes_on(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    trades = _trades(tmp_path, monkeypatch, _history(m2024_02=("DEAD",), m2024_03=("ALIVE",)))
+
     assert list(zip(trades["symbol"], trades["side"], strict=True)) == [("DEAD", "buy"), ("DEAD", "sell"), ("ALIVE", "buy")]
+
+
+def test_a_delisted_stock_leaves_its_place_before_the_month_ends(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    trades = _trades(tmp_path, monkeypatch, _history(m2024_02=("DEAD", "ALIVE"), m2024_03=("ALIVE",)), MERGER)
+
+    [closed] = trades.loc[(trades["symbol"] == "DEAD") & (trades["side"] == "sell"), "time"]
+    bought = trades[(trades["side"] == "buy") & (trades["time"] > closed)]
+    assert set(bought["symbol"]) == {"ALIVE"}
+    assert bought["time"].min().month == 2  # not only once March's list drops DEAD
 
 
 def test_a_failing_history_stops_the_backtest_before_it_starts(tmp_path, monkeypatch: pytest.MonkeyPatch):

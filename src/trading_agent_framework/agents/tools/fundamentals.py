@@ -22,10 +22,13 @@ def fundamentals_tools(
     """SEC fundamentals tools bound to `strategy`, backed by one shared `SecEdgarClient`."""
     edgar = client if client is not None else default_client(strategy.project_root)
 
+    def _cik(symbol: str) -> str:
+        return strategy.broker.company_id(symbol) or edgar.ticker_to_cik(symbol)
+
     def _statement(symbol: str, build: Callable[..., dict[str, dict[str, Any]]]) -> dict[str, Any]:
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = _cik(symbol)
             payload = edgar.get_company_facts_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
@@ -39,7 +42,7 @@ def fundamentals_tools(
         """Get a company's latest SEC XBRL facts (revenue, assets, EPS, ...) as of now."""
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = _cik(symbol)
             payload = edgar.get_company_facts_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
@@ -59,7 +62,7 @@ def fundamentals_tools(
         clamped_limit = min(max(int(limit), MIN_FILINGS_LIMIT), MAX_FILINGS_LIMIT)
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = _cik(symbol)
             submissions = edgar.get_submissions_payload(cik, as_of=as_of)
         except FundamentalsError as exc:
             return {"error": str(exc)}
@@ -71,7 +74,7 @@ def fundamentals_tools(
         """Fetch the readable text of one SEC filing document."""
         as_of = strategy.clock.now()
         try:
-            cik = edgar.ticker_to_cik(symbol)
+            cik = _cik(symbol)
             submissions = edgar.get_submissions_payload(cik, as_of=as_of)
             rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, limit=1000)
             match = next((row for row in rows if row["accession_number"] == accession_number), None)

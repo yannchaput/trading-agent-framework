@@ -97,6 +97,10 @@ class Broker(ABC):
         """This broker's news source, or `None` when it has none (`news_tools` then reports an error)."""
         return None
 
+    def company_id(self, symbol: str) -> str | None:
+        """SEC company id (CIK) of the owner of a ticker now; None to look it up in the SEC's list of today, which is right in live."""
+        return None
+
     @abstractmethod
     def _conform_order(self, order: Order) -> Order:
         """Adjust `order` to what the venue accepts (rounding, fractional rules) before it is sent."""

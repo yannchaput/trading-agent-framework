@@ -158,8 +158,14 @@ _AS_OF = datetime(2025, 6, 1, tzinfo=UTC)
 
 
 def test_an_unknown_ticker_is_unavailable_not_an_error():
+    """The reason does not tell the agents that a stock is missing from the SEC's list of today, as many delisted ones are."""
     client = _FakeClient(cik_error=FundamentalsNotFoundError("no such ticker"))
-    assert SecFundamentals(client)("ZZZZ", _AS_OF) == {"fundamentals_unavailable": "not an SEC filer"}
+    assert SecFundamentals(client)("ZZZZ", _AS_OF) == {"fundamentals_unavailable": "no SEC figures"}
+
+
+def test_a_known_company_is_read_without_the_ticker_list_of_today():
+    client = _FakeClient({"entityName": "TWITTER, INC."}, cik_error=FundamentalsNotFoundError("no such ticker"))
+    assert SecFundamentals(client, company_id=lambda symbol: "0001418091")("TWTR", _AS_OF)["company"] == "TWITTER, INC."
 
 
 def test_a_failed_sec_request_is_unavailable():

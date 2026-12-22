@@ -2,6 +2,7 @@
 
 ## Decisions
 
+- **`ticker_to_cik` reads the SEC's list of today**: in a backtest a delisted company is missing from it, or its ticker is another company's. Ask `Broker.company_id(symbol)` first, as the agents' tools do.
 - **`sec.py` is pure; `edgar_client.py` is the only module importing `httpx` for SEC access.**
 - **bill_ackman's screen depends on `sec.py`'s tag maps** (`INCOME_STATEMENT_TAGS["revenue"|"operating_income"]`, `BALANCE_SHEET_TAGS["cash"]`, `CASH_FLOW_TAGS`, `total_debt_sources`, the one definition of total debt). Changing them requires bumping its `SCHEMA_VERSION`.
 - **IFRS filers (20-F/40-F, facts under `ifrs-full`) have their own tag maps**, used by the agent tools only: candidates of both taxonomies compete and the most recently filed wins. `unit` carries the reporting currency, labelled and never converted.

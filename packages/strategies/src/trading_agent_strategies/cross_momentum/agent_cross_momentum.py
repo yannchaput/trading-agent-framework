@@ -50,7 +50,7 @@ from trading_agent_strategies.common.all_stocks.build import ensure_universe_his
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.rebalancer import UncertainRetryError, in_flight_quantities, submit_buy
 from trading_agent_strategies.common.scoring import apply_filters, momentum_inputs, momentum_score
-from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
+from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time, stopped_trading
 from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
 
 from .log_diagnostics import DiagnosticLogger
@@ -435,6 +435,10 @@ class CrossMomentumStrategy(Strategy):
                     self.log_info(f"  Processed {i}/{total} — {len(scored)} passed filters so far")
 
         self.log_info(f"Indicators: {len(scored)} passed filters, {skip_count} skipped")
+
+        if self.vars.bars_source is None:  # a backtest
+            stopped = stopped_trading({entry["symbol"]: entry["frame"].index[-1].date() for entry in scored}, {position.asset.symbol for position in self.get_positions()})
+            scored = [entry for entry in scored if entry["symbol"] not in stopped]
 
         if not scored:
             self.log_error("No stocks passed filters — holding current positions.")
