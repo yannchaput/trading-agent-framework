@@ -144,6 +144,20 @@ def _same_tz(value: datetime, reference: datetime) -> datetime:
     return value
 
 
+def known_at(value: Any, as_of: datetime) -> bool:
+    """Whether a filing was public at `as_of`.
+
+    A date alone counts from the day after it, in `as_of`'s timezone: most reports are filed after the close of their
+    filing date. An acceptance time counts from that instant, an unreadable value never.
+    """
+    filed = parse_dt(value)
+    if filed is None:
+        return False
+    if len(str(value)) == len("YYYY-MM-DD"):
+        return filed.date() < as_of.date()
+    return _same_tz(filed, as_of) <= as_of
+
+
 def _candidate_sort_key(row: dict[str, Any], tags: list[str] | None = None) -> tuple[Any, ...]:
     """Sort key that prefers the most recent period, then the preferred form type and tag."""
     form_priority = _FORM_PRIORITY.get(str(row.get("form") or "").upper(), 1)
@@ -163,7 +177,7 @@ def _candidate_sort_key(row: dict[str, Any], tags: list[str] | None = None) -> t
 
 
 def filter_facts_as_of(facts: dict[str, Any], tags: list[str], as_of: datetime) -> list[dict[str, Any]]:
-    """Candidates for `tags` filed on or before `as_of`, best (most recent, highest-priority form) first."""
+    """Candidates for `tags` public at `as_of` (see `known_at`), best (most recent, highest-priority form) first."""
     candidates: list[dict[str, Any]] = []
     for tag in tags:
         tag_payload = facts.get(tag)
@@ -175,8 +189,7 @@ def filter_facts_as_of(facts: dict[str, Any], tags: list[str], as_of: datetime) 
             for fact in unit_facts:
                 if not isinstance(fact, dict):
                     continue
-                filed = parse_dt(fact.get("filed") or fact.get("acceptanceDateTime"))
-                if filed is None or _same_tz(filed, as_of) > as_of:
+                if not known_at(fact.get("filed") or fact.get("acceptanceDateTime"), as_of):
                     continue
                 candidates.append(
                     {
@@ -377,7 +390,7 @@ def statement_values(
 def _known_debt(gaap: dict[str, Any], as_of: datetime, unit: str, end_matches: Callable[[str], bool]) -> dict[str, Any] | None:
     """The newest-filed total-debt row in `unit` known at `as_of` whose end satisfies `end_matches`, from the most preferred source with one."""
     for rows in total_debt_sources(gaap, STATEMENT_FORMS, unit=unit):
-        known = [row for row in rows if end_matches(row["end"]) and (filed := parse_dt(row["filed"])) is not None and _same_tz(filed, as_of) <= as_of]
+        known = [row for row in rows if end_matches(row["end"]) and known_at(row["filed"], as_of)]
         if known:
             return max(known, key=lambda row: row["filed"])
     return None
@@ -444,7 +457,7 @@ def parse_filings(
     form: str | None = None,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """Recent filings filed on or before `as_of`, optionally restricted to one `form`."""
+    """Recent filings public at `as_of` (see `known_at`), optionally restricted to one `form`."""
     recent = submissions_payload.get("filings", {}).get("recent", {})
     forms = recent.get("form", [])
     accession_numbers = recent.get("accessionNumber", [])
@@ -457,8 +470,7 @@ def parse_filings(
         if form and str(filing_form).upper() != form.upper():
             continue
         filed_raw = acceptances[idx] if idx < len(acceptances) and acceptances[idx] else filing_dates[idx]
-        filed_dt = parse_dt(filed_raw)
-        if filed_dt is None or _same_tz(filed_dt, as_of) > as_of:
+        if not known_at(filed_raw, as_of):
             continue
         accession = accession_numbers[idx]
         primary_document = primary_docs[idx] if idx < len(primary_docs) else ""

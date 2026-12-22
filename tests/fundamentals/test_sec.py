@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.utils.clock import MARKET_TZ
 
 _TICKERS_PAYLOAD = {
     "0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."},
@@ -36,6 +37,38 @@ def test_filter_facts_as_of_excludes_post_cutoff_facts() -> None:
     candidates = sec.filter_facts_as_of(facts, ["NetIncomeLoss"], as_of)
 
     assert [c["value"] for c in candidates] == [100]
+
+
+@pytest.mark.parametrize(
+    ("value", "known"),
+    [
+        ("2025-05-07", True),
+        ("2025-05-08", False),  # most reports are filed after the close of that day
+        ("2025-05-09", False),
+        (None, False),
+        ("2025-05-08T14:59:00Z", True),
+        ("2025-05-08T15:01:00Z", False),
+    ],
+)
+def test_a_filing_date_counts_from_the_next_day_and_a_time_from_that_time(value: str | None, known: bool) -> None:
+    assert sec.known_at(value, datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ)) is known
+
+
+def test_a_statement_hides_the_figures_filed_the_same_day() -> None:
+    row = {"val": 7, "filed": "2025-05-08", "form": "10-Q", "accn": "a", "start": "2025-01-01", "end": "2025-03-31"}
+    payload = {"facts": {"us-gaap": _facts("Revenues", row)}}
+
+    assert "revenue" not in sec.income_statement(payload, as_of=datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ))
+    assert sec.income_statement(payload, as_of=datetime(2025, 5, 9, 11, tzinfo=MARKET_TZ))["revenue"]["value"] == 7
+
+
+def test_total_debt_hides_the_row_filed_the_same_day() -> None:
+    gaap = _facts("DebtLongtermAndShorttermCombinedAmount", {"val": 9, "filed": "2025-05-08", "form": "10-Q", "accn": "a", "end": "2025-03-31"})
+
+    assert sec.total_debt(gaap, end="2025-03-31", as_of=datetime(2025, 5, 8, 11, tzinfo=MARKET_TZ)) is None
+    found = sec.total_debt(gaap, end="2025-03-31", as_of=datetime(2025, 5, 9, 11, tzinfo=MARKET_TZ))
+    assert found is not None
+    assert found["value"] == 9
 
 
 def test_filter_facts_as_of_prefers_10k_then_most_recent() -> None:
