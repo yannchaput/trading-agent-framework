@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Callable
@@ -99,10 +100,10 @@ def _submits(basket: dict[str, float]) -> Callable[[dict[str, Callable[..., Any]
 _BASKET = {"SPY": 0.4, "GLD": 0.3, "SHV": 0.3}
 
 
-def _session(strategy: RayDalioStrategy, day: int) -> None:
-    """Run the iteration of that day of September 2026 (the 15th and the 22nd are Tuesdays)."""
+def _session(strategy: RayDalioStrategy, day: int, month: int = 9) -> None:
+    """Run the iteration of that day of 2026, in September unless told otherwise (the 15th and the 22nd are Tuesdays)."""
     clock = cast(FakeClock, strategy.clock)
-    clock.advance((et(2026, 9, day, 11) - clock.now()).total_seconds())
+    clock.advance((et(2026, month, day, 11) - clock.now()).total_seconds())
     strategy.on_trading_iteration()
 
 
@@ -346,6 +347,35 @@ def test_a_restart_keeps_the_baskets_and_does_not_trade_twice(tmp_path: Path, mo
 
     assert agents[DISAGREEMENT].runs[0][1]["last_basket"] == _BASKET
     assert [day for day, _ in targets] == [22] and "GLD" in targets[0][1]
+
+
+def test_baskets_older_than_thirty_days_are_ignored_after_a_long_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    targets = _record_targets(strategy, monkeypatch)
+    agents[DISAGREEMENT].script = _submits({"TLT": 0.5, "IEF": 0.4, "SHV": 0.1})
+    _session(strategy, 14)
+    agents[DISAGREEMENT].script = _submits({"EEM": 0.5, "IEF": 0.4, "SHV": 0.1})
+    _session(strategy, 15)
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+
+    _session(strategy, 15, month=10)  # 31 days after the first basket, 30 after the second
+
+    assert set(targets[-1][1]) == {"EEM", "IEF", "SPY", "GLD"}
+    _session(strategy, 24, month=11)
+    assert agents[DISAGREEMENT].runs[-1][1]["last_basket"] == {}  # the agent is not shown an old basket either
+    assert set(targets[-1][1]) == {"SPY", "GLD"}
+
+
+def test_the_baskets_are_saved_in_the_data_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    strategy, agents = _strategy(tmp_path, monkeypatch)
+    strategy.initialize()
+    agents[DISAGREEMENT].script = _submits(_BASKET)
+
+    _session(strategy, 15)
+
+    saved = json.loads((tmp_path / "data" / "ray_dalio_state_paper.json").read_text(encoding="utf-8"))
+    assert saved == {"version": 1, "baskets": {"2026-09-15": _BASKET}, "traded_on": "2026-09-15"}
 
 
 def test_a_failed_rebalance_is_tried_again_the_next_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

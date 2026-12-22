@@ -154,9 +154,11 @@ class RayDalioStrategy(OrderLoggingStrategy):
 
     def on_trading_iteration(self) -> None:
         """Run the graph; an agent error goes to the executor, which logs it and runs again next session."""
+        today = self._today()
+        self._saved.drop_old(today)
         self._graph.invoke(
             {
-                "date": self._today().isoformat(),
+                "date": today.isoformat(),
                 "trends": self._trends(),
                 "last_basket": self._saved.last_basket(),
             }

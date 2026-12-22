@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +11,7 @@ from trading_agent_framework.utils.log import ColorLogger
 from trading_agent_strategies.common.json_state import InvalidState, JsonStateStore, valid_weights
 
 BASKETS_KEPT = 10  # sessions averaged into the weekly target
+MAX_BASKET_AGE = timedelta(days=30)
 
 
 @dataclass
@@ -24,6 +25,10 @@ class BasketState:
         """Keep the basket of `day` (a second one the same day replaces it) and forget those older than the last ten."""
         self.baskets[day] = basket
         self.baskets = dict(sorted(self.baskets.items())[-BASKETS_KEPT:])
+
+    def drop_old(self, today: date) -> None:
+        """Forget the baskets older than 30 days: after a long stop they are opinions on another market."""
+        self.baskets = {day: basket for day, basket in self.baskets.items() if today - day <= MAX_BASKET_AGE}
 
     def last_basket(self) -> dict[str, float]:
         """The latest basket, empty when there is none."""
