@@ -1,14 +1,18 @@
 """Plain typed news tool for a LangChain agent: news search through the broker's `NewsProvider`, gated on the strategy clock."""
 
+import logging
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.memory.tools import RunMemo, current_run_id
 from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.log import ColorLogger
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
+
+logger = ColorLogger(logging.getLogger(__name__), "search_news")
 
 MIN_LIMIT = 1
 MAX_LIMIT = 50
@@ -31,6 +35,12 @@ def _parse_bound(text: str, now: datetime, *, last_instant: bool) -> datetime:
     return datetime.combine(day, time.max if last_instant else time.min, tzinfo=now.tzinfo)
 
 
+def _failed(exc: BrokerError) -> dict[str, Any]:
+    """The error answer for the model, also logged: the agent carries on without news, so a rejected key would go unnoticed."""
+    logger.log_error(f"news search failed: {' '.join(str(exc).split())}")  # one line: Alpaca answers a 401 with an HTML page
+    return {"error": str(exc)}
+
+
 def news_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]:  # noqa: UP037
     """News search tool bound to `strategy`."""
     searches = RunMemo()  # an identical search within one agent run reuses the first result
@@ -50,7 +60,7 @@ def news_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]:  # 
         try:
             provider = strategy.broker.news_provider()
         except BrokerError as exc:
-            return {"error": str(exc)}
+            return _failed(exc)
         if provider is None:
             return {"error": "no news provider for this broker"}
         try:
@@ -77,7 +87,7 @@ def news_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]:  # 
         try:
             articles = provider.get_news(symbol_list, start=start_dt, end=end_dt, limit=clamped_limit, include_content=include_content)
         except BrokerError as exc:
-            return {"error": str(exc)}
+            return _failed(exc)
         # Two blocks: what the model must do (instructions), then what it may use (facts, without the source's marker).
         facts = {"count": len(articles), "articles": [{key: value for key, value in article.items() if key != "titles_only"} for article in articles]}
         if articles and all(article.get("titles_only") for article in articles):
