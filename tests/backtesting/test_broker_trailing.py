@@ -25,7 +25,7 @@ AAPL = Asset("AAPL")
 def _broker() -> tuple[BacktestBroker, FakeClock, FrameDataSource]:
     source = FrameDataSource({("AAPL", "minute"): minute_ohlc(et(2026, 9, 1, 9, 31), ROWS)})
     clock = FakeClock(et(2026, 9, 1, 9, 31))
-    broker = BacktestBroker("s", data_source=source, clock=clock, budget=Decimal("100000"), timestep="minute")
+    broker = BacktestBroker("s", data_source=source, clock=clock, sessions=[], budget=Decimal("100000"), timestep="minute")
     return broker, clock, source
 
 

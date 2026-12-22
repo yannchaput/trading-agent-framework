@@ -36,7 +36,7 @@ class Rig:
     def __init__(self, tmp_path: Path, *, now: datetime | None = None, params: VwapPullbackParameters | None = None) -> None:
         self.clock = FakeClock(now or et(2026, 9, 1, 10, 0), [make_session(DAY)])
         frames = {(symbol, "minute"): minute_ohlc(et(2026, 9, 1, 9, 31), ROWS) for symbol in ("AAA", "MSFT")}
-        self.broker = BacktestBroker("vwap", data_source=FrameDataSource(frames), clock=self.clock, budget=D("100000"), timestep="minute")
+        self.broker = BacktestBroker("vwap", data_source=FrameDataSource(frames), clock=self.clock, sessions=[], budget=D("100000"), timestep="minute")
         self.strategy = Strategy(self.broker, mode=TradingMode.BACKTESTING, project_root=tmp_path)
         self.strategy.minutes_before_closing = 10  # as VwapPullbackStrategy: the flatten runs at 15:50
         self.strategy.vars.session = SessionState(day=DAY, session=make_session(DAY), bar_stamp="close", session_open_equity=D("100000"))

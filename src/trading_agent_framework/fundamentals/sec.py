@@ -6,9 +6,11 @@ Ported and trimmed from lumibot's `SECFundamentals` (`lumibot/fundamentals/sec.p
 
 from __future__ import annotations
 
+import csv
 import html
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
@@ -502,6 +504,51 @@ def older_pages(payload: Mapping[str, Any], since: date) -> list[str]:
         if filing_to is not None and filing_to >= since:
             names.append(str(entry["name"]))
     return names
+
+
+def bankruptcy_dates(submissions: Mapping[str, Any]) -> list[date]:
+    """Filing dates of the 8-Ks reporting a bankruptcy (item 1.03), from a submissions payload or one of its older pages."""
+    filings = submissions.get("filings")
+    columns = filings.get("recent", {}) if isinstance(filings, Mapping) else submissions
+    rows = zip(columns.get("form", []), columns.get("filingDate", []), columns.get("items", []), strict=False)
+    return [filed for form, day, items in rows if form == "8-K" and "1.03" in str(items).split(",") and (filed := _iso_date(day)) is not None]
+
+
+@dataclass(frozen=True, slots=True)
+class Filer:
+    """A company that filed a 10-K or 10-Q, as the SEC's quarterly data set describes it.
+
+    Attributes:
+        cik: Zero-padded 10-digit company id.
+        name: Company name.
+        ticker: Ticker read from the filing's XBRL file name.
+        sic: Industry code.
+        filed: Filing date.
+    """
+
+    cik: str
+    name: str
+    ticker: str
+    sic: str
+    filed: date
+
+
+_INSTANCE_TICKER = re.compile(r"^([a-z]{1,5})-\d{8}")  # the XBRL file is usually named `<ticker>-<period end>`
+
+
+def parse_filers(text: str) -> tuple[list[Filer], int]:
+    """The 10-K/10-Q filings of a `sub.txt` table that show a ticker, and how many companies show none in any of them."""
+    filers: list[Filer] = []
+    companies: set[str] = set()
+    for row in csv.DictReader(text.split("\n"), delimiter="\t", quoting=csv.QUOTE_NONE):
+        if row["form"] not in ("10-K", "10-Q"):
+            continue
+        cik = f"{int(row['cik']):010d}"
+        companies.add(cik)
+        match = _INSTANCE_TICKER.match(row["instance"].lower())
+        if match:
+            filers.append(Filer(cik, row["name"], match.group(1).upper(), row["sic"], datetime.strptime(row["filed"], "%Y%m%d").date()))
+    return filers, len(companies - {filer.cik for filer in filers})
 
 
 def raw_form4_document(primary_document: str) -> str:

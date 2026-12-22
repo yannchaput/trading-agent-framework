@@ -390,6 +390,14 @@ The strategy will rely on those symbols as input.
 
 Backtests of `cross_momentum` and `bull_bear` do not use that file: they trade the top 1,200 as it stood on each month (ranked by traded dollar volume over the 63 sessions before the month, $10 and $20M screens, common stocks only, data before each month only). Run `uv run batch-universe --history --start YYYY-MM [--end YYYY-MM]` to build or extend that history by hand; a backtest also does it automatically as a pre-step, reusing `data/universe/us_stock_universe_history.json` and the bars cached in `cache/universe_history/`. The first build takes tens of minutes to over an hour, and a failing build stops the backtest with an error: Yahoo failing to answer for more than 1% of the candidates or of the pool symbols, or of the symbols the backtest preloads, is such a failure (a few are tolerated; their count is in the history file and in `settings.json` under `parameters.universe`). Stocks delisted inside the window are still missing from Yahoo, so a small survivorship bias remains. The other strategies' backtests still use the universe file.
 
+`uv run batch-universe --all-stocks` saves every US common stock, without any size, price or volume limit, to `data/universe/us_stock_universe_all.json`. With history, it also includes the companies that were delisted since (found in SEC filings and Alpaca corporate actions), with Alpaca prices from 2016 on:
+
+```bash
+uv run --env-file env/.env.<strategy>.paper batch-universe --all-stocks --history --start YYYY-MM [--end YYYY-MM]
+```
+
+It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, and caches in `cache/universe_all_stocks/` and `cache/sec/`.
+
 ### 📈 `bill_ackman` — Bill Ackman portfolio (researcher, short seller, trader)
 
 | Field | Value |

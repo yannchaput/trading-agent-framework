@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -559,3 +559,31 @@ def test_a_filer_tagging_revenue_both_ways_keeps_the_net_figure() -> None:
     values = sec.income_statement(payload, as_of=datetime(2026, 3, 1, tzinfo=UTC))
 
     assert values["revenue"]["value"] == 100
+
+
+_SUB = (
+    "adsh\tcik\tname\tsic\tform\tfiled\tinstance\n"
+    "a\t768835\tBIG LOTS INC\t5331\t10-Q\t20221207\tbig-20221029_htm.xml\n"
+    "b\t111\tNO TICKER CO\t1000\t10-Q\t20221101\tform10-q_htm.xml\n"
+    "c\t222\tFUND\t6221\t8-K\t20221101\tdba-20221101_htm.xml\n"
+)
+
+
+def test_parse_filers_reads_the_ticker_and_counts_the_unreadable() -> None:
+    filers, unreadable = sec.parse_filers(_SUB)
+
+    assert filers == [sec.Filer("0000768835", "BIG LOTS INC", "BIG", "5331", date(2022, 12, 7))]
+    assert unreadable == 1
+
+
+def test_parse_filers_does_not_count_a_company_readable_in_another_filing() -> None:
+    text = _SUB + "d\t768835\tBIG LOTS INC\t5331\t10-K\t20221208\tform10-k_htm.xml\n"
+
+    assert sec.parse_filers(text)[1] == 1
+
+
+def test_bankruptcy_dates_reads_item_1_03_of_8ks_only() -> None:
+    recent = {"form": ["8-K", "8-K", "10-Q"], "filingDate": ["2024-09-10", "2024-08-01", "2024-09-11"], "items": ["1.03,2.04", "2.02", "1.03"]}
+
+    assert sec.bankruptcy_dates({"filings": {"recent": recent}}) == [date(2024, 9, 10)]
+    assert sec.bankruptcy_dates(recent) == [date(2024, 9, 10)]  # an older page has its columns at the top level

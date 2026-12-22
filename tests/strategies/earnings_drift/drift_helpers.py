@@ -82,7 +82,7 @@ class DeskRig:
     ) -> None:
         self.clock = FakeClock(RIG_SESSIONS[0].close, RIG_SESSIONS)
         frames = {("AAA", "day"): rig_frame(AAA_ROWS), ("BBB", "day"): rig_frame(BBB_ROWS)}
-        self.broker = BacktestBroker("earnings_drift", data_source=FrameDataSource(frames, RIG_SESSIONS), clock=self.clock, budget=budget, timestep="day")
+        self.broker = BacktestBroker("earnings_drift", data_source=FrameDataSource(frames, RIG_SESSIONS), clock=self.clock, sessions=[], budget=budget, timestep="day")
         self.strategy = Strategy(self.broker, mode=TradingMode.BACKTESTING, project_root=tmp_path)
         self.state = DriftState()
         self.trades_path, self.decisions_path = tmp_path / "trades.jsonl", tmp_path / "decisions.jsonl"

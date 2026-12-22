@@ -7,6 +7,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from trading_agent_framework.brokers.alpaca.client import (
+    build_corporate_actions_client,
     build_news_client,
     build_stock_data_client,
     build_trading_client,
@@ -81,7 +82,7 @@ def test_build_news_client_uses_the_same_credentials(monkeypatch) -> None:
     assert result is mock_news_client.return_value
 
 
-@pytest.mark.parametrize("build", [build_trading_client, build_stock_data_client, build_news_client])
+@pytest.mark.parametrize("build", [build_trading_client, build_stock_data_client, build_news_client, build_corporate_actions_client])
 @pytest.mark.parametrize("url", ["https://data.alpaca.markets/v1beta1/news", "http://localhost/v2/account"])
 def test_built_clients_send_requests_with_the_timeout(monkeypatch, build, url: str) -> None:
     calls = _capture_send(monkeypatch)

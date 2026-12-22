@@ -112,7 +112,7 @@ def test_add_line_records_an_indicator_line_in_backtesting() -> None:
 
     source = FakeBacktestDataSource()
     clock = BacktestClock(start=_START, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     strategy = Strategy(broker, mode=TradingMode.BACKTESTING)
 
     strategy.add_line("sma_200", 148.5, color="red", style="dashed", plot_name="overlay")

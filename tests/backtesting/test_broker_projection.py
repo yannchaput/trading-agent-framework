@@ -33,7 +33,7 @@ def _account(budget: Decimal) -> tuple[BacktestBroker, BacktestClock]:
     source = FakeBacktestDataSource()
     source.set_bars(AAPL, make_close_indexed_frame([100.0, 100.0, 100.0], start=DAY1))
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("momentum", data_source=source, clock=clock, budget=budget)
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=budget)
     clock.on_advance = broker.on_advance
     return broker, clock
 

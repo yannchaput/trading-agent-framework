@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from trading_agent_framework.backtesting.delistings import HALT_SESSIONS
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FatalStrategyError, UniverseHistoryError
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
 # A symbol's last bar before a month must fall within this many sessions before the month's first session, else it
 # is no longer trading (acquired, delisted, a long halt or data hole) and its average is stale. 10 tolerates a Yahoo
 # gap or a short halt.
-_MAX_STALE_SESSIONS = 10
+_MAX_STALE_SESSIONS = HALT_SESSIONS
 
 
 def _month_key(day: date) -> str:

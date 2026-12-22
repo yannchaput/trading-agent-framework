@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -436,3 +438,43 @@ def test_get_submissions_page_hits_the_older_page_url_and_is_cached_for_good(tmp
 
     assert first == second == {"form": ["4"]}
     assert seen_urls == ["https://data.sec.gov/submissions/CIK0000320193-submissions-001.json"]
+
+
+def _filers_zip(text: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("sub.txt", text)
+    return buffer.getvalue()
+
+
+def test_filers_table_is_read_from_the_zip_and_cached(tmp_path: Path) -> None:
+    urls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        urls.append(str(request.url))
+        return httpx.Response(200, content=_filers_zip("adsh\tcik\n"))
+
+    client = _client(tmp_path, handler)
+
+    assert client.get_filers_table(2022, 4) == client.get_filers_table(2022, 4) == "adsh\tcik\n"
+    assert urls == ["https://www.sec.gov/files/dera/data/financial-statement-data-sets/2022q4.zip"]
+    assert (tmp_path / "filers" / "2022q4.txt").exists()
+
+
+def test_filers_table_missing_quarter_raises_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FundamentalsNotFoundError):
+        _client(tmp_path, lambda request: httpx.Response(404)).get_filers_table(2027, 1)
+
+
+def test_filers_table_that_is_not_a_zip_raises_fundamentals_error(tmp_path: Path) -> None:
+    client = _client(tmp_path, lambda request: httpx.Response(200, text="<html>Request Rate Threshold Exceeded</html>"))
+
+    with pytest.raises(FundamentalsError):
+        client.get_filers_table(2022, 4)
+    assert not (tmp_path / "filers" / "2022q4.txt").exists()
+
+
+def test_tickers_by_cik_groups_share_classes(tmp_path: Path) -> None:
+    payload = {"0": {"cik_str": 1067983, "ticker": "BRK-B"}, "1": {"cik_str": 1067983, "ticker": "BRK-A"}, "2": {"cik_str": 320193, "ticker": "aapl"}}
+
+    assert _client(tmp_path, lambda request: httpx.Response(200, json=payload)).tickers_by_cik() == {"0001067983": {"BRK-A", "BRK-B"}, "0000320193": {"AAPL"}}

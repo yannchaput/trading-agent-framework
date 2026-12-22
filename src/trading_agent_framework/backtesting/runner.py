@@ -258,6 +258,7 @@ def _run(
         name,
         data_source=data_source,
         clock=clock,
+        sessions=sessions,
         budget=budget,
         timestep=timestep,
         fees=fees,

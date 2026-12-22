@@ -475,7 +475,7 @@ def test_in_a_daily_backtest_the_orders_are_still_working_at_the_tick_and_filled
     source = FakeBacktestDataSource()
     source.set_bars(Asset("AAPL"), make_close_indexed_frame([150.0, 151.0, 152.0], start=DAY1, freq="1D"))
     clock = BacktestClock(start=DAY1, sessions=[])
-    broker = BacktestBroker("congress_trades", data_source=source, clock=clock, budget=Decimal(10000))
+    broker = BacktestBroker("congress_trades", data_source=source, clock=clock, sessions=[], budget=Decimal(10000))
     clock.on_advance = broker.on_advance
     strategy = Strategy(broker, mode=TradingMode.BACKTESTING, project_root=tmp_path)
     desk = TradeDesk(strategy, CongressParams(order_wait_seconds=60.0), log_tag="congress_trades")

@@ -7,11 +7,13 @@ The only module allowed to import `httpx` for SEC access. Wraps every network fa
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
 import re
 import time
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,10 @@ logger = ColorLogger(logging.getLogger(__name__), "SecEdgarClient")
 
 SEC_DATA_BASE_URL = "https://data.sec.gov"
 SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+
+SEC_FILERS_URL = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/{year}q{quarter}.zip"
+REQUEST_TIMEOUT_SECONDS = 30.0
+FILERS_TIMEOUT_SECONDS = 120.0  # the zip is about 110 MB
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.=-]+")
 
@@ -67,7 +73,7 @@ class SecEdgarClient:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.min_request_interval_seconds = max(float(min_request_interval_seconds), 0.0)
         self._last_request_at = 0.0
-        self._client = httpx.Client(transport=transport, timeout=30.0)
+        self._client = httpx.Client(transport=transport, timeout=REQUEST_TIMEOUT_SECONDS)
 
     def close(self) -> None:
         """Close the underlying `httpx.Client` and its connection pool."""
@@ -97,19 +103,27 @@ class SecEdgarClient:
             time.sleep(self.min_request_interval_seconds - elapsed)
         self._last_request_at = time.monotonic()
 
-    def fetch_json(self, url: str) -> dict[str, Any]:
-        """One uncached request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
+    def _get(self, url: str, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> httpx.Response:
+        """One rate-limited request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
         self._rate_limit()
         try:
-            response = self._client.get(url, headers=self._headers())
+            response = self._client.get(url, headers=self._headers(), timeout=timeout)
             response.raise_for_status()
-            return response.json()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 raise FundamentalsNotFoundError(f"Not found: {url}") from exc
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            # ValueError also covers json.JSONDecodeError: SEC's fair-access throttling
+        except httpx.HTTPError as exc:
+            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
+        return response
+
+    def fetch_json(self, url: str) -> dict[str, Any]:
+        """One uncached request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
+        response = self._get(url)
+        try:
+            return response.json()
+        except ValueError as exc:
+            # Also covers json.JSONDecodeError: SEC's fair-access throttling
             # sometimes serves an HTML block page with a 2xx status instead of JSON.
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
 
@@ -183,6 +197,34 @@ class SecEdgarClient:
             return sec.parse_company_tickers(payload, symbol)
         except ValueError as exc:
             raise FundamentalsNotFoundError(str(exc)) from exc
+
+    def tickers_by_cik(self) -> dict[str, set[str]]:
+        """The tickers listed today, per zero-padded CIK (several for a company with share classes)."""
+        tickers: dict[str, set[str]] = {}
+        for entry in self.get_json(SEC_COMPANY_TICKERS_URL, ("company_tickers.json",)).values():
+            tickers.setdefault(f"{int(entry['cik_str']):010d}", set()).add(str(entry["ticker"]).upper())
+        return tickers
+
+    def get_filers_table(self, year: int, quarter: int) -> str:
+        """`sub.txt` of a quarter's Financial Statement Data Set: one row per filing of that quarter, cached for good.
+
+        Raises `FundamentalsNotFoundError` for a quarter the SEC has not published.
+        """
+        cache_path = self._cache_path("filers", f"{year}q{quarter}.txt")
+        if cache_path.exists():
+            return cache_path.read_text(encoding="utf-8")
+        url = SEC_FILERS_URL.format(year=year, quarter=quarter)
+        response = self._get(url, timeout=FILERS_TIMEOUT_SECONDS)
+        try:
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                text = archive.read("sub.txt").decode("utf-8", errors="replace")
+        except (zipfile.BadZipFile, KeyError) as exc:
+            raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = cache_path.with_name(cache_path.name + ".tmp")
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(cache_path)  # a killed write must not leave a short table behind: it is never fetched again
+        return text
 
     def get_company_facts_payload(self, cik: str, *, as_of: datetime | None = None, max_age_days: int | None = DEFAULT_MAX_AGE_DAYS) -> dict[str, Any]:
         """A company's XBRL facts, cached and refreshed when older than `max_age_days` at `as_of`."""
