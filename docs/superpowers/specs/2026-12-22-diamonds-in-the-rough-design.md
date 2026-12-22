@@ -46,8 +46,8 @@ time limit on a holding, and nothing coded: every rule is a sentence in a prompt
 
 - Tuning to improve a result already seen. One set of settings, chosen before the first full run.
 - Short sales, options, margin, minute bars, stop-loss orders.
-- Politician trades, which Lumibot's prompt mentions: the framework has no general tool for them, and the user does not
-  want the congress strategy reused.
+- Senate trades: only the House publishes its reports in a form the project can read.
+- The rules of the insider and congress strategies (labels, tiers, weights). Only their file readers are reused.
 - Parking idle cash in a bond fund **(call)**: selling it to pay for a purchase would complicate the trader's work.
   Idle cash earns nothing in the backtest, which understates the return slightly.
 
@@ -128,8 +128,9 @@ Both prompts are Lumibot's, reworded for the tools and with every number rendere
 Tools, all read-only:
 
 - **`search_fallen_stocks`** (new, below)
-- SEC filings and statements (`fundamentals_tools`), which also cover Form 4 insider purchases and 13D/13G stakes
+- SEC filings and statements (`fundamentals_tools`), which also list the 13D/13G filings of large holders
 - `search_news`, `search_memory`
+- **`get_earnings_release`**, **`get_insider_trades`** and **`get_house_trades`** (new, see "Lumibot's evidence")
 - **`get_price_history`** (new): prices as they were seen that day
 
 It ends with `submit_research`:
@@ -174,6 +175,24 @@ from the session after its date, so nothing is known early.
 
 There is no limit on price or traded dollars, as asked. The figures are shown so that the agent can weigh them.
 
+## Lumibot's evidence
+
+Lumibot's prompt asks for earnings news and for insider, institutional and politician buying.
+
+| Evidence | Source | Tool |
+|---|---|---|
+| Earnings news | The press release attached to the company's 8-K (exhibit 99, item 2.02) | `get_earnings_release` |
+| Insider buying | SEC Form 4: purchases and sales on the open market by officers and directors, last 90 days | `get_insider_trades` |
+| Institutional buying | SEC 13D and 13G: holders of 5% or more | `get_filings`, `get_filing_document` |
+| Politician buying | Trade reports of House members, from the House Clerk (not the SEC), last 90 days | `get_house_trades` |
+
+- **`get_filing_document` cannot give the release**: on an 8-K it returns the cover page only (checked on PTON and OPEN).
+  The new tool reads the exhibit from the complete filing and keeps only its text in the cache.
+- Quarterly 13F lists of institutions are left out **(call)**: they are filed per fund, not per stock, up to 45 days late.
+- House members file about 500 reports a year, up to 45 days after the trade. For most fallen stocks the answer is "none".
+- Everything counts from the day **after** its filing date. An amount is shown as filed, never recomputed by an agent.
+- The readers of Form 4 and House reports move from the two strategies that own them to `common/`, unchanged.
+
 ## Prices as they were
 
 The backtest's prices are adjusted for later splits. A stock that traded at $4.88 reads $170, which tells the agent that a
@@ -191,7 +210,7 @@ The order sheet's share counts are in the backtest's own units.
 - `SecEdgarClient` reads the daily index of filings.
 - **SEC statements stop leaking the same day.** They show the figures of a report from midnight of its filing date. Of 3,949
   10-K and 10-Q reports checked, 2,859 were filed later than 11:00 that day. Figures will count from the day after the filing
-  date, for every strategy **(to be confirmed by the user: it changes the backtests of strategies that read statements)**.
+  date, for every strategy (approved by the user).
 
 Apart from the last point, existing strategies behave as before.
 
