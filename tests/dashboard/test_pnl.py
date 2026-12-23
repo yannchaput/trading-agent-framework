@@ -252,3 +252,19 @@ def test_a_benchmark_without_a_previous_or_a_current_close_is_missing() -> None:
 
     assert first["benchmark"] is None  # nothing before the 12th to compare with
     assert second["benchmark"] is None  # no close of the 13th
+
+
+def test_a_benchmark_missing_the_previous_sessions_close_is_a_gap_not_a_two_day_move() -> None:
+    bases = ReturnBases(equity={date(2026, 10, 9): 1000.0}, benchmark={date(2026, 10, 9): 100.0, date(2026, 10, 13): 102.0})
+
+    first, second = daily_returns_pct(_DAYS, bases)
+
+    assert first["benchmark"] is None  # no close of the 12th
+    assert second["benchmark"] is None  # 102 / 100 would be the move of two sessions
+
+
+def test_a_weekend_row_does_not_hide_mondays_benchmark_return() -> None:
+    days = [{"date": day, "realized": 0.0, "unrealized": 0.0, "change": 0.0} for day in ("2026-10-09", "2026-10-10", "2026-10-12")]  # a fee dated Saturday
+    bases = ReturnBases(equity={}, benchmark={date(2026, 10, 9): 100.0, date(2026, 10, 12): 101.0})
+
+    assert daily_returns_pct(days, bases)[-1]["benchmark"] == 1.0

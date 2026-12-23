@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
@@ -185,18 +185,27 @@ def _close_before(closes: Mapping[date, float], day: date) -> float | None:
     return closes[max(earlier)] if earlier else None
 
 
+def _previous_session_close(closes: Mapping[date, float], day: date, sessions: Collection[date]) -> float | None:
+    """The close before `day`, or None when one of `sessions` lies between the two: the move would span several sessions."""
+    earlier = max((d for d in closes if d < day), default=None)
+    if earlier is None or any(earlier < session < day for session in sessions):
+        return None
+    return closes[earlier]
+
+
 def daily_returns_pct(days: Sequence[Mapping[str, Any]], bases: ReturnBases) -> list[dict[str, Any]]:
     """`{date, strategy, benchmark}` per `AccountPnl.days` row, both in percent against the day before.
 
     The strategy's `change` over the account's equity at the previous close, the benchmark's close over its previous close.
-    A value is None when its base is missing (no history yet, an account not funded yet), so the plot leaves a gap, not a
-    zero.
+    A value is None when its base is missing (no history yet, an account not funded yet, no benchmark close for the
+    previous session), so the plot leaves a gap, not a zero.
     """
+    sessions = {day for day in (date.fromisoformat(row["date"]) for row in days) if day.weekday() < 5}  # a fee can be dated on a weekend
     rows: list[dict[str, Any]] = []
     for day in days:
         moment = date.fromisoformat(day["date"])
         equity = _close_before(bases.equity, moment)
-        previous, close = _close_before(bases.benchmark, moment), bases.benchmark.get(moment)
+        previous, close = _previous_session_close(bases.benchmark, moment, sessions), bases.benchmark.get(moment)
         rows.append(
             {
                 "date": day["date"],
