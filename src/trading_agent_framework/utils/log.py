@@ -34,7 +34,7 @@ LOG_FILE_NAMES: dict[TradingMode, str] = {
     TradingMode.BACKTESTING: "backtest.log",
 }
 
-_NOISY_LOGGERS = ("urllib3", "websockets", "httpx2")
+_NOISY_LOGGERS = ("urllib3", "websockets", "httpx", "httpx2")
 _installed_handlers: list[logging.Handler] = []
 
 
