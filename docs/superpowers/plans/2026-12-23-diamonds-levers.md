@@ -12,9 +12,9 @@
 
 ## Decisions
 
-1. **Size.** A new stock is bought at `invested / max_positions` = 9.8% of the portfolio. It is then left alone, whatever its weight, and trimmed back to 20% only above 22% (`max_weight + rebalance_band`). That trim is required: the trader cannot refuse it. When cash is short, `submit_buy` already sends what fits.
+1. **Size.** A new stock is bought at `invested / max_positions` = 9.8% of the portfolio. It is then left alone, whatever its weight, and trimmed back to 20% only above 22% (`max_weight + rebalance_band`). That trim is required: the trader cannot refuse it. When cash is short, what `spendable_cash()` allows is bought, and nothing under half a slot (final review).
 2. **Results date (option A).** Past its date, a holding without a verdict waits for the company's results: at most 20 sessions after the date. Once results are out, the usual 3 sessions of grace run from the later of the two dates. The researcher may still sell on any day.
-3. **"Results"** means an 8-K with item 2.02 filed after the day the milestone was set. A 10-Q does not count: it often follows the previous results by a day. A company that files no such 8-K (most foreign ones) gets the full 20 sessions, as does an event that is not a results date.
+3. **"Results"** means an 8-K with item 2.02 filed after the day the milestone was set. A 10-Q does not count: it often follows the previous results by a day. A company that files no such 8-K (most foreign ones) gets the full 20 sessions, as does an event that is not a results date, unless results were filed between the day it was set and its date (known limit, final review).
 4. **A holding found without a record** keeps today's 3 sessions: it has no milestone to wait for.
 5. **SEC holidays.** A day without index is skipped silently. If none of the last 5 has one, code warns: the SEC gives the same answer (403) when it refuses us.
 
@@ -117,7 +117,7 @@ def test_only_results_published_since_the_milestone_count() -> None:
   - `test_a_holding_is_kept_when_the_sec_cannot_be_read`: `get_submissions_payload` raises `FundamentalsError`, session 2026-11-05 → no order, one warning naming ACME.
   - `test_a_position_without_a_record_must_be_judged_within_days` stays as it is.
 - [ ] **Step 2:** Run `uv run pytest T -q`. Expected: FAIL (`overdue` takes 3 arguments, no `results_day`).
-- [ ] **Step 3: Implement.** `overdue`: without results, `sessions_between(due, today) > results_wait_sessions`; with them, `sessions_between(max(due, results), today) > grace_sessions`. The strategy asks the SEC only for holdings already past `due + grace_sessions`. A holding with the milestone `_UNKNOWN_MILESTONE` passes its own `due` as `results`. A `FundamentalsError` warns and counts as no results.
+- [ ] **Step 3: Implement.** `overdue`: without results, `sessions_between(due, today) > results_wait_sessions`; with them, `sessions_between(max(due, results), today) > grace_sessions`. The strategy asks the SEC only for holdings already past `due + grace_sessions`. A holding with the milestone `_UNKNOWN_MILESTONE` passes its own `due` as `results`. A `FundamentalsError` warns and keeps the holding; a company unknown to the SEC counts as no results (final review).
 - [ ] **Step 4: Prompt.** Pending: "the event has not happened yet, or its date passed and nothing is published: late results are not missed results." Automatic sale: "A holding without a verdict is sold automatically more than {grace_sessions} sessions after its results are published, or more than {results_wait_sessions} sessions after the milestone's date when none are." Add `results_wait_sessions=23` to `OTHER` and `"23"` to the numbers allowed in the prompt test.
 - [ ] **Step 5:** Run `uv run pytest T -q`. Expected: PASS.
 - [ ] **Step 6:** Commit `feat(diamonds): the deadline waits for the company's results`.

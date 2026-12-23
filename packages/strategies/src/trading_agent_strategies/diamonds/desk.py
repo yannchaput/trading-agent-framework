@@ -4,7 +4,7 @@ This module deliberately has NO `from __future__ import annotations`: the tool s
 """
 
 from collections.abc import Callable, Iterable
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.agents.tools import only, trading_tools
@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
 
 FILL_WAIT_SECONDS = 30
+_LEAST_POSITION = Decimal("0.5")  # of a full one: a holding is never topped up, so a tiny one would keep its place for good
 _SALES = ("sell", "trim")  # code places them when the trader does not
 _SIDES = {"buy": "buy", "sell": "sell", "trim": "sell"}
 
@@ -65,7 +66,7 @@ class OrderDesk:
                 return {"error": "quantity must be above 0"}
             if wanted > left + Decimal("0.000001"):
                 return {"error": f"you can still {side} at most {left:f} shares of {line.symbol}"}
-            if side.strip().lower() == "buy" and (refusal := self._sales_first()):
+            if line.action == "buy" and (refusal := self._sales_first()):
                 return refusal
             return self._send(line, min(wanted, left))
 
@@ -97,7 +98,10 @@ class OrderDesk:
         self._tried.add(symbol)
         try:
             if line.action == "buy":
-                order, quantity = submit_buy(strategy, symbol, quantity, float(line.price))
+                affordable = (strategy.spendable_cash() / line.price).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+                if affordable < line.shares * _LEAST_POSITION:
+                    return {"error": f"not enough cash for half a position in {symbol}: it is not bought"}
+                order, quantity = submit_buy(strategy, symbol, min(quantity, affordable), float(line.price))
             elif quantity == line.shares and line.action == "sell":
                 order = strategy.close_position(symbol)
             else:

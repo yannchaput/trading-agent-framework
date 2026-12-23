@@ -95,7 +95,8 @@ positive free cash flow").
 - When the date passes without a verdict ("met", "missed" or "moved"), **code sells**: more than **3 sessions** after the company's
   results, or after the date when they came earlier; more than **20 sessions** after the date when no results are published.
   Results are an 8-K with item 2.02 filed after the milestone was set (changed 2026-12-23: the first run sold three stocks
-  within two days before their results). The researcher may sell on any day.
+  within two days before their results). An event that is not a results date, or preliminary figures, are not told apart: any such 8-K filed before the date ends the wait
+  (known limit). A holding stays while the SEC cannot be read. The researcher may sell on any day.
 - A sold stock cannot be bought again for **20 sessions**, whatever the reason of the sale.
 
 A source is a filing or a news title that the researcher's own tools returned in that run; code checks that. There is no
@@ -219,7 +220,7 @@ Apart from the last point, existing strategies behave as before.
 |---|---|---|
 | `max_positions` | 10 | Lumibot |
 | `max_weight` | 20% | Lumibot |
-| size of a purchase | 9.8% (98% / 10) | chosen by the user after the first run |
+| size of a purchase | 9.8% (98% / 10), less when cash is short, nothing under half of it | chosen by the user after the first run |
 | `rebalance_band` | 2 points above `max_weight` before a trim | Lumibot's 2 points |
 | invested at most | 98% | framework rule; Lumibot has 95% |
 | `min_fall` | 40% | **(call)** |

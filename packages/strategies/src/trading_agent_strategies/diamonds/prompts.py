@@ -39,8 +39,8 @@ Leave source, next_milestone and next_due empty; say what is new in the reason. 
   - missed: it happened and it was bad, or it will not happen. The verdict must be sell.
   - moved: the company published a new date. Name that source and give next_due, at most {params.extension_sessions} sessions later. This is \
 possible once per milestone.
-- A holding without a verdict is sold automatically more than {params.grace_sessions} sessions after its results are published, or more than \
-{params.results_wait_sessions} sessions after the milestone's date when none are.
+- A holding without a verdict is sold automatically more than {params.grace_sessions} sessions after its milestone's date and its results, or more than \
+{params.results_wait_sessions} sessions after that date when no results are published.
 
 NEW PICKS
 - Recommend only stocks you have evidence for. An empty list of picks is a good answer on a day without a convincing one; cash is allowed.

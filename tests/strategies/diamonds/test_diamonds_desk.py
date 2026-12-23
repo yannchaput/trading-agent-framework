@@ -101,6 +101,50 @@ def test_the_limit_counts_every_order_of_the_run() -> None:
     assert _sent(broker) == [("BUY", "buy", 30)]
 
 
+@pytest.mark.parametrize(
+    ("cash", "sent"),
+    [
+        pytest.param(1_300, [("BUY", "buy", 98)], id="enough"),
+        pytest.param(1_000, [("BUY", "buy", 80)], id="the framework's 2% reserve is not touched"),
+        pytest.param(690, [("BUY", "buy", 49)], id="half a position"),
+        pytest.param(680, [], id="less would take a place for good"),
+        pytest.param(100, [], id="none"),
+    ],
+)
+def test_a_purchase_is_cut_to_the_cash_or_not_made(cash: int, sent: list[tuple[str, str, int]]) -> None:
+    desk, tools, broker = _desk(_line("BUY", "buy", 98))
+    broker.account = AccountBalances(cash=Decimal(cash), portfolio_value=Decimal(10_000), buying_power=Decimal(cash))
+
+    answer = tools["submit_order"]("BUY", 98, "buy")
+
+    assert _sent(broker) == sent
+    assert set(desk.sent) == {symbol for symbol, _, _ in sent}
+    if not sent:
+        assert "cash" in answer["error"]
+
+
+def test_a_purchase_is_refused_when_the_account_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, tools, broker = _desk(_line("BUY", "buy", 98))
+
+    def down() -> AccountBalances:
+        raise BrokerError("the broker is down")
+
+    monkeypatch.setattr(broker, "get_account", down)
+
+    assert tools["submit_order"]("BUY", 98, "buy") == {"error": "the broker is down"}
+    assert broker.submitted == []
+
+
+def test_a_second_purchase_gets_what_the_first_one_left() -> None:
+    _, tools, broker = _desk(_line("BUY", "buy", 98), _line("SELL", "buy", 98))
+    broker.account = AccountBalances(cash=Decimal(1_900), portfolio_value=Decimal(10_000), buying_power=Decimal(1_900))
+
+    tools["submit_order"]("BUY", 98, "buy")
+    tools["submit_order"]("SELL", 98, "buy")
+
+    assert _sent(broker) == [("BUY", "buy", 98), ("SELL", "buy", 72)]
+
+
 def test_purchases_come_after_the_sales_that_must_happen_and_wait_for_them() -> None:
     _, tools, broker = _desk(_line("SELL", "sell", 100), _line("BUY", "buy", 50))
 

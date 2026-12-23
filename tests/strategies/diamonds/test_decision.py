@@ -171,7 +171,7 @@ def test_the_log_is_counted() -> None:
     ended, purchases = decision.count_log(records)
 
     assert ended == {"forced": 2, "met": 1}
-    assert purchases == {"followed": 1, "reduced": 1, "refused": 1}
+    assert purchases == {"full": 1, "part": 1, "none": 1}
 
 
 def test_fills_are_read_with_the_company_that_owned_the_ticker() -> None:

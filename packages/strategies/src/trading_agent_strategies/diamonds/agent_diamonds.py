@@ -186,16 +186,18 @@ class DiamondsStrategy(OrderLoggingStrategy):
         self._store.save(self._state)
 
     def _overdue(self, holding: Holding, today: date) -> bool:
-        """The deadline rule. The SEC is asked only about a holding past its days of grace; when it cannot answer, the holding waits."""
+        """The deadline rule. The SEC is asked only about a holding past its days of grace; when it cannot answer, the holding stays."""
         if sessions_between(holding.due, today) <= self._params.grace_sessions:
             return False
         if holding.milestone == _UNKNOWN_MILESTONE:
             return True  # there are no results to wait for
         try:
             results = results_day(self._edgar, self._cik_of(holding.symbol), holding.set_on, self.clock.now())
+        except FundamentalsNotFoundError:
+            results = None  # a company the SEC does not know publishes nothing there
         except FundamentalsError as exc:
-            self.log_warning(f"{holding.symbol}: cannot tell whether its results are published: {exc}")
-            results = None
+            self.log_warning(f"{holding.symbol}: cannot tell whether its results are published, not sold today: {exc}")
+            return False
         return overdue(holding, today, self._params, results)
 
     def _find_pool(self, today: date) -> list[PoolRow]:

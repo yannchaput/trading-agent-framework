@@ -205,13 +205,12 @@ def test_a_session_buys_a_pick_and_opens_its_thesis(world: _World) -> None:
     assert len(world.trader.runs) == 1
 
 
-def test_a_purchase_is_cut_to_the_cash_that_is_left(world: _World) -> None:
+def test_a_pick_without_the_cash_for_half_a_position_is_not_held(world: _World) -> None:
     world.broker.account = AccountBalances(cash=Decimal(300), portfolio_value=Decimal(10_000), buying_power=Decimal(300))
 
-    world.session(date(2026, 9, 14), [_picks("ACME")], [_buys("ACME", 19)])
+    world.session(date(2026, 9, 14), [_picks("ACME")], [lambda tools: tools["submit_order"](symbol="ACME", quantity=19, side="buy")])
 
-    assert [0 < order.quantity * 50 <= 300 for order in world.broker.submitted] == [True]
-    assert list(world.strategy._state.holdings) == ["ACME"]
+    assert (world.orders, world.strategy._state.holdings) == ([], {})
 
 
 def test_only_fallen_stocks_that_rise_again_are_offered(world: _World) -> None:
@@ -265,14 +264,26 @@ def test_a_holding_waits_for_late_results(world: _World) -> None:
     assert world.orders == [("sell", "ACME")]
 
 
-def test_a_holding_is_kept_when_the_sec_cannot_be_read(world: _World, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("day", [date(2026, 11, 5), date(2026, 12, 1)])  # 4 and 22 sessions after 10-30
+def test_a_holding_is_kept_when_the_sec_cannot_be_read(world: _World, caplog: pytest.LogCaptureFixture, day: date) -> None:
     world.buy_acme()
     world.edgar.results = None
 
-    world.session(date(2026, 11, 5), [_reviews(_review("ACME"))])
+    world.session(day, [_reviews(_review("ACME"))])
 
     assert world.orders == []
     assert [record.getMessage().count("the SEC is down") for record in caplog.records if "ACME" in record.getMessage() and record.levelname == "WARNING"] == [1]
+
+
+def test_a_holding_unknown_to_the_sec_is_sold_after_the_wait(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.buy_acme()
+    monkeypatch.setattr(_Companies, "cik", lambda self, symbol, at: None)
+
+    world.session(date(2026, 11, 27), [_reviews(_review("ACME"))])  # 20 sessions after 10-30
+    assert world.orders == []
+
+    world.session(date(2026, 11, 30), [_picks()])
+    assert world.orders == [("sell", "ACME")]
 
 
 def test_nothing_trades_when_the_researcher_never_submits(world: _World) -> None:
