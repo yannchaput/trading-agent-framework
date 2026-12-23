@@ -385,6 +385,10 @@ to analyze the parquet file.
 
 ### 🚴‍♂️ Cross momentum universe batch
 
+The **cross momentum universe** batch is used by several strategies to feed them with a universe of possible positions, e.g `cross_momentum`, `bull_bear`, `diamond_in_the_rough`.
+
+#### Universe with filters
+
 Run `uv run batch-universe` to retrieve an extended list of US shares and filter them based on market cap, vol, etc.
 The strategy will rely on those symbols as input.
 
@@ -395,6 +399,8 @@ uv run --env-file env/.env.<strategy>.paper batch-universe --history --start YYY
 ```
 
 It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, also in the `backtesting` env files. The first build is long (about 16,000 stocks). Months start in March 2017, because Alpaca's prices start in January 2016 and the strategies need a year of them. A build that misses more than 1% of the stocks stops the backtest with an error; the counts are in the history file and in `settings.json` under `parameters.universe`. The other strategies' backtests still use the universe file.
+
+#### Universe without filters
 
 `uv run batch-universe --all-stocks` saves every US common stock, without any size, price or volume limit, to `data/universe/us_stock_universe_all.json`. Its history is built the same way as the one above, without the filters:
 
