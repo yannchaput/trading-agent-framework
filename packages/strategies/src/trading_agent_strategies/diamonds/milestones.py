@@ -61,9 +61,20 @@ def sessions_between(start: date, end: date) -> int:
     return int(np.busday_count(start, end))
 
 
-def overdue(holding: Holding, today: date, params: DiamondsParams) -> bool:
-    """Whether the milestone's date passed so long ago, without a verdict, that code sells."""
-    return sessions_between(holding.due, today) > params.grace_sessions
+def overdue(holding: Holding, today: date, params: DiamondsParams, results: date | None) -> bool:
+    """Whether code sells a holding that still has no verdict.
+
+    The date is the researcher's guess, so a holding first waits for the company's results.
+
+    Args:
+        holding: The holding.
+        today: The session.
+        params: The settings.
+        results: Day the company published results since the milestone was set, None when it has not.
+    """
+    if results is None:
+        return sessions_between(holding.due, today) > params.results_wait_sessions
+    return sessions_between(max(holding.due, results), today) > params.grace_sessions
 
 
 def in_cooldown(state: BookState, symbol: str, today: date, params: DiamondsParams) -> bool:

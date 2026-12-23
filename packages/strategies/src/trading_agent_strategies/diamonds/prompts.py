@@ -33,12 +33,14 @@ HOLDINGS
 - Review every holding in the context, each with its open thesis. Has the reason to own it become stronger or weaker? Sell when its catalyst \
 failed or its exit trigger was hit.
 - Every holding waits for a milestone: a dated event that will show whether the turnaround is real. Report its state:
-  - pending: the event has not happened. Leave source, next_milestone and next_due empty; say what is new in the reason. You cannot replace a pending milestone.
+  - pending: the event has not happened yet, or its date passed and nothing is published: late results are not missed results. \
+Leave source, next_milestone and next_due empty; say what is new in the reason. You cannot replace a pending milestone.
   - met: it happened and it was good. Name a source newer than the milestone, and set the next milestone, or sell.
   - missed: it happened and it was bad, or it will not happen. The verdict must be sell.
   - moved: the company published a new date. Name that source and give next_due, at most {params.extension_sessions} sessions later. This is \
 possible once per milestone.
-- A holding without a verdict more than {params.grace_sessions} sessions after its milestone's date is sold automatically.
+- A holding without a verdict is sold automatically more than {params.grace_sessions} sessions after its results are published, or more than \
+{params.results_wait_sessions} sessions after the milestone's date when none are.
 
 NEW PICKS
 - Recommend only stocks you have evidence for. An empty list of picks is a good answer on a day without a convincing one; cash is allowed.

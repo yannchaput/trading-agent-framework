@@ -136,6 +136,21 @@ def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[
     return sec.parse_filings(edgar.get_submissions_payload(cik, as_of=now), cik=cik, as_of=now, form=form, limit=_MAX_FILINGS)
 
 
+def _newest_results(edgar: SecEdgarClient, cik: str, now: datetime) -> dict[str, Any] | None:
+    """The company's newest 8-K with an earnings release (item 2.02) public at `now`."""
+    return next((row for row in _filings(edgar, cik, "8-K", now) if "2.02" in row["items"].split(",")), None)
+
+
+def results_day(edgar: SecEdgarClient, cik: str, since: date, now: datetime) -> date | None:
+    """Day of the company's newest results if they were filed after `since`; most foreign companies never file this form.
+
+    A 10-Q does not count: it often follows the results before `since` by a day.
+    """
+    filing = _newest_results(edgar, cik, now)
+    day = date.fromisoformat(filing["filing_date"]) if filing else None
+    return day if day and day > since else None
+
+
 def _trade(trade: Form4Trade) -> dict[str, Any]:
     return {
         "person": trade.owner_name,
@@ -200,7 +215,7 @@ def diamond_tools(
         symbol = symbol.strip().upper()
         try:
             cik = cik_of(symbol)
-            filing = next((row for row in _filings(edgar, cik, "8-K", strategy.clock.now()) if "2.02" in row["items"].split(",")), None)
+            filing = _newest_results(edgar, cik, strategy.clock.now())
             if filing is None:
                 return {"error": f"no earnings release filed by {symbol}; try get_filings (foreign companies use form 6-K)"}
             text = edgar.get_press_release(cik, filing["accession_number"])

@@ -25,7 +25,6 @@ def _review(symbol: str = "HELD", **changes: Any) -> dict[str, Any]:
 def _pick(symbol: str = "NEW", **changes: Any) -> dict[str, Any]:
     return {
         "symbol": symbol,
-       
         "why_fell": "lost a contract",
         "catalyst": "new contract",
         "source": "10-Q 0001-25-000001",

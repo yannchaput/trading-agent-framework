@@ -16,7 +16,7 @@ from trading_agent_strategies.diamonds.desk import OrderDesk
 from trading_agent_strategies.diamonds.handoff import ResearchRecorder, research_tool
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import PoolRow
-from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, tracked
+from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, results_day, tracked
 
 NOW = et(2025, 5, 8, 11)  # 15:00 UTC
 FORM4 = Path(__file__).parents[1] / "common" / "fixtures"
@@ -124,6 +124,17 @@ def test_price_history_is_in_the_prices_of_that_day() -> None:
 
 def test_price_history_of_an_unknown_stock_is_an_error() -> None:
     assert "error" in _tools(_Edgar())["get_price_history"]("NOPE")
+
+
+def test_only_results_published_since_the_milestone_count() -> None:
+    edgar = _Edgar()
+    edgar.file("8-K", "0001-25-000001", "2025-02-01T12:00:00.000Z", items="2.02,9.01")
+    edgar.file("8-K", "0001-25-000002", "2025-05-06T12:00:00.000Z", items="5.02")
+    edgar.file("10-Q", "0001-25-000003", "2025-05-07T12:00:00.000Z")
+    edgar.file("8-K", "0001-25-000004", "2025-05-08T20:30:00.000Z", items="2.02")  # tonight
+
+    assert results_day(edgar, CIK, date(2025, 1, 31), NOW) == date(2025, 2, 1)
+    assert results_day(edgar, CIK, date(2025, 2, 1), NOW) is None
 
 
 def test_the_earnings_release_is_the_latest_one_known_now() -> None:
