@@ -11,7 +11,17 @@ from trading_agent_strategies.diamonds.parameters import DiamondsParams
 
 @pytest.mark.parametrize(
     "wrong",
-    [{"max_positions": 0}, {"max_weight": 0.0}, {"max_weight": 1.2}, {"invested": 1.1}, {"min_fall": 1.0}, {"milestone_sessions": 0}, {"rebalance_band": -0.01}, {"cooldown_sessions": -1}],
+    [
+        {"max_positions": 0},
+        {"max_weight": 0.0},
+        {"max_weight": 1.2},
+        {"invested": 1.1},
+        {"min_fall": 1.0},
+        {"milestone_sessions": 0},
+        {"rebalance_band": -0.01},
+        {"cooldown_sessions": -1},
+        {"results_wait_sessions": -1},
+    ],
 )
 def test_a_value_out_of_range_is_refused(wrong: dict[str, Any]) -> None:
     with pytest.raises(ConfigurationError, match=next(iter(wrong))):

@@ -4,7 +4,7 @@ This module deliberately has NO `from __future__ import annotations`: the tool s
 """
 
 from collections.abc import Callable, Iterable
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.agents.tools import only, trading_tools
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
 
 FILL_WAIT_SECONDS = 30
+_LEAST_POSITION = Decimal("0.5")  # of a full one: a holding is never topped up, so a tiny one would keep its place for good
+_SALES = ("sell", "trim")  # code places them when the trader does not
 _SIDES = {"buy": "buy", "sell": "sell", "trim": "sell"}
 
 
@@ -42,7 +44,9 @@ class OrderDesk:
     def place_required(self) -> None:
         """Place the sales the sheet requires and that were not sent yet. Never a purchase."""
         for line in self._sheet.values():
-            missing = line.required_shares - self.sent.get(line.symbol, Decimal(0))
+            if line.action not in _SALES:
+                continue
+            missing = line.shares - self.sent.get(line.symbol, Decimal(0))
             if missing > 0 and "error" in (answer := self._send(line, missing)):
                 self._strategy.log_warning(f"required sale of {missing:f} {line.symbol} not placed: {answer['error']}")
 
@@ -50,7 +54,7 @@ class OrderDesk:
         """The trader's tools: `submit_order`, `close_position` and the framework's `get_orders`."""
 
         def submit_order(symbol: str, quantity: float, side: str) -> dict[str, Any]:
-            """Submit a market order for a stock on the order sheet; quantity is in shares, side is buy or sell."""
+            """Submit a market order for a stock on the order sheet; quantity is in shares, side is buy or sell. A purchase always has the size on the sheet."""
             line = self._sheet.get(symbol.strip().upper())
             if line is None:
                 return {"error": f"{symbol} is not on the order sheet; it lists {', '.join(self._sheet) or 'nothing'}"}
@@ -60,10 +64,12 @@ class OrderDesk:
             wanted = Decimal(str(quantity))
             if not wanted > 0:
                 return {"error": "quantity must be above 0"}
+            if line.action == "buy":
+                if line.symbol in self.sent:
+                    return {"error": f"the purchase of {line.symbol} was already sent"}
+                return self._sales_first() or self._send(line, line.shares)
             if wanted > left + Decimal("0.000001"):
                 return {"error": f"you can still {side} at most {left:f} shares of {line.symbol}"}
-            if side.strip().lower() == "buy" and (refusal := self._sales_first()):
-                return refusal
             return self._send(line, min(wanted, left))
 
         def close_position(symbol: str) -> dict[str, Any]:
@@ -80,7 +86,7 @@ class OrderDesk:
 
     def _sales_first(self) -> dict[str, Any] | None:
         """A refusal while a required sale was not tried yet; else None, once the sales had time to fill (they pay for the purchases)."""
-        waiting = [line.symbol for line in self._sheet.values() if line.required_shares > 0 and line.symbol not in self._tried]
+        waiting = [line.symbol for line in self._sheet.values() if line.action in _SALES and line.symbol not in self._tried]
         if waiting:
             return {"error": f"sell first: {', '.join(waiting)}"}
         if self._sales and not self._strategy.is_backtesting:
@@ -94,7 +100,10 @@ class OrderDesk:
         self._tried.add(symbol)
         try:
             if line.action == "buy":
-                order, quantity = submit_buy(strategy, symbol, quantity, float(line.price))
+                affordable = (strategy.spendable_cash() / line.price).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+                if affordable < line.shares * _LEAST_POSITION:
+                    return {"error": f"not enough cash for half a position in {symbol}: it is not bought"}
+                order, quantity = submit_buy(strategy, symbol, min(quantity, affordable), float(line.price))
             elif quantity == line.shares and line.action == "sell":
                 order = strategy.close_position(symbol)
             else:

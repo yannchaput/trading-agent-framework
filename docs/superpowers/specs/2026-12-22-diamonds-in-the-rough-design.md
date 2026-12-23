@@ -92,14 +92,17 @@ positive free cash flow").
 - When it is missed, the stock is sold.
 - Each milestone may be moved **once**, by at most **20 sessions**, and only when the company published a new date. The researcher must
   name the filing or article.
-- When the date passes and the researcher has not said "met", "missed" or "moved" by the third session after it
-  **(call: results are often published in the evening)**, **code sells**.
+- When the date passes without a verdict ("met", "missed" or "moved"), **code sells**: more than **3 sessions** after the company's
+  results, or after the date when they came earlier; more than **20 sessions** after the date when no results are published.
+  Results are an 8-K with item 2.02 filed after the milestone was set (changed 2026-12-23: the first run sold three stocks
+  within two days before their results). An event that is not a results date, or preliminary figures, are not told apart: any such 8-K filed before the date ends the wait
+  (known limit). A holding stays while the SEC cannot be read. The researcher may sell on any day.
 - A sold stock cannot be bought again for **20 sessions**, whatever the reason of the sale.
 
 A source is a filing or a news title that the researcher's own tools returned in that run; code checks that. There is no
 limit on the total holding time **(call)**: a company that keeps meeting dated milestones is the kind this strategy looks for.
 
-Sessions are trading days. All four numbers are settings. The dates, extensions and cooldowns are kept in the strategy's
+Sessions are trading days. All these numbers are settings. The dates, extensions and cooldowns are kept in the strategy's
 state file, because code must be able to act on them; the reasoning is in the thesis. The thesis id links the two.
 
 ## Memory
@@ -138,12 +141,11 @@ It ends with `submit_research`:
 
 - For **every holding**: `keep` or `sell`, the reason, the milestone's state (`pending`, `met`, `missed`, `moved`), and the next
   milestone when it changed.
-- **New picks**, possibly none: ticker, target weight, why it fell, catalyst with its source, milestone and date,
-  exit trigger.
-- Target weights for the holdings it keeps.
+- **New picks**, possibly none: ticker, why it fell, catalyst with its source, milestone and date,
+  exit trigger. No weights: code sizes every purchase (changed 2026-12-23: the first run left 38% of the money in cash).
 
 Refused with a message, so that the model can correct it: a missing holding; a pick outside the pool, held already or in
-cooldown; a weight above the maximum; more positions than allowed; weights above 98% in total; a milestone in the past,
+cooldown; more positions than allowed; a milestone in the past,
 too far away or without a source.
 
 ### Trader
@@ -152,7 +154,7 @@ It receives the order sheet, not raw account figures: for each stock, the curren
 or `leave alone`, and the exact number of shares. Local models get this arithmetic wrong.
 
 Tools: `submit_order`, `close_position`, `get_orders`, `cancel_order`, and the memory tools. The order tools are the framework's,
-with a guard in front. The trader may skip or reduce a purchase, or a trim back to target, and must record why. It cannot refuse a sale or a trim to
+with a guard in front. The trader may skip a purchase but not reduce it, and must record why. It cannot refuse a sale or a trim to
 the maximum weight **(call)**: code places those if it does not. It cannot do more than the sheet:
 
 - no stock that is not on the sheet, no short sale;
@@ -218,11 +220,14 @@ Apart from the last point, existing strategies behave as before.
 |---|---|---|
 | `max_positions` | 10 | Lumibot |
 | `max_weight` | 20% | Lumibot |
-| `rebalance_band` | 2 points | Lumibot |
+| size of a purchase | 9.8% (98% / 10), less when cash is short, nothing under half of it | chosen by the user after the first run |
+| `rebalance_band` | 2 points above `max_weight` before a trim | Lumibot's 2 points |
 | invested at most | 98% | framework rule; Lumibot has 95% |
 | `min_fall` | 40% | **(call)** |
 | `milestone_sessions` | 60 | proposed to the user |
 | `extension_sessions` | 20 | proposed to the user |
+| `grace_sessions` | 3 | proposed to the user |
+| `results_wait_sessions` | 20 | chosen by the user after the first run |
 | `cooldown_sessions` | 20 | proposed to the user |
 
 There is no minimum number of positions **(call)**: Lumibot asks for at least 5, but holding cash is better than a pick the

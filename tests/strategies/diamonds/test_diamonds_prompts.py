@@ -12,6 +12,7 @@ OTHER = DiamondsParams(
     milestone_sessions=47,
     extension_sessions=13,
     grace_sessions=6,
+    results_wait_sessions=23,
     cooldown_sessions=17,
     rebalance_band=0.04,
     min_fall=0.55,
@@ -21,10 +22,10 @@ OTHER = DiamondsParams(
 
 def test_every_number_in_a_prompt_is_a_setting() -> None:
     texts = [researcher_prompt(OTHER), trader_prompt(OTHER), RESEARCH_TASK, TRADER_TASK]
-    numbers = {number for text in texts for number in re.findall(r"(?<![\w-])\d+(?:\.\d+)?", text.replace("13D", "").replace("13G", "").replace("8-K", "").replace("10-Q", "").replace("0.08", ""))}
+    numbers = {number for text in texts for number in re.findall(r"(?<![\w-])\d+(?:\.\d+)?", text.replace("13D", "").replace("13G", "").replace("8-K", "").replace("10-Q", ""))}
 
-    assert numbers <= {"7", "15", "91", "47", "13", "6", "17", "4", "55", "8"}
-    assert {"7", "15", "47"} <= numbers
+    assert numbers <= {"7", "15", "91", "47", "13", "6", "17", "55", "8", "13.0", "23"}
+    assert {"7", "15", "47", "6", "23"} <= numbers
 
 
 def test_the_prompts_do_not_offer_what_does_not_exist() -> None:
@@ -38,3 +39,10 @@ def test_the_researcher_does_not_trade_and_picking_nothing_is_allowed() -> None:
     text = researcher_prompt(DiamondsParams())
 
     assert "Do not trade" in text and "empty list" in text and "submit_research" in text
+
+
+def test_the_agents_are_not_asked_for_sizes() -> None:
+    text = researcher_prompt(DiamondsParams()) + trader_prompt(DiamondsParams())
+
+    assert "target_weight" not in text and "0.08" not in text
+    assert "9.8%" in text

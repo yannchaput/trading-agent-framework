@@ -16,7 +16,7 @@ from trading_agent_strategies.diamonds.desk import OrderDesk
 from trading_agent_strategies.diamonds.handoff import ResearchRecorder, research_tool
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import PoolRow
-from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, tracked
+from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, results_day, tracked
 
 NOW = et(2025, 5, 8, 11)  # 15:00 UTC
 FORM4 = Path(__file__).parents[1] / "common" / "fixtures"
@@ -107,7 +107,30 @@ def test_the_forms_of_the_last_sessions_exclude_today() -> None:
 
     assert forms == {CIK: ("2025-05-07 8-K", "2025-05-02 8-K", "2025-05-02 4")}
     assert edgar.index_days == [date(2025, 5, day) for day in (7, 6, 5, 2, 1)]
-    assert len(warnings) == 3
+    assert warnings == []  # the SEC is closed on holidays
+
+
+def test_a_day_that_cannot_be_read_is_a_warning() -> None:
+    class _Down(_Edgar):
+        def get_daily_index(self, day: date) -> str:
+            if day == date(2025, 5, 6):
+                raise FundamentalsError("gateway time-out")
+            return super().get_daily_index(day)
+
+    edgar = _Down()
+    edgar.indexes = {date(2025, 5, 7): "8-K   X INC   320193   20250507   edgar/data/320193/a.txt"}
+    warnings: list[str] = []
+
+    assert recent_forms(edgar, date(2025, 5, 8), 5, warnings.append) == {CIK: ("2025-05-07 8-K",)}
+    assert len(warnings) == 1 and "2025-05-06" in warnings[0]
+
+
+def test_no_index_at_all_is_one_warning() -> None:
+    """The SEC gives the same answer for a holiday and for a client it refuses."""
+    warnings: list[str] = []
+
+    assert recent_forms(_Edgar(), date(2025, 5, 8), 5, warnings.append) == {}
+    assert len(warnings) == 1 and "none of the last 5 sessions" in warnings[0]
 
 
 def test_price_history_is_in_the_prices_of_that_day() -> None:
@@ -124,6 +147,17 @@ def test_price_history_is_in_the_prices_of_that_day() -> None:
 
 def test_price_history_of_an_unknown_stock_is_an_error() -> None:
     assert "error" in _tools(_Edgar())["get_price_history"]("NOPE")
+
+
+def test_only_results_published_since_the_milestone_count() -> None:
+    edgar = _Edgar()
+    edgar.file("8-K", "0001-25-000001", "2025-02-01T12:00:00.000Z", items="2.02,9.01")
+    edgar.file("8-K", "0001-25-000002", "2025-05-06T12:00:00.000Z", items="5.02")
+    edgar.file("10-Q", "0001-25-000003", "2025-05-07T12:00:00.000Z")
+    edgar.file("8-K", "0001-25-000004", "2025-05-08T20:30:00.000Z", items="2.02")  # tonight
+
+    assert results_day(edgar, CIK, date(2025, 1, 31), NOW) == date(2025, 2, 1)
+    assert results_day(edgar, CIK, date(2025, 2, 1), NOW) is None
 
 
 def test_the_earnings_release_is_the_latest_one_known_now() -> None:

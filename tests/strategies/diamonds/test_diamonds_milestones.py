@@ -75,9 +75,20 @@ def test_a_pending_milestone_stays_even_when_it_is_repeated() -> None:
     assert _apply(_review("pending", next_milestone=HELD.milestone, next_due="2025-05-06")) == HELD
 
 
-@pytest.mark.parametrize(("today", "late"), [(date(2025, 5, 6), False), (date(2025, 5, 9), False), (date(2025, 5, 12), True)])
-def test_a_holding_is_overdue_after_the_third_session(today: date, late: bool) -> None:
-    assert overdue(HELD, today, PARAMS) is late
+@pytest.mark.parametrize(
+    ("today", "results", "late"),
+    [
+        pytest.param(date(2026, 11, 5), None, False, id="nothing published, 4 sessions late"),
+        pytest.param(date(2026, 11, 27), None, False, id="nothing published, 20 sessions late"),
+        pytest.param(date(2026, 11, 30), None, True, id="nothing published, 21 sessions late"),
+        pytest.param(date(2026, 11, 4), date(2026, 10, 20), False, id="published early, 3 sessions after the date"),
+        pytest.param(date(2026, 11, 5), date(2026, 10, 20), True, id="published early, 4 sessions after the date"),
+        pytest.param(date(2026, 11, 13), date(2026, 11, 10), False, id="published late, 3 sessions ago"),
+        pytest.param(date(2026, 11, 17), date(2026, 11, 10), True, id="published late, 5 sessions ago"),
+    ],
+)
+def test_the_deadline_waits_for_the_results(today: date, results: date | None, late: bool) -> None:
+    assert overdue(replace(HELD, due=date(2026, 10, 30)), today, PARAMS, results) is late
 
 
 @pytest.mark.parametrize(("sold", "waiting"), [(date(2025, 4, 9), True), (date(2025, 4, 8), False)])  # 20 and 21 sessions ago

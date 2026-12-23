@@ -13,7 +13,7 @@ import numpy as np
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError, TradingFrameworkError
+from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
 from trading_agent_strategies.common.sessions import bar_dates, completed_bars
 from trading_agent_strategies.common.universe_history import market_day
@@ -87,18 +87,25 @@ def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) ->
 def recent_forms(edgar: SecEdgarClient, today: date, sessions: int, warn: Callable[[str], None]) -> dict[str, tuple[str, ...]]:
     """What each company filed in the last sessions before `today`, per CIK, as `2025-05-07 8-K`, newest first.
 
-    A day whose index is missing (a holiday) or cannot be read is skipped with a warning.
+    A day without index is a day the SEC was closed. When every day is without one, `warn` is called: the SEC gives the same answer
+    to a client it refuses. It is also called for a day that cannot be read.
     """
     forms: dict[str, list[str]] = {}
+    closed = 0
     for back in range(1, sessions + 1):
         day = np.busday_offset(today, -back, roll="forward").astype(object)
         try:
             index = sec.parse_daily_index(edgar.get_daily_index(day))
+        except FundamentalsNotFoundError:
+            closed += 1
+            continue
         except FundamentalsError as exc:
             warn(f"no SEC filing index for {day}: {exc}")
             continue
         for cik, filed in index.items():
             forms.setdefault(cik, []).extend(f"{day} {form}" for form in sorted(filed, key=lambda form: (form not in _REPORTS, form)))
+    if closed == sessions:
+        warn(f"the SEC has a filing index for none of the last {sessions} sessions: the SEC may be refusing our requests")
     return {cik: tuple(filed) for cik, filed in forms.items()}
 
 
@@ -134,6 +141,21 @@ def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[
     """The company's filings of one form public at `now`, newest first."""
     # shortcut: only the last 1,000 filings or one year; read the older pages if a company files more than that.
     return sec.parse_filings(edgar.get_submissions_payload(cik, as_of=now), cik=cik, as_of=now, form=form, limit=_MAX_FILINGS)
+
+
+def _newest_results(edgar: SecEdgarClient, cik: str, now: datetime) -> dict[str, Any] | None:
+    """The company's newest 8-K with an earnings release (item 2.02) public at `now`."""
+    return next((row for row in _filings(edgar, cik, "8-K", now) if "2.02" in row["items"].split(",")), None)
+
+
+def results_day(edgar: SecEdgarClient, cik: str, since: date, now: datetime) -> date | None:
+    """Day of the company's newest results if they were filed after `since`; most foreign companies never file this form.
+
+    A 10-Q does not count: it often follows the results before `since` by a day.
+    """
+    filing = _newest_results(edgar, cik, now)
+    day = date.fromisoformat(filing["filing_date"]) if filing else None
+    return day if day and day > since else None
 
 
 def _trade(trade: Form4Trade) -> dict[str, Any]:
@@ -200,7 +222,7 @@ def diamond_tools(
         symbol = symbol.strip().upper()
         try:
             cik = cik_of(symbol)
-            filing = next((row for row in _filings(edgar, cik, "8-K", strategy.clock.now()) if "2.02" in row["items"].split(",")), None)
+            filing = _newest_results(edgar, cik, strategy.clock.now())
             if filing is None:
                 return {"error": f"no earnings release filed by {symbol}; try get_filings (foreign companies use form 6-K)"}
             text = edgar.get_press_release(cik, filing["accession_number"])

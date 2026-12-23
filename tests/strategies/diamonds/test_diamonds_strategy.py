@@ -19,7 +19,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderSide, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import AgentError, BrokerError, ConfigurationError, FatalStrategyError, FundamentalsNotFoundError
+from trading_agent_framework.utils.errors import AgentError, BrokerError, ConfigurationError, FatalStrategyError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.diamonds import DiamondsStrategy, agent_diamonds
 from trading_agent_strategies.diamonds.companies import ListedCompanies
 
@@ -76,7 +76,7 @@ class _Companies:
         return ["ACME", "FLAT", "NEXT"]
 
     def cik(self, symbol: str, at: datetime) -> str | None:
-        return f"cik-{symbol}"
+        return "0000000001"
 
     def name(self, symbol: str, at: datetime) -> str | None:
         return f"{symbol} Corp"
@@ -86,6 +86,15 @@ class _Companies:
 
 
 class _Edgar:
+    def __init__(self) -> None:
+        self.results: list[date] | None = [date(2026, 10, 30)]  # days of earnings releases; None: the SEC does not answer
+
+    def get_submissions_payload(self, cik: str, **_: Any) -> dict[str, Any]:
+        if self.results is None:
+            raise FundamentalsError("the SEC is down")
+        days = [day.isoformat() for day in self.results]
+        return {"filings": {"recent": {"form": ["8-K"] * len(days), "items": ["2.02"] * len(days), "filingDate": days, "accessionNumber": days}}}
+
     def get_daily_index(self, day: date) -> str:
         raise FundamentalsNotFoundError(f"no index for {day}")
 
@@ -93,8 +102,8 @@ class _Edgar:
 class _World:
     """A paper account of 10,000 with fake agents; every stock costs 50."""
 
-    def __init__(self, tmp_path: Path) -> None:
-        self.clock = FakeClock(MONDAY)
+    def __init__(self, tmp_path: Path, edgar: _Edgar) -> None:
+        self.clock, self.edgar = FakeClock(MONDAY), edgar
         self.broker = _Broker(self.clock, strategy_name="diamonds")
         article = {"headline": "Acme wins a big contract", "created_at": "2026-09-14T08:00:00Z", "symbols": ["ACME", "NEXT"], "source": "x", "url": "", "summary": "", "content": ""}
         self.broker.news = FakeNewsProvider({"ACME": [article]})
@@ -144,13 +153,13 @@ class _World:
 
 def _pick(symbol: str) -> dict[str, Any]:
     return {
-        "symbol": symbol, "target_weight": 0.08, "why_fell": "Lost a client.", "catalyst": "New contract.",
+        "symbol": symbol, "why_fell": "Lost a client.", "catalyst": "New contract.",
         "source": "Acme wins a big contract", "milestone": "Q3 results with positive cash flow", "due": "2026-10-30", "exit_trigger": "The contract is cancelled",
     }  # fmt: skip
 
 
 def _review(symbol: str, verdict: str = "keep", state: str = "pending") -> dict[str, Any]:
-    return {"symbol": symbol, "verdict": verdict, "target_weight": 0.08, "reason": f"{symbol} reviewed.", "state": state, "source": "", "next_milestone": "", "next_due": ""}
+    return {"symbol": symbol, "verdict": verdict, "reason": f"{symbol} reviewed.", "state": state, "source": "", "next_milestone": "", "next_due": ""}
 
 
 def _picks(*symbols: str, reviews: tuple[dict[str, Any], ...] = ()) -> Script:
@@ -178,9 +187,10 @@ def _buys(symbol: str, shares: int, *, thesis: bool = True) -> Script:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _World:
+    edgar = _Edgar()
     monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "test test@example.com")
-    monkeypatch.setattr(agent_diamonds, "default_client", lambda root: _Edgar())
-    return _World(tmp_path)
+    monkeypatch.setattr(agent_diamonds, "default_client", lambda root: edgar)
+    return _World(tmp_path, edgar)
 
 
 def test_a_session_buys_a_pick_and_opens_its_thesis(world: _World) -> None:
@@ -189,10 +199,18 @@ def test_a_session_buys_a_pick_and_opens_its_thesis(world: _World) -> None:
     assert world.orders == [("buy", "ACME")]
     assert [thesis["symbol"] for thesis in world.theses("open")] == ["ACME"]
     sheet = world.trader.runs[0]["context"]["order_sheet"]
-    assert [(line["symbol"], line["action"], line["shares"]) for line in sheet] == [("ACME", "buy", 16)]
+    assert [(line["symbol"], line["action"], line["shares"]) for line in sheet] == [("ACME", "buy", 19.6)]
     saved = json.loads(world.strategy.state_file("diamonds").read_text())["holdings"]["ACME"]
     assert (saved["due"], saved["thesis_id"]) == ("2026-10-30", world.theses("open")[0]["id"])
     assert len(world.trader.runs) == 1
+
+
+def test_a_pick_without_the_cash_for_half_a_position_is_not_held(world: _World) -> None:
+    world.broker.account = AccountBalances(cash=Decimal(300), portfolio_value=Decimal(10_000), buying_power=Decimal(300))
+
+    world.session(date(2026, 9, 14), [_picks("ACME")], [lambda tools: tools["submit_order"](symbol="ACME", quantity=19, side="buy")])
+
+    assert (world.orders, world.strategy._state.holdings) == ([], {})
 
 
 def test_only_fallen_stocks_that_rise_again_are_offered(world: _World) -> None:
@@ -233,6 +251,39 @@ def test_a_holding_within_its_days_of_grace_is_left_to_the_researcher(world: _Wo
     world.session(date(2026, 11, 4), [_reviews(_review("ACME"))])  # 3 sessions after 10-30
 
     assert world.orders == []
+
+
+def test_a_holding_waits_for_late_results(world: _World) -> None:
+    world.buy_acme()
+    world.edgar.results = [date(2026, 9, 14)]  # the results before the milestone was set
+
+    world.session(date(2026, 11, 5), [_reviews(_review("ACME"))])
+    assert world.orders == []
+
+    world.session(date(2026, 11, 30), [_picks()])  # 21 sessions after 10-30
+    assert world.orders == [("sell", "ACME")]
+
+
+@pytest.mark.parametrize("day", [date(2026, 11, 5), date(2026, 12, 1)])  # 4 and 22 sessions after 10-30
+def test_a_holding_is_kept_when_the_sec_cannot_be_read(world: _World, caplog: pytest.LogCaptureFixture, day: date) -> None:
+    world.buy_acme()
+    world.edgar.results = None
+
+    world.session(day, [_reviews(_review("ACME"))])
+
+    assert world.orders == []
+    assert [record.getMessage().count("the SEC is down") for record in caplog.records if "ACME" in record.getMessage() and record.levelname == "WARNING"] == [1]
+
+
+def test_a_holding_unknown_to_the_sec_is_sold_after_the_wait(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.buy_acme()
+    monkeypatch.setattr(_Companies, "cik", lambda self, symbol, at: None)
+
+    world.session(date(2026, 11, 27), [_reviews(_review("ACME"))])  # 20 sessions after 10-30
+    assert world.orders == []
+
+    world.session(date(2026, 11, 30), [_picks()])
+    assert world.orders == [("sell", "ACME")]
 
 
 def test_nothing_trades_when_the_researcher_never_submits(world: _World) -> None:
@@ -513,7 +564,7 @@ def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: 
     first, second, third = (json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines())
 
     assert (first["date"], first["pool"]) == ("2026-09-14", 2)
-    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 16.0, 10.0), ("NEXT", "buy", 16.0, 0.0)]
+    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 19.6, 19.6), ("NEXT", "buy", 19.6, 0.0)]
     assert [(pick["symbol"], pick["sector"]) for pick in first["picks"]] == [("ACME", "Technology"), ("NEXT", "Energy")]
     assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
     assert second["reviews"][0]["reason"] == "ACME reviewed."

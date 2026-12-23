@@ -39,8 +39,8 @@ class _Broker(FakeBroker):
         return self.submit_order(Order(strategy_name="diamonds", asset=asset, side=OrderSide.SELL, quantity=Decimal(100)))
 
 
-def _line(symbol: str, action: Any, shares: int, required: int = 0) -> SheetLine:
-    return SheetLine(symbol, action, Decimal(shares), Decimal(required), Decimal(10), 0.1, 0.0)
+def _line(symbol: str, action: Any, shares: int) -> SheetLine:
+    return SheetLine(symbol, action, Decimal(shares), Decimal(10), 0.1)
 
 
 class _Strategy(Strategy):
@@ -80,29 +80,82 @@ def test_an_order_on_the_sheet_is_a_market_order() -> None:
     [
         (("OTHER", 1, "buy"), "not on the order sheet"),
         (("BUY", 1, "sell"), "buy"),
-        (("BUY", 51, "buy"), "at most 50"),
+        (("TRIM", 41, "sell"), "at most 40"),
         (("BUY", 0, "buy"), "above 0"),
         (("KEEP", 1, "sell"), "leave alone"),
     ],
 )
 def test_an_order_off_the_sheet_is_refused(order: tuple[str, float, str], message: str) -> None:
-    _, tools, broker = _desk(_line("BUY", "buy", 50), _line("KEEP", "leave alone", 0))
+    _, tools, broker = _desk(_line("BUY", "buy", 50), _line("TRIM", "trim", 40), _line("KEEP", "leave alone", 0))
 
     assert message in tools["submit_order"](*order)["error"]
     assert broker.submitted == []
 
 
 def test_the_limit_counts_every_order_of_the_run() -> None:
+    _, tools, broker = _desk(_line("TRIM", "trim", 40))
+
+    tools["submit_order"]("TRIM", 30, "sell")
+
+    assert "at most 10" in tools["submit_order"]("TRIM", 30, "sell")["error"]
+    assert _sent(broker) == [("TRIM", "sell", 30)]
+
+
+@pytest.mark.parametrize("asked", [1, 50, 51])
+def test_a_purchase_has_the_size_of_the_sheet_and_is_sent_once(asked: int) -> None:
     _, tools, broker = _desk(_line("BUY", "buy", 50))
 
-    tools["submit_order"]("BUY", 30, "buy")
+    assert tools["submit_order"]("BUY", asked, "buy")["quantity"] == 50
+    assert "already sent" in tools["submit_order"]("BUY", asked, "buy")["error"]
+    assert _sent(broker) == [("BUY", "buy", 50)]
 
-    assert "at most 20" in tools["submit_order"]("BUY", 30, "buy")["error"]
-    assert _sent(broker) == [("BUY", "buy", 30)]
+
+@pytest.mark.parametrize(
+    ("cash", "sent"),
+    [
+        pytest.param(1_300, [("BUY", "buy", 98)], id="enough"),
+        pytest.param(1_000, [("BUY", "buy", 80)], id="the framework's 2% reserve is not touched"),
+        pytest.param(690, [("BUY", "buy", 49)], id="half a position"),
+        pytest.param(680, [], id="less would take a place for good"),
+        pytest.param(100, [], id="none"),
+    ],
+)
+def test_a_purchase_is_cut_to_the_cash_or_not_made(cash: int, sent: list[tuple[str, str, int]]) -> None:
+    desk, tools, broker = _desk(_line("BUY", "buy", 98))
+    broker.account = AccountBalances(cash=Decimal(cash), portfolio_value=Decimal(10_000), buying_power=Decimal(cash))
+
+    answer = tools["submit_order"]("BUY", 98, "buy")
+
+    assert _sent(broker) == sent
+    assert set(desk.sent) == {symbol for symbol, _, _ in sent}
+    if not sent:
+        assert "cash" in answer["error"]
+
+
+def test_a_purchase_is_refused_when_the_account_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, tools, broker = _desk(_line("BUY", "buy", 98))
+
+    def down() -> AccountBalances:
+        raise BrokerError("the broker is down")
+
+    monkeypatch.setattr(broker, "get_account", down)
+
+    assert tools["submit_order"]("BUY", 98, "buy") == {"error": "the broker is down"}
+    assert broker.submitted == []
+
+
+def test_a_second_purchase_gets_what_the_first_one_left() -> None:
+    _, tools, broker = _desk(_line("BUY", "buy", 98), _line("SELL", "buy", 98))
+    broker.account = AccountBalances(cash=Decimal(1_900), portfolio_value=Decimal(10_000), buying_power=Decimal(1_900))
+
+    tools["submit_order"]("BUY", 98, "buy")
+    tools["submit_order"]("SELL", 98, "buy")
+
+    assert _sent(broker) == [("BUY", "buy", 98), ("SELL", "buy", 72)]
 
 
 def test_purchases_come_after_the_sales_that_must_happen_and_wait_for_them() -> None:
-    _, tools, broker = _desk(_line("SELL", "sell", 100, 100), _line("BUY", "buy", 50))
+    _, tools, broker = _desk(_line("SELL", "sell", 100), _line("BUY", "buy", 50))
 
     assert "SELL" in tools["submit_order"]("BUY", 50, "buy")["error"]
     tools["close_position"]("SELL")
@@ -111,7 +164,7 @@ def test_purchases_come_after_the_sales_that_must_happen_and_wait_for_them() -> 
 
 
 def test_purchases_also_wait_for_the_sales_of_the_sheet_before() -> None:
-    desk, tools, broker = _desk(_line("SELL", "sell", 100, 100))
+    desk, tools, broker = _desk(_line("SELL", "sell", 100))
     desk.place_required()
     desk.set_sheet([_line("BUY", "buy", 50)])
 
@@ -121,7 +174,7 @@ def test_purchases_also_wait_for_the_sales_of_the_sheet_before() -> None:
 
 
 def test_a_backtest_never_waits_since_orders_fill_at_the_next_open() -> None:
-    _, tools, broker = _desk(_line("SELL", "sell", 100, 100), _line("BUY", "buy", 50), mode=TradingMode.BACKTESTING)
+    _, tools, broker = _desk(_line("SELL", "sell", 100), _line("BUY", "buy", 50), mode=TradingMode.BACKTESTING)
 
     tools["close_position"]("SELL")
     tools["submit_order"]("BUY", 50, "buy")
@@ -130,25 +183,25 @@ def test_a_backtest_never_waits_since_orders_fill_at_the_next_open() -> None:
 
 
 def test_only_a_stock_to_sell_can_be_closed() -> None:
-    _, tools, broker = _desk(_line("TRIM", "trim", 40, 10))
+    _, tools, broker = _desk(_line("TRIM", "trim", 40))
 
     assert "trim" in tools["close_position"]("TRIM")["error"]
     assert broker.submitted == []
 
 
 def test_code_places_the_required_sales_the_trader_left_out_and_no_purchase() -> None:
-    desk, tools, broker = _desk(_line("SELL", "sell", 100, 100), _line("TRIM", "trim", 40, 30), _line("BUY", "buy", 50))
+    desk, tools, broker = _desk(_line("SELL", "sell", 100), _line("TRIM", "trim", 40), _line("BUY", "buy", 50))
     tools["submit_order"]("TRIM", 10, "sell")
 
     desk.place_required()
     desk.place_required()
 
-    assert _sent(broker) == [("TRIM", "sell", 10), ("SELL", "sell", 100), ("TRIM", "sell", 20)]
+    assert _sent(broker) == [("TRIM", "sell", 10), ("SELL", "sell", 100), ("TRIM", "sell", 30)]
     assert set(desk.sent) == {"SELL", "TRIM"}
 
 
 def test_a_refused_sale_is_tried_again_but_an_unknown_outcome_never_is() -> None:
-    desk, tools, broker = _desk(_line("SELL", "sell", 100, 100), _line("TRIM", "trim", 40, 40))
+    desk, tools, broker = _desk(_line("SELL", "sell", 100), _line("TRIM", "trim", 40))
     broker.failures = [BrokerError("halted"), BrokerUncertainError("timeout")]
 
     assert "halted" in tools["submit_order"]("SELL", 100, "sell")["error"]

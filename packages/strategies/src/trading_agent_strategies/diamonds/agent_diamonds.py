@@ -19,7 +19,7 @@ from trading_agent_framework.entities.enums import OrderSide, PositionSide
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.memory.tools import memory_tools
-from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FatalStrategyError, FundamentalsNotFoundError
+from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FatalStrategyError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, all_stocks_parameters, ensure_all_stocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.news import require_news_provider
@@ -37,7 +37,7 @@ from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import YEAR, PoolRow, pool_row
 from trading_agent_strategies.diamonds.prompts import RESEARCH_TASK, TRADER_TASK, researcher_prompt, trader_prompt
 from trading_agent_strategies.diamonds.sheet import SheetLine, build_sheet
-from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, tracked
+from trading_agent_strategies.diamonds.tools import Sources, diamond_tools, recent_forms, results_day, tracked
 
 if TYPE_CHECKING:
     from trading_agent_framework.backtesting.runner import BacktestResult
@@ -168,9 +168,9 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     def _sell_required(self, held: dict[str, _Held], today: date) -> None:
         """Sell the holdings whose milestone passed without a verdict, and again those whose sale did not fill. Both leave `held`."""
-        overdue_ones = [symbol for symbol, holding in self._state.holdings.items() if overdue(holding, today, self._params)]
+        overdue_ones = [symbol for symbol, holding in self._state.holdings.items() if self._overdue(holding, today)]
         unsold = [symbol for symbol in held if symbol not in self._state.holdings]
-        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].quantity, held[symbol].price, 0.0, 0.0) for symbol in overdue_ones + unsold)
+        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].price, 0.0) for symbol in overdue_ones + unsold)
         self._desk.place_required()
         for symbol in unsold:
             self.log_warning(f"{symbol}: its sale did not fill, sent again")
@@ -184,6 +184,21 @@ class DiamondsStrategy(OrderLoggingStrategy):
             self._forget(symbol, text, how="forced", sold=today)
             del held[symbol]
         self._store.save(self._state)
+
+    def _overdue(self, holding: Holding, today: date) -> bool:
+        """The deadline rule. The SEC is asked only about a holding past its days of grace; when it cannot answer, the holding stays."""
+        if sessions_between(holding.due, today) <= self._params.grace_sessions:
+            return False
+        if holding.milestone == _UNKNOWN_MILESTONE:
+            return True  # there are no results to wait for
+        try:
+            results = results_day(self._edgar, self._cik_of(holding.symbol), holding.set_on, self.clock.now())
+        except FundamentalsNotFoundError:
+            results = None  # a company the SEC does not know publishes nothing there
+        except FundamentalsError as exc:
+            self.log_warning(f"{holding.symbol}: cannot tell whether its results are published, not sold today: {exc}")
+            return False
+        return overdue(holding, today, self._params, results)
 
     def _find_pool(self, today: date) -> list[PoolRow]:
         """Today's fallen stocks that are rising again, with their company and recent SEC forms."""
@@ -233,17 +248,17 @@ class DiamondsStrategy(OrderLoggingStrategy):
             self.agents[RESEARCHER].run(retry, context=context, run_id=run_id, force_tool=SUBMIT_RESEARCH, max_steps=_MAX_STEPS)
         research = self._recorder.submission
         if research is not None:
-            self.log_info(f"[{RESEARCHER}] targets: {research.weights}; reviews: {research.reviews}; picks: {research.picks}")
+            self.log_info(f"[{RESEARCHER}] holdings: {list(research.holdings)}; reviews: {research.reviews}; picks: {research.picks}")
         return research
 
     def _trade(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
         """Have the trader work through the order sheet, then finish by code what it must not leave out."""
         prices = {symbol: item.price for symbol, item in held.items()}
         prices |= {asset.symbol: price for asset, price in self.get_last_prices(research.picks).items() if price is not None}
-        lines = build_sheet(research.weights, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
+        lines = build_sheet(research.holdings, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
         self._desk.set_sheet(lines)
         for line in lines:
-            self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} ({line.current_weight:.1%} -> {line.target_weight:.1%})")
+            self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} (now {line.current_weight:.1%})")
         changed = [symbol for symbol, holding in research.holdings.items() if symbol in held and holding != self._state.holdings[symbol]]
         if changed or any(line.action != "leave alone" for line in lines):
             self._run_trader(TRADER_TASK, self._trader_context(research, lines, changed, today))
@@ -254,7 +269,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
     def _record(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
         """Bring the state and the theses in line with the orders that were placed."""
         placed = self._desk.sent
-        sold = [symbol for symbol in held if symbol not in research.weights and symbol in placed]
+        sold = [symbol for symbol in held if symbol not in research.holdings and symbol in placed]
         bought = [symbol for symbol in research.picks if symbol in placed]
         self._state.holdings |= {symbol: holding for symbol, holding in research.holdings.items() if symbol in held or symbol in bought}
         self._store.save(self._state)  # before the agent is asked again: the orders exist whatever happens next
@@ -365,7 +380,6 @@ class DiamondsStrategy(OrderLoggingStrategy):
                     "action": line.action,
                     "shares": float(line.shares),
                     "current_weight": round(line.current_weight, 3),
-                    "target_weight": round(line.target_weight, 3),
                     "reason": research.reviews.get(line.symbol, {}).get("reason"),
                     "thesis_id": theses.get(line.symbol),
                 }

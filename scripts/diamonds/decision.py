@@ -241,22 +241,22 @@ def broken_sessions(records: Sequence[Mapping[str, Any]], sessions: int) -> int:
     return broken
 
 
-def count_log(records: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
-    """How holdings ended, and how often the trader followed, reduced or refused the purchases and trims it could decide on."""
+def count_log(records: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], dict[str, int]]:
+    """How holdings ended, and how often the purchases on the order sheet were made in full, in part (short of cash) or not at all."""
     ended: Counter[str] = Counter()
-    sheet = {action: {"followed": 0, "reduced": 0, "refused": 0} for action in ("buy", "trim")}
+    purchases = {"full": 0, "part": 0, "none": 0}
     for record in records:
         ended.update(end["how"] for end in record.get("ended", ()))
         for line in record.get("sheet", ()):
-            if line["action"] in sheet:
+            if line["action"] == "buy":
                 if not line["sent"]:
-                    outcome = "refused"
+                    outcome = "none"
                 elif line["sent"] < line["shares"] * 0.999:
-                    outcome = "reduced"
+                    outcome = "part"
                 else:
-                    outcome = "followed"
-                sheet[line["action"]][outcome] += 1
-    return dict(ended), sheet
+                    outcome = "full"
+                purchases[outcome] += 1
+    return dict(ended), purchases
 
 
 def load_frames(built: AllStocks, last: date) -> dict[str, pd.DataFrame]:
@@ -327,9 +327,9 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
         after = {name: curve[[day > known_until for day in curve.index]] for name, curve in curves.items()}
         _show(f"After {known_until}, the last month the model knows, strict costs", pd.DataFrame({name: figures(curve) for name, curve in after.items() if len(curve) > 2}).T)
     print(f"\nFrom stocks trading under $1 million a day: {run['strategy']['return'] - run['strategy_liquid']['return']:+.1%} of return, {len(fills) - len(liquid)} of {len(fills)} trades")
-    ended, sheet = count_log(log)
+    ended, purchases = count_log(log)
     print(f"Sessions without research: {broken} of {len(days)}")
-    print(f"How holdings ended: {ended}\nWhat the trader did with the order sheet: {sheet}")
+    print(f"How holdings ended: {ended}\nPurchases made (part: short of cash; none: refused by the trader or short of cash): {purchases}")
     for name, other in others.items():
         print(f"Correlation of daily returns with {name}: {own.pct_change().corr(other.pct_change()):.2f}")
     checks = verdict(run)
