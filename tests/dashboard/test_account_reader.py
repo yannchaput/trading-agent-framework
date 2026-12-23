@@ -516,3 +516,38 @@ def test_a_broken_janus_config_leaves_the_standalone_strategies_readable(tmp_pat
 
     assert account_reader.strategies_for_mode("paper", env_dir) == ["alpha"]
     assert account_reader.load_strategy_pnl("alpha", "paper", env_dir, date(2026, 10, 13)) == ("trading", "data")
+
+
+# --- Account value ---------------------------------------------------------------------------------------
+
+
+def test_the_account_value_is_alpacas_portfolio_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(tmp_path, ".env.alpha.live", KEYS)
+    paths: list[str] = []
+
+    class Client:
+        def get(self, path: str) -> dict[str, str]:
+            paths.append(path)
+            return {"portfolio_value": "835.90"}
+
+    monkeypatch.setattr(account_reader, "build_trading_client", lambda creds: Client())
+
+    assert account_reader.load_account_value("alpha", "live", tmp_path, SLICE_PNL) == 835.9
+    assert paths == ["/account"]
+
+
+def test_the_account_value_is_tastytrades_net_liquidating_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _env(tmp_path, ".env.alpha.live", TASTY)
+    session = FakeTastytradeSession()
+    session.responses = {("GET", "/accounts/5WX00000/balances"): {"net-liquidating-value": "689.25", "cash-balance": "10.0", "equity-buying-power": "10.0"}}
+    monkeypatch.setattr(account_reader, "TastytradeSession", lambda settings: session)
+
+    assert account_reader.load_account_value("alpha", "live", tmp_path, SLICE_PNL) == 689.25
+    assert session.closed
+
+
+def test_a_janus_strategys_account_value_is_its_slice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _janus_config(tmp_path, "alpha")
+    monkeypatch.setattr(account_reader, "build_trading_client", lambda creds: pytest.fail("the shared account is not the slice"))
+
+    assert account_reader.load_account_value("alpha", "paper", tmp_path / "env", SLICE_PNL) == 1035.0  # 1000 budget + 5 + 30

@@ -111,6 +111,11 @@ def fetch_positions(session: TastytradeReadSession, account_number: str) -> list
     return [position for position in map(_to_position, items) if position is not None]
 
 
+def fetch_account_value(session: TastytradeReadSession, account_number: str) -> float:
+    """The account's net liquidating value now."""
+    return _number(session.get(f"/accounts/{account_number}/balances"), "net-liquidating-value")
+
+
 def fetch_equity_snapshots(session: TastytradeReadSession, account_number: str, start: date, today: date) -> dict[date, float]:
     """The account's net liquidating value at each close from `start` to `today` (pending deposits are not in it)."""
     params = {"start-date": start.isoformat(), "end-date": today.isoformat(), "time-of-day": "EOD"}

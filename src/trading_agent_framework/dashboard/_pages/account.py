@@ -48,10 +48,12 @@ _BROKER_COST_BASIS = {
 
 
 @st.cache_data(show_spinner="Fetching the account from the broker...", ttl=REFRESH_EVERY, max_entries=32)
-def account_pnl(strategy: str, mode: str, today: date) -> AccountPnl:
-    """The strategy's daily P&L, cached for 2 minutes (shared with the Janus tab)."""
+def account_pnl(strategy: str, mode: str, today: date) -> tuple[AccountPnl, float]:
+    """The strategy's daily P&L and its account value, cached together for 2 minutes so the cards agree."""
     # Keyed by name, mode and day only: the keys are re-read from the env file inside, never cached or shown.
-    return account_reader.load_strategy_pnl(strategy, mode, account_reader.default_env_dir(), today)
+    env_dir = account_reader.default_env_dir()
+    pnl = account_reader.load_strategy_pnl(strategy, mode, env_dir, today)
+    return pnl, account_reader.load_account_value(strategy, mode, env_dir, pnl)
 
 
 @st.cache_data(show_spinner=False, ttl=REFRESH_EVERY, max_entries=32)
@@ -90,10 +92,13 @@ def _select_window(mode: str, days: list[dict[str, Any]]) -> tuple[date, date]:
     return start, end
 
 
-def _render_metrics(pnl: AccountPnl, realized: float) -> None:
+def _render_metrics(account_value: float, pnl: AccountPnl, realized: float) -> None:
     total = realized + pnl.unrealized_now
     cards = [("Realized", realized), ("Unrealized now", pnl.unrealized_now), ("Total", total)]
-    for column, (label, value) in zip(st.columns(len(cards)), cards, strict=True):
+    first, *others = st.columns(len(cards) + 1)
+    with first:
+        render_metric_card("Account value", f"${account_value:,.2f}")
+    for column, (label, value) in zip(others, cards, strict=True):
         with column:
             render_metric_card(label, signed_usd(value), tone="positive" if value >= 0 else "negative")
 
@@ -176,7 +181,7 @@ def page_account(mode: str) -> None:
         st.caption(f"{strategy} · {'paper' if is_paper else 'live'} {name} account{janus}")
         if is_paper != (mode == "paper"):
             st.warning(f"env/.env.{strategy}.{mode} points at the {'PAPER' if is_paper else 'LIVE'} {name} account (BROKER_API_IS_PAPER={'true' if is_paper else 'false'}), not a {mode} one.")
-        pnl = account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
+        pnl, account_value = account_pnl(strategy, mode, datetime.now(MARKET_TZ).date())
     except ConfigurationError as exc:
         st.error(f"env/.env.{strategy}.{mode}: {exc}")
         return
@@ -197,7 +202,7 @@ def page_account(mode: str) -> None:
         start, end = _select_window(mode, pnl.days)
         days = days_between(pnl.days, start, end)
         realized = round(sum(day["realized"] for day in days), 2)
-    _render_metrics(pnl, realized)
+    _render_metrics(account_value, pnl, realized)
     if len(days) != len(pnl.days):
         st.caption(f"Realized covers {start} to {end}; unrealized is the open positions now, whatever the window.")
     if abs(pnl.unrealized_now - pnl.broker_unrealized) > 0.005:
