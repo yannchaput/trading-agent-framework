@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
 
 FILL_WAIT_SECONDS = 30
+_SALES = ("sell", "trim")  # code places them when the trader does not
 _SIDES = {"buy": "buy", "sell": "sell", "trim": "sell"}
 
 
@@ -42,7 +43,9 @@ class OrderDesk:
     def place_required(self) -> None:
         """Place the sales the sheet requires and that were not sent yet. Never a purchase."""
         for line in self._sheet.values():
-            missing = line.required_shares - self.sent.get(line.symbol, Decimal(0))
+            if line.action not in _SALES:
+                continue
+            missing = line.shares - self.sent.get(line.symbol, Decimal(0))
             if missing > 0 and "error" in (answer := self._send(line, missing)):
                 self._strategy.log_warning(f"required sale of {missing:f} {line.symbol} not placed: {answer['error']}")
 
@@ -80,7 +83,7 @@ class OrderDesk:
 
     def _sales_first(self) -> dict[str, Any] | None:
         """A refusal while a required sale was not tried yet; else None, once the sales had time to fill (they pay for the purchases)."""
-        waiting = [line.symbol for line in self._sheet.values() if line.required_shares > 0 and line.symbol not in self._tried]
+        waiting = [line.symbol for line in self._sheet.values() if line.action in _SALES and line.symbol not in self._tried]
         if waiting:
             return {"error": f"sell first: {', '.join(waiting)}"}
         if self._sales and not self._strategy.is_backtesting:

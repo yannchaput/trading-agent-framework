@@ -20,19 +20,15 @@ class SheetLine:
         symbol: Ticker.
         action: What the trader is asked to do.
         shares: Most shares it may trade.
-        required_shares: Shares code sells itself if the trader does not.
         price: Last price, 0 when unknown.
         current_weight: Share of the portfolio now.
-        target_weight: Share of the portfolio wanted.
     """
 
     symbol: str
     action: Action
     shares: Decimal
-    required_shares: Decimal
     price: Decimal
     current_weight: float
-    target_weight: float
 
 
 def _shares(weight: float, equity: Decimal, price: Decimal) -> Decimal:
@@ -57,14 +53,14 @@ def build_sheet(wanted: Collection[str], positions: Mapping[str, Decimal], price
         held, price = positions.get(symbol, Decimal(0)), prices.get(symbol, Decimal(0))
         current = float(held * price / equity)
         if symbol not in wanted:
-            lines.append(SheetLine(symbol, "sell", held, held, price, current, 0.0))
+            lines.append(SheetLine(symbol, "sell", held, price, current))
         elif price <= 0:
             continue
         elif not held:
-            lines.append(SheetLine(symbol, "buy", _shares(params.slot_weight, equity, price), Decimal(0), price, 0.0, params.slot_weight))
+            lines.append(SheetLine(symbol, "buy", _shares(params.slot_weight, equity, price), price, 0.0))
         elif current > params.max_weight + params.rebalance_band:
             above = held - _shares(params.max_weight, equity, price)
-            lines.append(SheetLine(symbol, "trim", above, above, price, current, params.max_weight))
+            lines.append(SheetLine(symbol, "trim", above, price, current))
         else:
-            lines.append(SheetLine(symbol, "leave alone", Decimal(0), Decimal(0), price, current, current))
+            lines.append(SheetLine(symbol, "leave alone", Decimal(0), price, current))
     return sorted(lines, key=lambda line: ("sell", "trim", "buy", "leave alone").index(line.action))

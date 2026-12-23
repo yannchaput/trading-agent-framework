@@ -170,7 +170,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         """Sell the holdings whose milestone passed without a verdict, and again those whose sale did not fill. Both leave `held`."""
         overdue_ones = [symbol for symbol, holding in self._state.holdings.items() if self._overdue(holding, today)]
         unsold = [symbol for symbol in held if symbol not in self._state.holdings]
-        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].quantity, held[symbol].price, 0.0, 0.0) for symbol in overdue_ones + unsold)
+        self._desk.set_sheet(SheetLine(symbol, "sell", held[symbol].quantity, held[symbol].price, 0.0) for symbol in overdue_ones + unsold)
         self._desk.place_required()
         for symbol in unsold:
             self.log_warning(f"{symbol}: its sale did not fill, sent again")
@@ -187,8 +187,10 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
     def _overdue(self, holding: Holding, today: date) -> bool:
         """The deadline rule. The SEC is asked only about a holding past its days of grace; when it cannot answer, the holding waits."""
-        if holding.milestone == _UNKNOWN_MILESTONE or not overdue(holding, today, self._params, holding.due):
-            return overdue(holding, today, self._params, holding.due)
+        if sessions_between(holding.due, today) <= self._params.grace_sessions:
+            return False
+        if holding.milestone == _UNKNOWN_MILESTONE:
+            return True  # there are no results to wait for
         try:
             results = results_day(self._edgar, self._cik_of(holding.symbol), holding.set_on, self.clock.now())
         except FundamentalsError as exc:
@@ -254,7 +256,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         lines = build_sheet(research.holdings, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
         self._desk.set_sheet(lines)
         for line in lines:
-            self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} ({line.current_weight:.1%} -> {line.target_weight:.1%})")
+            self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} (now {line.current_weight:.1%})")
         changed = [symbol for symbol, holding in research.holdings.items() if symbol in held and holding != self._state.holdings[symbol]]
         if changed or any(line.action != "leave alone" for line in lines):
             self._run_trader(TRADER_TASK, self._trader_context(research, lines, changed, today))
@@ -376,7 +378,6 @@ class DiamondsStrategy(OrderLoggingStrategy):
                     "action": line.action,
                     "shares": float(line.shares),
                     "current_weight": round(line.current_weight, 3),
-                    "target_weight": round(line.target_weight, 3),
                     "reason": research.reviews.get(line.symbol, {}).get("reason"),
                     "thesis_id": theses.get(line.symbol),
                 }

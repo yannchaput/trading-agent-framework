@@ -20,7 +20,7 @@ def _sheet(wanted: set[str], shares: Mapping[str, int], prices: Mapping[str, int
 def test_a_new_stock_gets_a_full_slot() -> None:
     line = _sheet({"AAA"}, {}, {"AAA": 3})["AAA"]
 
-    assert (line.action, line.shares, line.required_shares) == ("buy", Decimal("326.666666"), 0)
+    assert (line.action, line.shares) == ("buy", Decimal("326.666666"))
 
 
 def test_a_holding_is_left_alone_whatever_its_weight_up_to_the_band() -> None:
@@ -32,13 +32,13 @@ def test_a_holding_is_left_alone_whatever_its_weight_up_to_the_band() -> None:
 def test_a_winner_above_the_band_is_trimmed_to_the_largest_weight() -> None:
     line = _sheet({"AAA"}, {"AAA": 250})["AAA"]
 
-    assert (line.action, line.shares, line.required_shares) == ("trim", 50, 50)
+    assert (line.action, line.shares) == ("trim", 50)
 
 
 def test_a_holding_no_longer_wanted_is_sold_whole_even_without_a_price() -> None:
     lines = _sheet(set(), {"AAA": 7, "BBB": 9}, {"BBB": 0})
 
-    assert [(line.action, line.shares, line.required_shares) for line in lines.values()] == [("sell", 7, 7), ("sell", 9, 9)]
+    assert [(line.action, line.shares) for line in lines.values()] == [("sell", 7), ("sell", 9)]
 
 
 def test_a_stock_without_a_price_is_not_bought() -> None:
