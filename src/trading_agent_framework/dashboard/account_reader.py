@@ -321,6 +321,23 @@ def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> A
     return load_account_pnl(trading, data, today)
 
 
+def load_account_value(strategy: str, mode: str, env_dir: Path, pnl: AccountPnl) -> float:
+    """The strategy's account value now, cash included, as its broker reports it.
+
+    A Janus slice's is its budget plus `pnl` (the P&L the caller already loaded), like its row on the Janus tab.
+    """
+    budgets = _janus_budgets(mode, env_dir)
+    if strategy in budgets:
+        return round(budgets[strategy] + pnl.realized_total + pnl.unrealized_now, 2)
+    values = _strategy_env(strategy, mode, env_dir)
+    if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:
+        settings = _tastytrade_settings(values)
+        with closing(TastytradeSession(settings)) as session:
+            return tastytrade_reader.fetch_account_value(session, settings.account_number)
+    trading = cast(AccountTradingClient, build_trading_client(AlpacaCredentials.for_trading(env=values)))
+    return float(cast(dict[str, Any], trading.get("/account"))["portfolio_value"])
+
+
 def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_day: date, today: date, pnl: AccountPnl) -> ReturnBases:
     """The equity and benchmark closes the strategy's daily % are measured against, fetched now.
 

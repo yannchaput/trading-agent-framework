@@ -85,6 +85,7 @@ def _run(script: Callable[[], None], monkeypatch: pytest.MonkeyPatch, result: ob
         return result  # ty: ignore[invalid-return-type]
 
     monkeypatch.setattr(account_reader, "load_strategy_pnl", fake_load)
+    monkeypatch.setattr(account_reader, "load_account_value", lambda strategy, mode, env_dir, pnl: 1234.5)
     at = AppTest.from_function(script, default_timeout=30)
     at.run()
     return at, calls
@@ -101,6 +102,16 @@ def test_paper_tab_lists_the_paper_strategies_and_shows_the_first_ones_pnl(env_d
     assert at.dataframe[0].value["symbol"].tolist() == ["AAA"]
     page_text = " ".join(md.value for md in at.markdown)
     assert "+$5.00" in page_text and "+$30.00" in page_text and "+$35.00" in page_text
+
+
+@pytest.mark.parametrize("script", [_live_script, _paper_script])
+def test_the_account_value_is_the_first_card(env_dir: Path, monkeypatch: pytest.MonkeyPatch, script: Callable[[], None]) -> None:
+    at, _ = _run(script, monkeypatch, PNL)
+
+    cards = [column.markdown[0].value for column in at.columns]
+    assert len(cards) == 4
+    assert "Account value" in cards[0] and "$1,234.50" in cards[0] and "+$" not in cards[0]  # a level, not a gain
+    assert "Realized" in cards[1] and "Unrealized now" in cards[2] and "Total" in cards[3]
 
 
 def test_a_broken_janus_config_shows_its_error_and_keeps_the_standalone_strategies(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
