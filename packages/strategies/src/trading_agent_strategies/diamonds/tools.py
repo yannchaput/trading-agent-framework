@@ -13,7 +13,7 @@ import numpy as np
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError, TradingFrameworkError
+from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
 from trading_agent_strategies.common.sessions import bar_dates, completed_bars
 from trading_agent_strategies.common.universe_history import market_day
@@ -87,18 +87,25 @@ def tracked(tools: Iterable[Callable[..., dict[str, Any]]], sources: Sources) ->
 def recent_forms(edgar: SecEdgarClient, today: date, sessions: int, warn: Callable[[str], None]) -> dict[str, tuple[str, ...]]:
     """What each company filed in the last sessions before `today`, per CIK, as `2025-05-07 8-K`, newest first.
 
-    A day whose index is missing (a holiday) or cannot be read is skipped with a warning.
+    A day without index is a day the SEC was closed. When every day is without one, `warn` is called: the SEC gives the same answer
+    to a client it refuses. It is also called for a day that cannot be read.
     """
     forms: dict[str, list[str]] = {}
+    closed = 0
     for back in range(1, sessions + 1):
         day = np.busday_offset(today, -back, roll="forward").astype(object)
         try:
             index = sec.parse_daily_index(edgar.get_daily_index(day))
+        except FundamentalsNotFoundError:
+            closed += 1
+            continue
         except FundamentalsError as exc:
             warn(f"no SEC filing index for {day}: {exc}")
             continue
         for cik, filed in index.items():
             forms.setdefault(cik, []).extend(f"{day} {form}" for form in sorted(filed, key=lambda form: (form not in _REPORTS, form)))
+    if closed == sessions:
+        warn(f"the SEC has a filing index for none of the last {sessions} sessions: the SEC may be refusing our requests")
     return {cik: tuple(filed) for cik, filed in forms.items()}
 
 

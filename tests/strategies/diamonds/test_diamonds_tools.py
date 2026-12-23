@@ -107,7 +107,30 @@ def test_the_forms_of_the_last_sessions_exclude_today() -> None:
 
     assert forms == {CIK: ("2025-05-07 8-K", "2025-05-02 8-K", "2025-05-02 4")}
     assert edgar.index_days == [date(2025, 5, day) for day in (7, 6, 5, 2, 1)]
-    assert len(warnings) == 3
+    assert warnings == []  # the SEC is closed on holidays
+
+
+def test_a_day_that_cannot_be_read_is_a_warning() -> None:
+    class _Down(_Edgar):
+        def get_daily_index(self, day: date) -> str:
+            if day == date(2025, 5, 6):
+                raise FundamentalsError("gateway time-out")
+            return super().get_daily_index(day)
+
+    edgar = _Down()
+    edgar.indexes = {date(2025, 5, 7): "8-K   X INC   320193   20250507   edgar/data/320193/a.txt"}
+    warnings: list[str] = []
+
+    assert recent_forms(edgar, date(2025, 5, 8), 5, warnings.append) == {CIK: ("2025-05-07 8-K",)}
+    assert len(warnings) == 1 and "2025-05-06" in warnings[0]
+
+
+def test_no_index_at_all_is_one_warning() -> None:
+    """The SEC gives the same answer for a holiday and for a client it refuses."""
+    warnings: list[str] = []
+
+    assert recent_forms(_Edgar(), date(2025, 5, 8), 5, warnings.append) == {}
+    assert len(warnings) == 1 and "none of the last 5 sessions" in warnings[0]
 
 
 def test_price_history_is_in_the_prices_of_that_day() -> None:
