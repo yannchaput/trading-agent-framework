@@ -233,14 +233,14 @@ class DiamondsStrategy(OrderLoggingStrategy):
             self.agents[RESEARCHER].run(retry, context=context, run_id=run_id, force_tool=SUBMIT_RESEARCH, max_steps=_MAX_STEPS)
         research = self._recorder.submission
         if research is not None:
-            self.log_info(f"[{RESEARCHER}] targets: {research.weights}; reviews: {research.reviews}; picks: {research.picks}")
+            self.log_info(f"[{RESEARCHER}] holdings: {list(research.holdings)}; reviews: {research.reviews}; picks: {research.picks}")
         return research
 
     def _trade(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
         """Have the trader work through the order sheet, then finish by code what it must not leave out."""
         prices = {symbol: item.price for symbol, item in held.items()}
         prices |= {asset.symbol: price for asset, price in self.get_last_prices(research.picks).items() if price is not None}
-        lines = build_sheet(research.weights, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
+        lines = build_sheet(research.holdings, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
         self._desk.set_sheet(lines)
         for line in lines:
             self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} ({line.current_weight:.1%} -> {line.target_weight:.1%})")
@@ -254,7 +254,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
     def _record(self, research: Research, held: Mapping[str, _Held], today: date) -> None:
         """Bring the state and the theses in line with the orders that were placed."""
         placed = self._desk.sent
-        sold = [symbol for symbol in held if symbol not in research.weights and symbol in placed]
+        sold = [symbol for symbol in held if symbol not in research.holdings and symbol in placed]
         bought = [symbol for symbol in research.picks if symbol in placed]
         self._state.holdings |= {symbol: holding for symbol, holding in research.holdings.items() if symbol in held or symbol in bought}
         self._store.save(self._state)  # before the agent is asked again: the orders exist whatever happens next

@@ -14,7 +14,7 @@ class DiamondsParams:
     Attributes:
         max_positions: Most stocks held at once.
         max_weight: Largest share of the portfolio in one stock.
-        rebalance_band: A holding within this distance of its target is left alone.
+        rebalance_band: A holding is trimmed only once it is this far above `max_weight`.
         invested: Largest share of the portfolio in stocks; the rest stays in cash.
         min_fall: Least fall from the one-year high to be a candidate.
         milestone_sessions: A milestone is due within this many sessions.
@@ -40,6 +40,11 @@ class DiamondsParams:
     insider_days: int = 90
     page_size: int = 25
     max_list_age_days: int = 35
+
+    @property
+    def slot_weight(self) -> float:
+        """Share of the portfolio a new stock gets."""
+        return self.invested / self.max_positions
 
     def __post_init__(self) -> None:
         """Refuse values the rules cannot work with."""

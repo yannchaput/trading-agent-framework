@@ -10,7 +10,7 @@ from datetime import date
 from typing import Any, TypedDict
 
 from trading_agent_framework.agents.submit import HandoffError, SubmitRecorder
-from trading_agent_strategies.common.handoff import covering, items, key, required_text, weight
+from trading_agent_strategies.common.handoff import covering, items, key, required_text
 from trading_agent_strategies.diamonds.milestones import BookState, Holding, apply_review, due_date, in_cooldown, source_day
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 
@@ -23,7 +23,6 @@ class Review(TypedDict):
 
     symbol: str
     verdict: str
-    target_weight: float
     reason: str
     state: str
     source: str
@@ -32,10 +31,9 @@ class Review(TypedDict):
 
 
 class Pick(TypedDict):
-    """One stock to buy. `target_weight` is a fraction of the portfolio, `due` the milestone's date as YYYY-MM-DD."""
+    """One stock to buy. `due` is the milestone's date as YYYY-MM-DD."""
 
     symbol: str
-    target_weight: float
     why_fell: str
     catalyst: str
     source: str
@@ -49,13 +47,11 @@ class Research:
     """A valid answer.
 
     Attributes:
-        weights: Target weight of every stock to hold.
-        holdings: The kept holdings with their milestones brought up to date, and the new ones.
+        holdings: The stocks to hold: the kept ones with their milestones brought up to date, and the new ones.
         reviews: The review of each holding as submitted.
         picks: The new picks as submitted.
     """
 
-    weights: dict[str, float] = field(default_factory=dict)
     holdings: dict[str, Holding] = field(default_factory=dict)
     reviews: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     picks: dict[str, Mapping[str, Any]] = field(default_factory=dict)
@@ -99,7 +95,6 @@ class ResearchRecorder(SubmitRecorder):
             required_text(review, "reason", symbol, _MAX_CHARS)
             research.reviews[symbol] = review
             if review["verdict"] == "keep":
-                research.weights[symbol] = self._target_weight(symbol, review)
                 research.holdings[symbol] = apply_review(state.holdings[symbol], review, sources, today, self._params)
         for index, pick in enumerate(items(picks, "picks"), start=1):
             symbol = key(pick, "symbol", index)
@@ -107,30 +102,21 @@ class ResearchRecorder(SubmitRecorder):
             texts = {name: required_text(pick, name, symbol, _MAX_CHARS) for name in ("why_fell", "catalyst", "source", "milestone", "exit_trigger")}
             source_day(texts["source"], sources, symbol)
             due = due_date(pick.get("due"), today, self._params.milestone_sessions, symbol)
-            research.weights[symbol] = self._target_weight(symbol, pick)
             research.holdings[symbol] = Holding(symbol, today, texts["milestone"], due, today, texts["source"], texts["exit_trigger"])
             research.picks[symbol] = pick
-        if len(research.weights) > self._params.max_positions:
-            raise HandoffError(f"{len(research.weights)} positions, at most {self._params.max_positions} are allowed: sell a holding or drop a pick")
-        if (total := sum(research.weights.values())) > self._params.invested + 1e-9:
-            raise HandoffError(f"the target weights add up to {total:.1%}, at most {self._params.invested:.0%} is allowed")
+        if len(research.holdings) > self._params.max_positions:
+            raise HandoffError(f"{len(research.holdings)} positions, at most {self._params.max_positions} are allowed: sell a holding or drop a pick")
         return research
 
     def _check_buyable(self, symbol: str, state: BookState, today: date, picks: Mapping[str, Any]) -> None:
         if symbol in state.holdings:
-            raise HandoffError(f"{symbol} is already held: change its target_weight in its review")
+            raise HandoffError(f"{symbol} is already held: review it instead")
         if symbol in picks:
             raise HandoffError(f"{symbol} appears twice in picks")
         if in_cooldown(state, symbol, today, self._params):
             raise HandoffError(f"{symbol} was sold on {state.sold_on[symbol]}: it cannot be bought again for {self._params.cooldown_sessions} sessions")
         if symbol not in self._context["pool"]:
             raise HandoffError(f"{symbol} is not in today's search_fallen_stocks list, the only stocks that can be bought")
-
-    def _target_weight(self, symbol: str, item: Mapping[str, Any]) -> float:
-        value = weight({"weight": item.get("target_weight")}, symbol)
-        if not 0 < value <= self._params.max_weight:
-            raise HandoffError(f"the target_weight for {symbol} must be above 0 and at most {self._params.max_weight:.0%}, got {value:g}")
-        return value
 
 
 def research_tool(recorder: ResearchRecorder) -> Callable[..., dict[str, Any]]:

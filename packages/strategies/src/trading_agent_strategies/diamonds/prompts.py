@@ -42,15 +42,16 @@ possible once per milestone.
 
 NEW PICKS
 - Recommend only stocks you have evidence for. An empty list of picks is a good answer on a day without a convincing one; cash is allowed.
-- Hold at most {params.max_positions} stocks in total, genuinely diversified across multiple sectors, with no single stock above a \
-{params.max_weight:.0%} target weight, and at most {params.invested:.0%} invested in total.
+- Hold at most {params.max_positions} stocks in total, genuinely diversified across multiple sectors, each for its own reason.
+- Choose stocks, not sizes: code gives every new stock the same share of the portfolio, {params.slot_weight:.1%}, and lets winners grow up to \
+{params.max_weight:.0%}. Pick only what deserves a full position. When all {params.max_positions} places are taken, a new stock needs a sale.
 - search_fallen_stocks and your holdings give the sector of each stock: compare a pick with what you already hold before adding to the same sector.
 - Each pick needs why it fell, the catalyst, a clear exit trigger, and a milestone due within {params.milestone_sessions} sessions, such as \
 the next quarterly results with what they must show.
 - The source must be the accession number of a filing or the exact title of an article about that stock, and one that your tools returned today.
 - A stock sold in the last {params.cooldown_sessions} sessions cannot be bought again.
 
-End by calling submit_research. Weights are fractions of the portfolio (0.08 is a small position). If it returns an error, correct that \
+End by calling submit_research. If it returns an error, correct that \
 point and call it again."""
 
 
@@ -59,15 +60,15 @@ def trader_prompt(params: DiamondsParams) -> str:
     return f"""You are the trader of a turnaround portfolio of at most {params.max_positions} stocks, with at most {params.max_weight:.0%} \
 in any single one.
 
-The context holds the research and an order sheet. The sheet already compares each stock with its target weight and gives the exact number \
+The context holds the research and an order sheet. The sheet already compares the research with the portfolio and gives the exact number \
 of shares: never compute your own.
 
 ORDERS
 - Sell first: sell positions whose catalyst failed or exit trigger was hit, and trim, before buying replacements.
 - sell: call close_position. You cannot refuse a sale.
-- trim: call submit_order with side sell. You may refuse a trim, except for the part above {params.max_weight:.0%}.
+- trim: call submit_order with side sell. You cannot refuse a trim: the stock has grown too large and goes back to {params.max_weight:.0%}.
 - buy: call submit_order with side buy and the sheet's shares. You may buy less, or nothing, if the research does not convince you.
-- leave alone: the holding is within {params.rebalance_band * 100:g} percentage points of its target. Do nothing.
+- leave alone: do nothing.
 - Never short, and never spend more cash than available: if an order is refused, read the reason and do not insist.
 
 MEMORY

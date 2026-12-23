@@ -144,13 +144,13 @@ class _World:
 
 def _pick(symbol: str) -> dict[str, Any]:
     return {
-        "symbol": symbol, "target_weight": 0.08, "why_fell": "Lost a client.", "catalyst": "New contract.",
+        "symbol": symbol, "why_fell": "Lost a client.", "catalyst": "New contract.",
         "source": "Acme wins a big contract", "milestone": "Q3 results with positive cash flow", "due": "2026-10-30", "exit_trigger": "The contract is cancelled",
     }  # fmt: skip
 
 
 def _review(symbol: str, verdict: str = "keep", state: str = "pending") -> dict[str, Any]:
-    return {"symbol": symbol, "verdict": verdict, "target_weight": 0.08, "reason": f"{symbol} reviewed.", "state": state, "source": "", "next_milestone": "", "next_due": ""}
+    return {"symbol": symbol, "verdict": verdict, "reason": f"{symbol} reviewed.", "state": state, "source": "", "next_milestone": "", "next_due": ""}
 
 
 def _picks(*symbols: str, reviews: tuple[dict[str, Any], ...] = ()) -> Script:
@@ -189,10 +189,19 @@ def test_a_session_buys_a_pick_and_opens_its_thesis(world: _World) -> None:
     assert world.orders == [("buy", "ACME")]
     assert [thesis["symbol"] for thesis in world.theses("open")] == ["ACME"]
     sheet = world.trader.runs[0]["context"]["order_sheet"]
-    assert [(line["symbol"], line["action"], line["shares"]) for line in sheet] == [("ACME", "buy", 16)]
+    assert [(line["symbol"], line["action"], line["shares"]) for line in sheet] == [("ACME", "buy", 19.6)]
     saved = json.loads(world.strategy.state_file("diamonds").read_text())["holdings"]["ACME"]
     assert (saved["due"], saved["thesis_id"]) == ("2026-10-30", world.theses("open")[0]["id"])
     assert len(world.trader.runs) == 1
+
+
+def test_a_purchase_is_cut_to_the_cash_that_is_left(world: _World) -> None:
+    world.broker.account = AccountBalances(cash=Decimal(300), portfolio_value=Decimal(10_000), buying_power=Decimal(300))
+
+    world.session(date(2026, 9, 14), [_picks("ACME")], [_buys("ACME", 19)])
+
+    assert [0 < order.quantity * 50 <= 300 for order in world.broker.submitted] == [True]
+    assert list(world.strategy._state.holdings) == ["ACME"]
 
 
 def test_only_fallen_stocks_that_rise_again_are_offered(world: _World) -> None:
@@ -513,7 +522,7 @@ def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: 
     first, second, third = (json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines())
 
     assert (first["date"], first["pool"]) == ("2026-09-14", 2)
-    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 16.0, 10.0), ("NEXT", "buy", 16.0, 0.0)]
+    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 19.6, 10.0), ("NEXT", "buy", 19.6, 0.0)]
     assert [(pick["symbol"], pick["sector"]) for pick in first["picks"]] == [("ACME", "Technology"), ("NEXT", "Energy")]
     assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
     assert second["reviews"][0]["reason"] == "ACME reviewed."
