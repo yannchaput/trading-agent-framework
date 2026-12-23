@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 
@@ -33,6 +33,7 @@ class Company:
     """A company trading at one price from `first` to `last`; `idle` more sessions follow without volume.
 
     `renamed` is the day it took this ticker, when it traded under another one before: its bars start at `first` all the same.
+    `renumbered` is the day its security number changed under the same ticker: asked from that day on, Alpaca has no older bars.
     """
 
     ticker: str
@@ -43,6 +44,7 @@ class Company:
     volume: float = 1000.0
     idle: int = 0
     renamed: date | None = None
+    renumbered: date | None = None
 
 
 class FakeBarsClient:
@@ -72,7 +74,11 @@ class FakeBarsClient:
             owner = max(owners, key=lambda company: company.renamed or company.first)
             if request_params.asof is None and owner.last < self.today:
                 continue
-            served = sorted((company for company in self.companies if company.ticker == symbol), key=lambda company: company.first) if self.joined else [owner]
+            served = (
+                sorted((company for company in self.companies if company.ticker == symbol), key=lambda company: company.first)
+                if self.joined
+                else [owner if owner.renumbered is None or asof < owner.renumbered else replace(owner, first=owner.renumbered)]
+            )
             payload[symbol] = [bar for company in served for bar in self._bars(company, request_params)]
         return alpaca_data_models.BarSet(payload)
 
