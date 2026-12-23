@@ -54,7 +54,7 @@ class OrderDesk:
         """The trader's tools: `submit_order`, `close_position` and the framework's `get_orders`."""
 
         def submit_order(symbol: str, quantity: float, side: str) -> dict[str, Any]:
-            """Submit a market order for a stock on the order sheet; quantity is in shares, side is buy or sell."""
+            """Submit a market order for a stock on the order sheet; quantity is in shares, side is buy or sell. A purchase always has the size on the sheet."""
             line = self._sheet.get(symbol.strip().upper())
             if line is None:
                 return {"error": f"{symbol} is not on the order sheet; it lists {', '.join(self._sheet) or 'nothing'}"}
@@ -64,10 +64,12 @@ class OrderDesk:
             wanted = Decimal(str(quantity))
             if not wanted > 0:
                 return {"error": "quantity must be above 0"}
+            if line.action == "buy":
+                if line.symbol in self.sent:
+                    return {"error": f"the purchase of {line.symbol} was already sent"}
+                return self._sales_first() or self._send(line, line.shares)
             if wanted > left + Decimal("0.000001"):
                 return {"error": f"you can still {side} at most {left:f} shares of {line.symbol}"}
-            if line.action == "buy" and (refusal := self._sales_first()):
-                return refusal
             return self._send(line, min(wanted, left))
 
         def close_position(symbol: str) -> dict[str, Any]:

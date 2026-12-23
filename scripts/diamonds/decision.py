@@ -242,7 +242,7 @@ def broken_sessions(records: Sequence[Mapping[str, Any]], sessions: int) -> int:
 
 
 def count_log(records: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], dict[str, int]]:
-    """How holdings ended, and how often the purchases on the order sheet were made in full, in part or not at all, by the trader's choice or for lack of cash."""
+    """How holdings ended, and how often the purchases on the order sheet were made in full, in part (short of cash) or not at all."""
     ended: Counter[str] = Counter()
     purchases = {"full": 0, "part": 0, "none": 0}
     for record in records:
@@ -329,7 +329,7 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
     print(f"\nFrom stocks trading under $1 million a day: {run['strategy']['return'] - run['strategy_liquid']['return']:+.1%} of return, {len(fills) - len(liquid)} of {len(fills)} trades")
     ended, purchases = count_log(log)
     print(f"Sessions without research: {broken} of {len(days)}")
-    print(f"How holdings ended: {ended}\nPurchases made (the trader's choice, or the cash left): {purchases}")
+    print(f"How holdings ended: {ended}\nPurchases made (part: short of cash; none: refused by the trader or short of cash): {purchases}")
     for name, other in others.items():
         print(f"Correlation of daily returns with {name}: {own.pct_change().corr(other.pct_change()):.2f}")
     checks = verdict(run)

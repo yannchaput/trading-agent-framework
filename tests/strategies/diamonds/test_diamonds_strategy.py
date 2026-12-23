@@ -564,7 +564,7 @@ def test_every_session_is_written_to_the_run_directory(world: _World, tmp_path: 
     first, second, third = (json.loads(line) for line in (tmp_path / "decisions.jsonl").read_text().splitlines())
 
     assert (first["date"], first["pool"]) == ("2026-09-14", 2)
-    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 19.6, 10.0), ("NEXT", "buy", 19.6, 0.0)]
+    assert [(line["symbol"], line["action"], line["shares"], line["sent"]) for line in first["sheet"]] == [("ACME", "buy", 19.6, 19.6), ("NEXT", "buy", 19.6, 0.0)]
     assert [(pick["symbol"], pick["sector"]) for pick in first["picks"]] == [("ACME", "Technology"), ("NEXT", "Energy")]
     assert second["ended"] == [{"symbol": "ACME", "how": "missed"}]
     assert second["reviews"][0]["reason"] == "ACME reviewed."

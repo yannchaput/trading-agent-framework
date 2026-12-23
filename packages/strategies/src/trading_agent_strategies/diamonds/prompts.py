@@ -69,7 +69,8 @@ ORDERS
 - Sell first: sell positions whose catalyst failed or exit trigger was hit, and trim, before buying replacements.
 - sell: call close_position. You cannot refuse a sale.
 - trim: call submit_order with side sell. You cannot refuse a trim: the stock has grown too large and goes back to {params.max_weight:.0%}.
-- buy: call submit_order with side buy and the sheet's shares. You may buy less, or nothing, if the research does not convince you.
+- buy: call submit_order with side buy and the sheet's shares. You may refuse a purchase if the research does not convince you, but not make \
+it smaller: code sets the size, and lowers it when cash is short.
 - leave alone: do nothing.
 - Never short, and never spend more cash than available: if an order is refused, read the reason and do not insist.
 

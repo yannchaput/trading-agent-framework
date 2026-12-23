@@ -80,25 +80,34 @@ def test_an_order_on_the_sheet_is_a_market_order() -> None:
     [
         (("OTHER", 1, "buy"), "not on the order sheet"),
         (("BUY", 1, "sell"), "buy"),
-        (("BUY", 51, "buy"), "at most 50"),
+        (("TRIM", 41, "sell"), "at most 40"),
         (("BUY", 0, "buy"), "above 0"),
         (("KEEP", 1, "sell"), "leave alone"),
     ],
 )
 def test_an_order_off_the_sheet_is_refused(order: tuple[str, float, str], message: str) -> None:
-    _, tools, broker = _desk(_line("BUY", "buy", 50), _line("KEEP", "leave alone", 0))
+    _, tools, broker = _desk(_line("BUY", "buy", 50), _line("TRIM", "trim", 40), _line("KEEP", "leave alone", 0))
 
     assert message in tools["submit_order"](*order)["error"]
     assert broker.submitted == []
 
 
 def test_the_limit_counts_every_order_of_the_run() -> None:
+    _, tools, broker = _desk(_line("TRIM", "trim", 40))
+
+    tools["submit_order"]("TRIM", 30, "sell")
+
+    assert "at most 10" in tools["submit_order"]("TRIM", 30, "sell")["error"]
+    assert _sent(broker) == [("TRIM", "sell", 30)]
+
+
+@pytest.mark.parametrize("asked", [1, 50, 51])
+def test_a_purchase_has_the_size_of_the_sheet_and_is_sent_once(asked: int) -> None:
     _, tools, broker = _desk(_line("BUY", "buy", 50))
 
-    tools["submit_order"]("BUY", 30, "buy")
-
-    assert "at most 20" in tools["submit_order"]("BUY", 30, "buy")["error"]
-    assert _sent(broker) == [("BUY", "buy", 30)]
+    assert tools["submit_order"]("BUY", asked, "buy")["quantity"] == 50
+    assert "already sent" in tools["submit_order"]("BUY", asked, "buy")["error"]
+    assert _sent(broker) == [("BUY", "buy", 50)]
 
 
 @pytest.mark.parametrize(

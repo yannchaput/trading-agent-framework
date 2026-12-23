@@ -154,7 +154,7 @@ It receives the order sheet, not raw account figures: for each stock, the curren
 or `leave alone`, and the exact number of shares. Local models get this arithmetic wrong.
 
 Tools: `submit_order`, `close_position`, `get_orders`, `cancel_order`, and the memory tools. The order tools are the framework's,
-with a guard in front. The trader may skip or reduce a purchase, and must record why. It cannot refuse a sale or a trim to
+with a guard in front. The trader may skip a purchase but not reduce it, and must record why. It cannot refuse a sale or a trim to
 the maximum weight **(call)**: code places those if it does not. It cannot do more than the sheet:
 
 - no stock that is not on the sheet, no short sale;
