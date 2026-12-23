@@ -306,21 +306,34 @@ class FakeBenchmarkBars:
 def test_benchmark_closes_are_the_yahoo_closes_by_session_day_from_a_week_before_the_first_day() -> None:
     source = FakeBenchmarkBars({"SPY": {"2026-10-01": 98.0, "2026-10-09": 100.0, "2026-10-12": 101.0, "2026-10-13": 100.5}})
 
-    closes = account_reader.fetch_benchmark_closes(source, date(2026, 10, 12), date(2026, 10, 13))
+    closes = account_reader.fetch_benchmark_closes(source, FakeStockHistoricalDataClient(), date(2026, 10, 12), date(2026, 10, 13))
 
     assert closes == {date(2026, 10, 9): 100.0, date(2026, 10, 12): 101.0, date(2026, 10, 13): 100.5}  # the 1st is before the week of base
     assert source.requests == [(["SPY"], date(2026, 10, 13))]
 
 
-def test_benchmark_closes_are_empty_when_yahoo_has_no_spy() -> None:
-    assert account_reader.fetch_benchmark_closes(FakeBenchmarkBars({}), date(2026, 10, 12), date(2026, 10, 13)) == {}
+def test_a_day_yahoo_lacks_is_filled_with_alpacas_adjusted_close_and_yahoos_closes_win_elsewhere() -> None:
+    source = FakeBenchmarkBars({"SPY": {"2026-10-09": 100.0, "2026-10-13": 100.5}})
+    data = FakeStockHistoricalDataClient()
+    data.bars = {"SPY": [bar_payload("2026-10-09T04:00:00Z", 99.9), bar_payload("2026-10-12T04:00:00Z", 101.0)]}
+
+    closes = account_reader.fetch_benchmark_closes(source, data, date(2026, 10, 12), date(2026, 10, 13))
+
+    assert closes == {date(2026, 10, 9): 100.0, date(2026, 10, 12): 101.0, date(2026, 10, 13): 100.5}
+    (request,) = data.bars_requests
+    assert request.adjustment == Adjustment.ALL  # like Yahoo's closes, or a later dividend would leave a step
+    assert request.start == datetime(2026, 10, 5, 4, 0)  # a week before the first day, in UTC
+
+
+def test_benchmark_closes_are_empty_when_neither_source_has_spy() -> None:
+    assert account_reader.fetch_benchmark_closes(FakeBenchmarkBars({}), FakeStockHistoricalDataClient(), date(2026, 10, 12), date(2026, 10, 13)) == {}
 
 
 def test_load_return_bases_reads_the_equity_history_and_spys_closes() -> None:
     trading = FakeHistoryClient({"timestamp": [_stamp("2026-10-13")], "equity": [1000.0]})
     source = FakeBenchmarkBars({"SPY": {"2026-10-09": 100.0, "2026-10-12": 101.0}})
 
-    bases = account_reader.load_return_bases(trading, source, date(2026, 10, 12), date(2026, 10, 12))  # ty: ignore[invalid-argument-type]
+    bases = account_reader.load_return_bases(trading, source, FakeStockHistoricalDataClient(), date(2026, 10, 12), date(2026, 10, 12))  # ty: ignore[invalid-argument-type]
 
     assert dict(bases.equity) == {date(2026, 10, 12): 1000.0}
     assert dict(bases.benchmark) == {date(2026, 10, 9): 100.0, date(2026, 10, 12): 101.0}
@@ -471,7 +484,7 @@ def test_janus_return_bases_are_the_slice_equity_and_spy(tmp_path: Path, monkeyp
     env_dir = tmp_path / "env"
     _env(env_dir, ".env.alpha.paper", KEYS)
     monkeypatch.setattr(janus_reader, "load_slice_pnl", lambda *args: pytest.fail("the slice's P&L is passed in, never replayed again"))
-    monkeypatch.setattr(account_reader, "fetch_benchmark_closes", lambda source, first_day, today: {date(2026, 10, 12): 100.0})
+    monkeypatch.setattr(account_reader, "fetch_benchmark_closes", lambda source, data, first_day, today: {date(2026, 10, 12): 100.0})
 
     bases = account_reader.load_strategy_return_bases("alpha", "paper", env_dir, date(2026, 10, 12), date(2026, 10, 13), SLICE_PNL)
 

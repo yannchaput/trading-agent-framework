@@ -202,8 +202,8 @@ def fetch_activities(client: AccountTradingClient) -> tuple[list[Fill], list[Fee
         params = {**params, "page_token": page[-1]["id"]}
 
 
-def fetch_daily_closes(client: AccountDataClient, symbols: Sequence[str], first_day: date, today: date) -> dict[str, dict[date, float]]:
-    """Raw (unadjusted, like the fills) IEX daily closes from `first_day` up to, not including, today."""
+def fetch_daily_closes(client: AccountDataClient, symbols: Sequence[str], first_day: date, today: date, adjustment: Adjustment = Adjustment.RAW) -> dict[str, dict[date, float]]:
+    """IEX daily closes from `first_day` up to, not including, today; raw by default (unadjusted, like the fills)."""
     if not symbols or first_day >= today:
         return {}
     request = StockBarsRequest(
@@ -212,7 +212,7 @@ def fetch_daily_closes(client: AccountDataClient, symbols: Sequence[str], first_
         start=datetime.combine(first_day, time.min, MARKET_TZ),
         end=datetime.combine(today, time.min, MARKET_TZ),
         feed=DataFeed.IEX,
-        adjustment=Adjustment.RAW,
+        adjustment=adjustment,
     )
     barset = client.get_stock_bars(request)
     return {symbol: {market_day(bar.timestamp): bar.close for bar in bars} for symbol, bars in barset.data.items() if bars}
@@ -228,16 +228,18 @@ def fetch_latest_prices(client: AccountDataClient, symbols: Sequence[str]) -> di
     return {asset.symbol: float(price) for asset, price in prices.items() if price is not None}
 
 
-def fetch_benchmark_closes(source: BenchmarkBars, first_day: date, today: date) -> dict[date, float]:
+def fetch_benchmark_closes(source: BenchmarkBars, data: AccountDataClient, first_day: date, today: date) -> dict[date, float]:
     """The benchmark's closes from a week before `first_day` to today, whose bar is still forming (its close is the latest price).
 
-    Yahoo's, like the backtests': consolidated, official closes, split- and dividend-adjusted.
+    Yahoo's, like the backtests': consolidated, official closes, split- and dividend-adjusted. Yahoo sometimes lacks a
+    whole session: that day takes Alpaca's close, adjusted the same way.
     """
+    start = first_day - timedelta(days=_BASE_DAYS)
+    closes = fetch_daily_closes(data, [BENCHMARK_SYMBOL], start, today, Adjustment.ALL).get(BENCHMARK_SYMBOL, {})
     bars = source.bars([BENCHMARK_SYMBOL], today).get(BENCHMARK_SYMBOL)
-    if bars is None:
-        return {}
-    closes = {market_day(cast(datetime, stamp)): float(cast(float, close)) for stamp, close in bars.df["close"].items()}
-    return {day: close for day, close in closes.items() if day >= first_day - timedelta(days=_BASE_DAYS)}
+    if bars is not None:
+        closes |= {market_day(cast(datetime, stamp)): float(cast(float, close)) for stamp, close in bars.df["close"].items()}
+    return {day: close for day, close in closes.items() if day >= start}
 
 
 def fetch_equity_closes(client: AccountTradingClient, first_day: date, today: date) -> dict[date, float]:
@@ -292,9 +294,9 @@ def _replay(activities: tuple[list[Fill], list[Fee], list[Dividend]], positions:
     return daily_account_pnl(fills, fees, closes, positions, today, dividends)
 
 
-def load_return_bases(trading: AccountTradingClient, benchmark: BenchmarkBars, first_day: date, today: date) -> ReturnBases:
+def load_return_bases(trading: AccountTradingClient, benchmark: BenchmarkBars, data: AccountDataClient, first_day: date, today: date) -> ReturnBases:
     """What the daily % are measured against: the account's equity at each close and the benchmark's closes, both from a week before `first_day` (the first fill's day)."""
-    return ReturnBases(equity=fetch_equity_closes(trading, first_day, today), benchmark=fetch_benchmark_closes(benchmark, first_day, today))
+    return ReturnBases(equity=fetch_equity_closes(trading, first_day, today), benchmark=fetch_benchmark_closes(benchmark, data, first_day, today))
 
 
 def load_strategy_pnl(strategy: str, mode: str, env_dir: Path, today: date) -> AccountPnl:
@@ -326,16 +328,17 @@ def load_strategy_return_bases(strategy: str, mode: str, env_dir: Path, first_da
     """
     # One Yahoo bar per session: enough of them to reach back a week before the first day.
     benchmark = YahooDailyBars(history=max(HISTORY_BARS, (today - first_day).days + _BASE_DAYS))
+    data = cast(AccountDataClient, build_stock_data_client(load_data_credentials(strategy, mode, env_dir)))
     budgets = _janus_budgets(mode, env_dir)
     if strategy in budgets:  # a Janus slice: its own equity, the budget plus its P&L
         equity = janus_reader.slice_equity_closes(budgets[strategy], pnl)
-        return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, first_day, today))
+        return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, data, first_day, today))
     values = _strategy_env(strategy, mode, env_dir)
     if BrokerSettings.from_env(values).kind == BrokerKind.TASTYTRADE:
         settings = _tastytrade_settings(values)
         with closing(TastytradeSession(settings)) as session:
             equity = tastytrade_reader.fetch_equity_snapshots(session, settings.account_number, first_day - timedelta(days=_BASE_DAYS), today)
-        return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, first_day, today))
+        return ReturnBases(equity=equity, benchmark=fetch_benchmark_closes(benchmark, data, first_day, today))
     trading_creds, _ = load_account_credentials(strategy, mode, env_dir)
     trading = cast(AccountTradingClient, build_trading_client(trading_creds))
-    return load_return_bases(trading, benchmark, first_day, today)
+    return load_return_bases(trading, benchmark, data, first_day, today)
