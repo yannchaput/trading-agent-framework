@@ -1,6 +1,6 @@
 [project]
 name = "trading-agent-framework"
-version = "0.3.0"
+version = "0.4.0"
 description = "A trading agent harness managing: \n* runtime, \n* the broker layer, \n* the agent layer, \n* memory, \n* tools, \n* the backtesting engine, \n* a library of trading strategies."
 readme = "README.md"
 authors = [
@@ -110,7 +110,7 @@ exclude_lines = [
 ]
 
 [tool.bumpversion]
-current_version = "0.3.0"
+current_version = "0.4.0"
 commit = false   # Set to true to auto-commit changes
 tag = false      # Set to true to auto-create a Git tag
 
