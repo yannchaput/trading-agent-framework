@@ -283,6 +283,13 @@ def parse_ended(response: object) -> list[EndedSymbol]:
     return result
 
 
+def parse_renumbered(response: object) -> list[tuple[str, date]]:
+    """The stocks of a corporate-actions response whose security number (CUSIP) changed under the same ticker, and Alpaca's processing date."""
+    data = cast(Mapping[str, Sequence[object]], _field(response, "data") or {})
+    rows = [row for row in data.get("name_changes", []) if _field(row, "old_symbol") == _field(row, "new_symbol")]
+    return [(from_alpaca_symbol(str(_field(row, "old_symbol"))), cast(date, _field(row, "process_date"))) for row in rows]
+
+
 def _bars_frame(rows: Sequence[object]) -> pd.DataFrame:
     """The float64 boundary for bars (see `entities/bars.py`): indicators want native floats."""
     index = pd.to_datetime([_field(row, "timestamp") for row in rows], utc=True)  # pyright: ignore[reportArgumentType, reportCallIssue]

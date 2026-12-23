@@ -23,7 +23,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
-from trading_agent_strategies.common.all_stocks.listings import Candidate
+from trading_agent_strategies.common.all_stocks.listings import BEFORE_END, Candidate
 
 MAX_GAP = 90  # sessions without a trade: thin share classes such as BIO-B stay under it, tickers taken over do not
 RESTART_JUMP = 3.0  # after a halt, adjusted prices this many times higher are new shares: DBD's old ones ended worthless
@@ -95,6 +95,32 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
             done += len(assets)
             batch.console.print(f"  Downloaded {done}/{total}")
     return sorted(absent)
+
+
+def restore_older_bars(renumbered: Sequence[tuple[str, date]], start: date, end: date, *, cache_dir: Path, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> None:
+    """Download again the live stocks whose cached bars start where their security number changed.
+
+    Asked as of today, Alpaca sometimes has only the bars since the change (`TEVA`); asked as of a day before, all of them.
+    When another company took the ticker over (`INBX`), the earlier day gives that company's bars, which stop: they are not kept.
+
+    Args:
+        renumbered: Cached live stocks and the day of a change.
+        start: First day.
+        end: Last day.
+        cache_dir: Directory of the price files.
+        client: Alpaca market-data client.
+        sessions: Every market session of [start, end].
+    """
+    bars_dir = cache_dir / "bars"
+    index = batch._load_bars_index(bars_dir)
+    for ticker, day in renumbered:
+        cached = read_bars(cache_dir, ticker).index
+        if abs(cached[0].date() - day) > BEFORE_END:
+            continue
+        asset = Asset(ticker)
+        frame = _download([asset], start, end, day - BEFORE_END, client, sessions).get(asset)
+        if frame is not None and frame.index[0] < cached[0] and frame.index[-1] == cached[-1]:
+            batch._store_batch(bars_dir, index, {ticker: frame}, (start, end))
 
 
 def _is_final(cache_dir: Path, index: dict[str, tuple[date, date]], candidate: Candidate, start: date, days: Sequence[date]) -> bool:

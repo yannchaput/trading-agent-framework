@@ -36,6 +36,7 @@ Code is imported from `common/` directly; there are no re-export shims.
   - **A wider window downloads the live stocks again**: Alpaca adjusts prices back from the download day, so two downloads cannot be joined.
   - **The date decides which company a ticker is** (`BBBY`): lists and strategies see plain tickers, `owner_at` picks the company, and a later owner starts only after the earlier one's last bar, because Alpaca serves its bars from before it took the ticker.
   - **Alpaca joins every company that used a ticker in one series, whatever `asof` says**: `split_lives` cuts it after a very long gap, or after a halt that ends several times higher (new shares after a bankruptcy). Without the cut, a worthless holding "recovers" up to 600 times.
+  - **Asked as of today, Alpaca may only have a stock's bars since its security number (CUSIP) changed** (`TEVA` in 2026, same ticker): they are asked for again as of a day before. The longer series counts only if it ends on the same session, or it is another company's (`INBX`).
   - **A dead stock's file is final only after the same very long gap** (`MAX_GAP`): sooner, a halt could end and the resumed trading would be missed.
   - **`traded_close` is what was paid; `close` is adjusted back from the download**: after a reverse split a $5 stock reads $170.
   - **Only the ticker's shape tells a stock from a warrant, unit or preferred share** (`_STOCK_TICKER`): Yahoo calls all of them equity. A few preferred shares and notes ending in L stay in.

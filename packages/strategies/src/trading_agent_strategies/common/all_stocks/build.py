@@ -29,7 +29,7 @@ from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, de
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsNotFoundError, UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
-from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars, split_lives
+from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars, restore_older_bars, split_lives
 from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates
 from trading_agent_strategies.common.universe_history import ALPACA_SOURCE, UniverseHistory, _month_keys, monthly_lists
 from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS, LOOKBACK, MIN_DOLLAR_VOLUME, MIN_PRICE, TOP_N
@@ -218,7 +218,8 @@ def _build(
     bars_start, bars_end = max(first - timedelta(days=WARMUP_DAYS), FIRST_ALPACA_DAY), now - timedelta(days=1)  # today's bar is not final
     pool_date, live = batch._resolve_pool(cache_dir, now, pool)
     filers, without_ticker = _filers(edgar, first - timedelta(days=365), last, now)
-    ended = market_data.parse_ended(actions_client.get_corporate_actions(market_data.build_ended_request(bars_start, bars_end)))
+    actions = actions_client.get_corporate_actions(market_data.build_ended_request(bars_start, bars_end))
+    ended = market_data.parse_ended(actions)
     candidates = merge_candidates(live.symbols, edgar.tickers_by_cik(), filers, ended)
     batch.console.print(f"  {len(live.symbols)} stocks of today and {len(candidates) - len(live.symbols)} companies that may have disappeared")
     candidates += [Candidate(ticker, None, ticker, None) for ticker in spec.funds]
@@ -229,6 +230,9 @@ def _build(
     without_bars = set(ensure_bars(candidates, bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions))
     if fundless := sorted(without_bars & set(spec.funds)):
         raise UniverseHistoryError(f"Alpaca has no bars for {', '.join(fundless)}")
+    listed = {candidate.key for candidate in candidates if candidate.asof is None} - without_bars
+    renumbered = [(ticker, day) for ticker, day in market_data.parse_renumbered(actions) if ticker in listed]
+    restore_older_bars(renumbered, bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions)
     live_keys = set(live.symbols)
     live_without = sorted(without_bars & live_keys)
     dead_without = sorted(without_bars - live_keys)
