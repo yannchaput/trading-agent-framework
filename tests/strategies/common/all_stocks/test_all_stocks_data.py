@@ -185,3 +185,10 @@ def test_a_company_has_the_name_it_reported_under_that_day(source: AllStocksBack
 
 def test_without_sec_records_only_a_company_that_is_gone_has_a_name(source: AllStocksBacktestData) -> None:
     assert (source.company_name(BBBY, _close(date(2024, 1, 10))), source.company_name(BBBY, _close(date(2024, 2, 7)))) == ("Bed Bath", None)
+
+
+def test_a_gone_company_without_sec_id_has_no_name(source: AllStocksBacktestData) -> None:
+    """The universe only has its ticker as a name, and a listed company gets none: showing it would tell them apart."""
+    source._listings["BBBY"][1] = replace(source._listings["BBBY"][1], cik=None, name="BBBY")
+
+    assert source.company_name(BBBY, _close(date(2024, 1, 10))) is None

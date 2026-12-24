@@ -278,3 +278,19 @@ def test_paper_and_live_ask_yahoo_for_the_sector(monkeypatch: pytest.MonkeyPatch
     assert strategy.review is not None
 
     assert strategy.review._sector_of("A") == "Energy"
+
+
+@pytest.mark.parametrize(("mode", "expected"), [(TradingMode.BACKTESTING, "SQUARE, INC."), (TradingMode.PAPER, "BLOCK, INC.")])
+def test_only_a_backtest_asks_the_broker_for_the_name_of_the_day(mode: TradingMode, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar: Any = _Edgar()
+    edgar.ticker_to_cik = lambda symbol: "0001512673"
+    edgar.get_company_facts_payload = lambda cik, *, as_of: {"entityName": "BLOCK, INC."}
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: edgar)
+    strategy = _strategy(mode, universe=["XYZ"])
+    monkeypatch.setattr(strategy.broker, "company_name", lambda symbol: "SQUARE, INC.", raising=False)
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    strategy._agents = cast(AgentManager, _FakeAgents())
+    strategy.initialize()
+    assert strategy.review is not None
+
+    assert strategy.review._fundamentals_of("XYZ", et(2024, 2, 6))["company"] == expected

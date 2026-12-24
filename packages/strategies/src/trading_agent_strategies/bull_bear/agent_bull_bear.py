@@ -198,7 +198,7 @@ class BullBearStrategy(OrderLoggingStrategy):
             universe_on=self._universe_on,
             bars=self._daily_bars(),
             sector_of=self._sector_of or self._sector_source(sec_client),
-            fundamentals_of=self._fundamentals_of or SecFundamentals(sec_client, company_id=self.broker.company_id),
+            fundamentals_of=self._fundamentals_of or SecFundamentals(sec_client, company_id=self.broker.company_id, company_name=self.broker.company_name if self.is_backtesting else None),
             momentum=CONFIG,
         )
         news_state = "on" if self.settings.research_news else "off"

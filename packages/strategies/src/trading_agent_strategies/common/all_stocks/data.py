@@ -93,7 +93,7 @@ class AllStocksBacktestData(BacktestDataSource):
         if owner is None:
             return None
         name = self._records.name(owner.cik, market_day(at)) if self._records is not None else None
-        return name or (owner.name if owner.gone else None)
+        return name or (owner.name if owner.gone and owner.cik else None)  # without an id the universe only has the ticker
 
     def owner(self, asset: Asset, at: datetime) -> Listing | None:
         """The company that has the ticker at `at`; None when unknown."""
