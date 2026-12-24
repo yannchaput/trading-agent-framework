@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
 from tests.fakes import et
@@ -22,7 +23,8 @@ class _Source:
 
 def _broker(**kwargs: object) -> BacktestBroker:
     clock = BacktestClock(start=et(2026, 1, 5, 10), sessions=[])
-    return BacktestBroker("news", data_source=FakeBacktestDataSource(), clock=clock, sessions=[], budget=Decimal("10000"), **kwargs)
+    kwargs.setdefault("data_source", FakeBacktestDataSource())
+    return BacktestBroker("news", clock=clock, sessions=[], budget=Decimal("10000"), **kwargs)
 
 
 def test_an_injected_news_source_is_returned_as_is() -> None:
@@ -70,3 +72,19 @@ def test_missing_alpaca_credentials_surface_as_a_broker_error_after_the_cutoff(m
 
     with pytest.raises(BrokerError, match="no news source available"):
         provider.get_news(end=datetime(2026, 5, 4, tzinfo=UTC))
+
+
+def test_the_default_news_search_uses_the_name_the_data_source_gives_for_that_day(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A delisted company is not in the SEC's list of today: without its name of that day, its news is never found."""
+    day_file = tmp_path / "cache/gdelt/gkg_stockmarket/2018/2018-08-07.parquet"
+    day_file.parent.mkdir(parents=True)
+    pd.DataFrame([{"stamp": "20180807100000", "domain": "x.com", "url": "http://x.com/a", "title": "Abiomed beats estimates"}]).to_parquet(day_file)
+    monkeypatch.chdir(tmp_path)
+    source = FakeBacktestDataSource()
+    monkeypatch.setattr(source, "company_name", lambda asset, at: "ABIOMED INC" if (asset.symbol, at.year) == ("ABMD", 2018) else None)
+    provider = _broker(data_source=source).news_provider()
+    assert provider is not None
+
+    articles = provider.get_news(["ABMD"], end=datetime(2018, 8, 7, 16, tzinfo=UTC))
+
+    assert [article["headline"] for article in articles] == ["Abiomed beats estimates"]

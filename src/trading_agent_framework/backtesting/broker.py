@@ -259,12 +259,21 @@ class BacktestBroker(Broker):
             from trading_agent_framework.brokers.alpaca.news import lazy_news_provider
             from trading_agent_framework.config.env import AlpacaCredentials
 
-            self._news_source = CutoffNewsProvider(GdeltNewsProvider(), lazy_news_provider(AlpacaCredentials.for_news))
+            gdelt = GdeltNewsProvider(company_name=lambda symbol, at: self._data_source.company_name(Asset(symbol), at))
+            self._news_source = CutoffNewsProvider(gdelt, lazy_news_provider(AlpacaCredentials.for_news))
         return self._news_source
 
     def company_id(self, symbol: str) -> str | None:
         """SEC company id of the owner of a ticker at the simulated time; None when the data source does not know it."""
         return self._data_source.company_id(Asset(symbol.strip().upper()), self.clock.now())
+
+    def company_name(self, symbol: str) -> str | None:
+        """Name of the owner of a ticker at the simulated time; None when the data source does not know it."""
+        return self._data_source.company_name(Asset(symbol.strip().upper()), self.clock.now())
+
+    def ticker(self, symbol: str) -> str:
+        """The ticker the stock traded under at the simulated time."""
+        return self._data_source.ticker(Asset(symbol.strip().upper()), self.clock.now())
 
     @_tripwire(write=False)
     def get_account(self) -> AccountBalances:

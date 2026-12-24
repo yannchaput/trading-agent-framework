@@ -149,6 +149,7 @@ def _harness(
     fundamentals_of: Callable[[str, datetime], Mapping[str, Any]] | None = None,
     universe_on: Callable[[date], Sequence[str]] | None = None,
     mode: TradingMode = TradingMode.PAPER,
+    ticker_of: Callable[[str], str] = lambda symbol: symbol,
 ) -> Harness:
     """Tuesday 2026-10-06 12:00, portfolio value 10,000; every stock costs 50, SHV 100; `held` maps a symbol to shares."""
     params = params or BullBearParams()
@@ -182,6 +183,8 @@ def _harness(
         sector_of=lambda symbol: "Technology",
         fundamentals_of=fundamentals_of or (lambda symbol, as_of: {}),
         momentum=CONFIG,
+        ticker_of=ticker_of,
+        symbol_of={},
     )
     return Harness(review, broker, bars, agents, rebalancer, store, log_path)
 
@@ -1498,3 +1501,28 @@ def test_the_orders_are_placed_on_the_calling_thread(tmp_path: Path, monkeypatch
     monkeypatch.setattr(h.rebalancer, "rebalance", spy)
     assert h.run().completed
     assert threads == [threading.get_ident()]
+
+
+def test_the_agents_see_the_tickers_of_the_time_and_everything_else_keeps_todays(tmp_path: Path) -> None:
+    earlier = {"verdict": "in", "reason": "bull wins", "date": "2026-09-29", "strength": "standard"}
+    h = _harness(tmp_path, ticker_of=lambda symbol: {"S00": "OLD0"}.get(symbol, symbol), state=BullBearState(verdicts={"S00": earlier}))
+
+    assert h.run().completed
+
+    seen = json.dumps([[call["task"], call["context"]] for agent in h.agents.values() for call in agent.calls], default=str)
+    assert "OLD0" in seen and "S00" not in seen
+    assert h.agents["judge"].calls[0]["context"]["stocks"][0]["previous_verdict"] == earlier
+    assert h.orders[0][:2] == ("S00", "buy")
+    assert "S00" in h.store.load().verdicts and "OLD0" not in h.store.load().verdicts
+    (line,) = h.log_lines()
+    assert line["book"][0] == line["verdicts"][0]["symbol"] == line["bull"][0]["symbol"] == line["bear"][0]["symbol"] == "S00"
+
+
+def test_an_old_ticker_another_candidate_has_is_not_shown(tmp_path: Path) -> None:
+    """Two stocks under one name could not be told apart in the answers."""
+    h = _harness(tmp_path, ticker_of=lambda symbol: {"S00": "S01", "S02": "OLD", "S03": "OLD"}.get(symbol, symbol))
+
+    assert h.run().completed
+
+    shown = [call["context"]["fact_sheet"]["symbol"] for call in h.agents["researcher"].calls]
+    assert shown[:4] == ["S00", "S01", "OLD", "S03"]

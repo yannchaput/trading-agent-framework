@@ -156,15 +156,17 @@ def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mappin
 class SecFundamentals:
     """Reads one stock's latest SEC figures as of a time; a failure becomes `fundamentals_unavailable`, never an exception."""
 
-    def __init__(self, client: _SecClient, *, company_id: Callable[[str], str | None] = lambda symbol: None) -> None:
+    def __init__(self, client: _SecClient, *, company_id: Callable[[str], str | None] = lambda symbol: None, company_name: Callable[[str], str | None] | None = None) -> None:
         """Create the fundamentals reader over an SEC client.
 
         Args:
             client: SEC client.
             company_id: The SEC company id of a ticker, asked first (`Broker.company_id`).
+            company_name: The company's name on the simulated day, for a backtest; SEC's current name when omitted.
         """
         self._client = client
         self._company_id = company_id
+        self._company_name = company_name
 
     def __call__(self, symbol: str, as_of: datetime) -> dict[str, Any]:
         """Fundamentals for `symbol` as known at `as_of`; an error payload when the data is unavailable."""
@@ -178,5 +180,5 @@ class SecFundamentals:
         income = sec.income_statement(payload, as_of=as_of)
         balance = sec.balance_sheet(payload, as_of=as_of)
         fields = fundamentals_fields(income, balance, stale=sec.is_stale_statement(income, as_of=as_of))
-        name = payload.get("entityName")
+        name = self._company_name(symbol) if self._company_name is not None else payload.get("entityName")  # SEC's is today's: it would tell a later rename
         return {"company": name, **fields} if name else fields

@@ -211,6 +211,15 @@ def test_the_company_name_is_read_from_the_filing_payload():
     assert SecFundamentals(_FakeClient(payload))("UI", _AS_OF)["company"] == "UBIQUITI INC."
 
 
+def test_a_backtest_shows_the_name_of_that_day_and_never_todays():
+    """SEC's payload carries today's name, which tells a later rename ("Block, Inc." for Square in 2018)."""
+    client = _FakeClient({"entityName": "BLOCK, INC."})
+    names = {"XYZ": "SQUARE, INC."}
+
+    assert SecFundamentals(client, company_name=names.get)("XYZ", _AS_OF)["company"] == "SQUARE, INC."
+    assert "company" not in SecFundamentals(client, company_name=names.get)("AAA", _AS_OF)  # unknown that day: no name
+
+
 def test_a_stock_with_no_figures_still_shows_its_company():
     assert SecFundamentals(_FakeClient({"entityName": "EMBRAER S.A."}))("EMBJ", _AS_OF) == {"company": "EMBRAER S.A.", "fundamentals_unavailable": "no SEC figures"}
 

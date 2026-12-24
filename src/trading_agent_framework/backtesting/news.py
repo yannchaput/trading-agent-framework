@@ -31,7 +31,8 @@ _ID_TOKEN = re.compile(r"\d{5,}")  # article ids and dates inside a URL slug
 _FILE_EXTENSION = re.compile(r"\.(html?|php|aspx?)$", re.I)
 # Broad ETFs have no company name: the market words their news uses instead.
 ALIASES = {"SPY": "S&P 500", "VOO": "S&P 500", "IVV": "S&P 500", "QQQ": "Nasdaq", "DIA": "Dow"}
-_LEGAL_SUFFIX = re.compile(r"[,\s]+(inc|corp|corporation|co|company|ltd|plc|p\.l\.c|holdings|group|class [abc]|n\.v|s\.a|/de/)\.?$", re.I)
+# A legal form, with or without the state SEC adds after it ("CO /DE/", "INC /DE", "CORP \\PA\\").
+_LEGAL_SUFFIX = re.compile(r"[,\s]+(inc|corp|corporation|co|company|ltd|plc|p\.l\.c|holdings|group|class [abc]|n\.?v|s\.?a|l\.?p|/de/)\.?(\W+[a-z]{2}\W?)?$", re.I)
 _MIN_NAME_LENGTH = 4  # shorter names ("BP") hit unrelated words: those match by ticker tag only
 # A title about the US market as a whole (no symbols asked): market words, and not a single-company item
 # (a `(NASDAQ:XYZ)` tag). The filter of the news-sentiment study, `scripts/news/early_regime_spike.py`.
@@ -130,7 +131,8 @@ class GdeltNewsProvider:
             then = self._company_name(ticker, at) if self._company_name else None
             name = ALIASES.get(ticker) or (short_name(then) if then else self._names.get(ticker))
             if name:
-                parts.append(rf"(?i:\b{re.escape(name)}\b)")
+                words = r"\W*".join(re.escape(word) for word in re.findall(r"\w+", name))  # titles read from a URL have lost the punctuation
+                parts.append(rf"(?i:\b{words}\b)")
             patterns[ticker] = re.compile("|".join(parts))
         return patterns
 

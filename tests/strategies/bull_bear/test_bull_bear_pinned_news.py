@@ -96,3 +96,16 @@ def test_a_rewritten_search_says_so_in_instructions_and_leaves_the_facts_alone()
 
     assert result == {"instructions": {"symbols_searched": "GGAL", "source": "Titles only"}, "facts": {"count": 1, "articles": [{"id": "a"}]}}
     assert original == {"instructions": {"source": "Titles only"}, "facts": {"count": 1, "articles": [{"id": "a"}]}}  # the tool's own answer is not mutated
+
+
+def test_a_ticker_of_the_time_is_searched_under_todays_and_answered_under_its_own() -> None:
+    """The researcher of 2018 knows Square as SQ: XYZ, its ticker of today, must reach the source and never the agent."""
+    _search_news.result = {"facts": {"count": 1, "articles": [{"headline": "Square grows", "symbols": ["XYZ", "AMD"]}]}}  # type: ignore[attr-defined]
+    search = pin_search_news(_search_news, stock=lambda: "SQ", symbol_of={"SQ": "XYZ", "AMD": "AMD"})
+
+    asked, pinned = search(symbols="AMD, SQ"), search(symbols="Square")
+
+    assert _searched() == ["AMD,XYZ", "XYZ"]
+    assert asked["facts"]["articles"][0]["symbols"] == pinned["facts"]["articles"][0]["symbols"] == ["SQ", "AMD"]
+    assert "instructions" not in asked and pinned["instructions"]["symbols_searched"] == "SQ"
+    assert _search_news.result["facts"]["articles"][0]["symbols"] == ["XYZ", "AMD"]  # type: ignore[attr-defined]  # a reused result is not changed

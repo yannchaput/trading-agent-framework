@@ -216,3 +216,20 @@ def test_the_broker_knows_the_company_of_a_ticker_at_the_simulated_time(monkeypa
     broker = _broker(source, _Endings(BANKRUPTCY))
 
     assert broker.company_id("BIG") == f"BIG {SESSIONS[0].close:%Y-%m-%d}"
+
+
+def test_the_broker_knows_the_name_of_a_company_at_the_simulated_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _fake_source([0])
+    monkeypatch.setattr(source, "company_name", lambda asset, at: f"{asset.symbol} {at:%Y-%m-%d}")
+    broker = _broker(source, _Endings(BANKRUPTCY))
+
+    assert broker.company_name("big ") == f"BIG {SESSIONS[0].close:%Y-%m-%d}"
+
+
+def test_the_broker_knows_the_ticker_of_a_stock_at_the_simulated_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _fake_source([0])
+    broker = _broker(source, _Endings(BANKRUPTCY))
+    assert broker.ticker("big ") == "BIG"  # a source that knows no older ticker
+
+    monkeypatch.setattr(source, "ticker", lambda asset, at: f"{asset.symbol} {at:%Y-%m-%d}")
+    assert broker.ticker("BIG") == f"BIG {SESSIONS[0].close:%Y-%m-%d}"

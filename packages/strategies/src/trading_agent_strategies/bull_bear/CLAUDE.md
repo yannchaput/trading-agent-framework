@@ -20,4 +20,5 @@
 
 - **Backtests use the point-in-time universe** (`cross_momentum/CLAUDE.md`): a holding that fell out of that month's list is unranked and force-sold. Paper/live keep the universe file.
 - **Fails fast in every mode without a news source** (unless `research_news` is off): `initialize` turns any `ConfigurationError` into `FatalStrategyError`, because a backtest builds its Alpaca provider lazily and every note would otherwise be research-free. A misconfiguration surfacing DURING a review costs only that stock's note (`AgentHandle.run` wraps it as `AgentError`).
-- **The fact sheet's sector is yfinance's today, even in a backtest**: a known look-ahead on a label.
+- **The fact sheet's sector is today's, even in a backtest**: a known look-ahead on a label. The `company` name is the one of that day, and is left out when unknown: SEC's current one would tell a later rename.
+- **The agents see a stock under the ticker of that day (`SQ`), everything else uses the universe's (`XYZ`)**: prices, orders, state and `reviews.jsonl`. The review translates at its edge (`symbol_of`), and so must any new tool that takes or returns a ticker. A renamed stock is not left out as in Diamonds: that would drop META and RTX for years.

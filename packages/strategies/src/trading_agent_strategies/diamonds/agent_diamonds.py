@@ -21,15 +21,16 @@ from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.memory.tools import memory_tools
 from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FatalStrategyError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, all_stocks_parameters, ensure_all_stocks
+from trading_agent_strategies.common.all_stocks.sec_records import past_records
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import in_flight_quantities
 from trading_agent_strategies.common.run_log import RunLog
-from trading_agent_strategies.common.sector_provider import SectorProvider
+from trading_agent_strategies.common.sector_provider import SectorProvider, Sectors
 from trading_agent_strategies.common.sessions import completed_bars, parse_rebalance_time
 from trading_agent_strategies.common.universe_history import market_day
-from trading_agent_strategies.diamonds.companies import Companies, ListedCompanies, PastCompanies, Sectors
+from trading_agent_strategies.diamonds.companies import Companies, ListedCompanies, PastCompanies
 from trading_agent_strategies.diamonds.desk import OrderDesk
 from trading_agent_strategies.diamonds.handoff import SUBMIT_RESEARCH, Research, ResearchRecorder, research_tool
 from trading_agent_strategies.diamonds.milestones import Holding, book_store, in_cooldown, overdue, sessions_between
@@ -410,18 +411,12 @@ class DiamondsStrategy(OrderLoggingStrategy):
 
         The universe is ensured over the window first, so a failure (`UniverseHistoryError`) stops the run before it starts.
         """
-        from trading_agent_framework.backtesting.news import CutoffNewsProvider, GdeltNewsProvider
-        from trading_agent_framework.brokers.alpaca.news import lazy_news_provider
-        from trading_agent_framework.config import AlpacaCredentials
         from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
         stocks = ensure_all_stocks(market_day(start), market_day(end))
         self.parameters["universe"] = all_stocks_parameters(stocks)
-        data = AllStocksBacktestData(start, end, stocks=stocks)
-        self._companies = companies = PastCompanies(stocks.history, data, default_client(self.project_root), market_day(start), market_day(end))
-        defaults: dict[str, Any] = {
-            "data_source": data,
-            "news_source": CutoffNewsProvider(GdeltNewsProvider(company_name=companies.name), lazy_news_provider(AlpacaCredentials.for_news)),
-        }
-        return super().run_backtesting(**{**defaults, **overrides})
+        records = past_records(default_client(self.project_root), market_day(start), market_day(end), stocks)
+        data = AllStocksBacktestData(start, end, stocks=stocks, records=records)
+        self._companies = PastCompanies(stocks.history, data, records)
+        return super().run_backtesting(**{"data_source": data, **overrides})

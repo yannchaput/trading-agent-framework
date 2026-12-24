@@ -22,12 +22,16 @@ from tests.strategies.common.all_stocks.all_stocks_helpers import cached_univers
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
+from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError, UniverseHistoryError
 from trading_agent_strategies.bull_bear import agent_bull_bear
 from trading_agent_strategies.bull_bear.agent_bull_bear import BullBearStrategy
+from trading_agent_strategies.common.all_stocks import sec_records
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
+from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.universe_history import UniverseHistory
 
 
@@ -114,6 +118,20 @@ def test_paper_and_live_still_refuse_to_run_without_a_universe(mode: TradingMode
 # --- run_backtesting --------------------------------------------------------------------------------------------
 
 
+class _Edgar:
+    """B reported as Abiomed in 2024; only A is still listed, and C's ticker belongs to another company today."""
+
+    def get_filers_table(self, year: int, quarter: int) -> str:
+        row = "2\tABIOMED INC\t3841\t10-Q\t20240208\tb-20231231_htm.xml" if (year, quarter) == (2024, 1) else ""
+        return f"cik\tname\tsic\tform\tfiled\tinstance\n{row}".rstrip()
+
+    def tickers_by_cik(self) -> dict[str, set[str]]:
+        return {"0000000001": {"A"}, "0000000009": {"C"}}
+
+    def get_submissions_payload(self, cik: str, *, as_of: datetime) -> dict[str, Any]:
+        return {"sic": "3841"}
+
+
 class Recorder:
     """Stands in for `ensure_universe_history` and for `Strategy.run_backtesting`."""
 
@@ -137,7 +155,9 @@ class Recorder:
 def _recorder(monkeypatch: pytest.MonkeyPatch, error: Exception | None = None) -> Recorder:
     recorder = Recorder(error)
     monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", recorder.ensure)
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: _Edgar())
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: recorder.run(self, **kwargs))
+    monkeypatch.setattr(sec_records, "read_renames", lambda *args: {})
     return recorder
 
 
@@ -218,3 +238,83 @@ def test_a_failing_history_stops_the_bull_bear_backtest(monkeypatch: pytest.Monk
         _runnable().run_backtesting()
 
     assert recorder.runs == []
+
+
+# --- what the agents are told about a company that is gone ------------------------------------------------------
+
+
+def test_a_backtest_searches_the_news_of_a_gone_company_under_its_name_of_that_day(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    recorder = _recorder(monkeypatch)
+    gone = Listing("B@2024-03-20", "B@2024-03-20", "B", "0000000002", "B CORP", date(2023, 1, 2), date(2024, 3, 20))
+    recorder.built = replace(recorder.built, listings=[gone])
+    _runnable().run_backtesting()
+
+    source = recorder.runs[0]["data_source"](et(2024, 2, 5), et(2024, 3, 29), inner=FakeBacktestDataSource())
+
+    assert source.company_name(Asset("B"), et(2024, 3, 12)) == "ABIOMED INC"  # its 10-Q of 2024-02-08
+
+
+def test_the_sector_does_not_tell_which_companies_will_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: _Edgar())
+    monkeypatch.setattr(SectorProvider, "get_sector", lambda self, symbol: {"A": "Energy", "C": "Utilities"}.get(symbol, "UNKNOWN"))
+    owners = {"A": "0000000001", "B": "0000000002", "C": "0000000003"}
+    strategy = _strategy(TradingMode.BACKTESTING)
+    monkeypatch.setattr(strategy.broker, "company_id", owners.get)
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    strategy._agents = cast(AgentManager, _FakeAgents())
+    strategy.initialize()
+    assert strategy.review is not None
+    sector_of = strategy.review._sector_of
+
+    assert sector_of("A") == "Energy"  # still listed: Yahoo's
+    assert sector_of("B") == "Healthcare"  # gone: its SEC industry code, never "UNKNOWN"
+    assert sector_of("C") == "Healthcare"  # another company has the ticker today: not that one's sector
+
+
+def test_paper_and_live_ask_yahoo_for_the_sector(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SectorProvider, "get_sector", lambda self, symbol: "Energy")
+    strategy = _strategy(TradingMode.PAPER, universe=["A"])
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    strategy._agents = cast(AgentManager, _FakeAgents())
+    strategy.initialize()
+    assert strategy.review is not None
+
+    assert strategy.review._sector_of("A") == "Energy"
+
+
+@pytest.mark.parametrize(("mode", "expected"), [(TradingMode.BACKTESTING, "SQUARE, INC."), (TradingMode.PAPER, "BLOCK, INC.")])
+def test_only_a_backtest_asks_the_broker_for_the_name_of_the_day(mode: TradingMode, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar: Any = _Edgar()
+    edgar.ticker_to_cik = lambda symbol: "0001512673"
+    edgar.get_company_facts_payload = lambda cik, *, as_of: {"entityName": "BLOCK, INC."}
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: edgar)
+    strategy = _strategy(mode, universe=["XYZ"])
+    monkeypatch.setattr(strategy.broker, "company_name", lambda symbol: "SQUARE, INC.", raising=False)
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    strategy._agents = cast(AgentManager, _FakeAgents())
+    strategy.initialize()
+    assert strategy.review is not None
+
+    assert strategy.review._fundamentals_of("XYZ", et(2024, 2, 6))["company"] == expected
+
+
+def test_the_researchers_statements_are_read_under_the_ticker_of_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar: Any = _Edgar()
+    edgar.ticker_to_cik = lambda symbol: f"today's {symbol}"
+    asked: list[str] = []
+    edgar.get_company_facts_payload = lambda cik, *, as_of: asked.append(cik) or {}
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: edgar)
+    strategy = _strategy(TradingMode.BACKTESTING)
+    monkeypatch.setattr(strategy.broker, "company_id", lambda symbol: {"XYZ": "square"}.get(symbol), raising=False)
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    agents = _FakeAgents()
+    strategy._agents = cast(AgentManager, agents)
+    strategy.initialize()
+    assert strategy.review is not None
+    strategy.review._symbol_of["SQ"] = "XYZ"
+    researcher = next(created for created in agents.created if created["name"] == "researcher")
+    statement = next(tool for tool in researcher["tools"] if tool.__name__ == "get_income_statement")
+
+    assert statement("SQ")["symbol"] == "SQ"
+    statement("AMD")
+    assert asked == ["square", "today's AMD"]

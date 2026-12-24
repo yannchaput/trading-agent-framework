@@ -21,6 +21,7 @@ from trading_agent_framework.brokers.alpaca.market_data import (
     calendar_lookback_start,
     chunk_assets,
     parse_ended,
+    parse_renames,
     parse_renumbered,
     parse_timestep,
     sessions_needed,
@@ -260,3 +261,13 @@ def test_parse_renumbered_keeps_only_changes_under_the_same_ticker() -> None:
 
 def test_parse_renumbered_without_any_action_is_empty() -> None:
     assert parse_renumbered(CorporateActionsSet({})) == []
+
+
+def test_parse_renames_keeps_only_changes_of_ticker() -> None:
+    client = FakeCorporateActionsClient()
+    client.add_rename("FB", "META", date(2022, 6, 9))
+    client.add_rename("BRK.B", "BRK.B", date(2024, 9, 10))
+    response = client.get_corporate_actions(build_ended_request(date(2022, 1, 1), date(2024, 12, 31)))
+
+    assert parse_renames(response) == [("FB", "META", date(2022, 6, 9))]
+    assert parse_renames(CorporateActionsSet({})) == []

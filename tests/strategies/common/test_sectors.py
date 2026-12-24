@@ -8,8 +8,7 @@ import pytest
 from tests.fakes import et
 
 from trading_agent_framework.utils.errors import FundamentalsError
-from trading_agent_strategies.common.sector_provider import SectorProvider, sector_of_industry
-from trading_agent_strategies.diamonds.companies import Sectors
+from trading_agent_strategies.common.sector_provider import SectorProvider, Sectors, sector_of_industry
 
 NOW = et(2025, 5, 8, 11)
 

@@ -101,6 +101,14 @@ class Broker(ABC):
         """SEC company id (CIK) of the owner of a ticker now; None to look it up in the SEC's list of today, which is right in live."""
         return None
 
+    def company_name(self, symbol: str) -> str | None:
+        """Name of the owner of a ticker now; None to use today's, which is right in live."""
+        return None
+
+    def ticker(self, symbol: str) -> str:
+        """The ticker to show an agent for a stock: a backtest gives the one of the time, a later one would tell the future."""
+        return symbol
+
     @abstractmethod
     def _conform_order(self, order: Order) -> Order:
         """Adjust `order` to what the venue accepts (rounding, fractional rules) before it is sent."""
