@@ -56,7 +56,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: None)
-        monkeypatch.setattr(agent_bull_bear, "SecRecords", lambda *args: None)  # no SEC table is read
+        monkeypatch.setattr(agent_bull_bear, "past_records", lambda *args: None)  # no SEC table is read
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),
         "bull_bear": lambda: BullBearStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, bars_source=object(), sector_of=lambda s: "Tech", fundamentals_of=lambda s, d: {}),

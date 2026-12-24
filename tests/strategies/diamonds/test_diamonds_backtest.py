@@ -22,6 +22,7 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.errors import FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks import data as all_stocks_data
+from trading_agent_strategies.common.all_stocks import sec_records
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.listings import Listing
@@ -98,6 +99,7 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
     monkeypatch.setattr(agent_diamonds, "ensure_all_stocks", lambda start, end: stocks)
     monkeypatch.setattr(all_stocks_data, "AllStocksBacktestData", source)
     monkeypatch.setattr(agent_diamonds, "default_client", lambda root: _Edgar())
+    monkeypatch.setattr(sec_records, "read_renames", lambda *args: {})
     monkeypatch.setattr(EndingLookup, "__call__", lambda *_: BANKRUPTCY)
     monkeypatch.setattr(SectorProvider, "get_sector", lambda self, symbol: "Technology" if symbol == "ACME" else "UNKNOWN")
     agents, pools = _Agents(), []
@@ -150,7 +152,7 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
 
     frames = decision.load_frames(stocks, DAYS[-1])
     decision.report(
-        result.run_dir, stocks, frames, lambda key: 0.0, {}, date(2025, 1, 31), SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1])
+        result.run_dir, stocks, frames, lambda key: 0.0, {}, date(2025, 1, 31), SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1], {}, stocks.listings)
     )  # it stops when its replay differs from the backtest
     printed = capsys.readouterr().out
     assert "How holdings ended: {'delisted': 1}" in printed
@@ -160,7 +162,7 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
 
 def test_a_company_is_named_as_it_was_that_day(stocks: AllStocks, source: Callable[..., AllStocksBacktestData]) -> None:
     sessions = {day: session.close for day, session in zip(DAYS, market_sessions(DAYS), strict=True)}
-    records = SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1])
+    records = SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1], {}, stocks.listings)
     companies = PastCompanies(stocks.history, source(sessions[WINDOW[0]], sessions[WINDOW[-1]], stocks=stocks, records=records), records)
 
     assert companies.name("ACME", sessions[date(2025, 2, 3)]) == "ACME ROCKETS INC"  # filed that day: known the next
@@ -199,7 +201,7 @@ def _filings(*rows: tuple[int, str, str]) -> Any:
 )
 def test_a_ticker_taken_later_is_not_shown(rows: list[tuple[int, str, str]], known: bool) -> None:
     """DFDV was JNVR until 2025: its ticker beside its old name tells what it will become."""
-    records = SecRecords(_filings(*rows), date(2025, 1, 2), date(2025, 2, 14))
+    records = SecRecords(_filings(*rows), date(2025, 1, 2), date(2025, 2, 14), {}, [])
 
     assert records.identified("0000000001", "DFDV", date(2025, 2, 3)) is known
     assert not records.identified(None, "DFDV", date(2025, 2, 3))

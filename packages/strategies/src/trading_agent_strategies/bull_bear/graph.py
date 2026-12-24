@@ -130,6 +130,8 @@ class BullBearReview:
         sector_of: Callable[[str], str],
         fundamentals_of: Callable[[str, datetime], Mapping[str, Any]],
         momentum: Mapping[str, Any],
+        ticker_of: Callable[[str], str],
+        symbol_of: dict[str, str],
     ) -> None:
         """Wire the review to the strategy, parameters, agents, handoff recorder, state, log and data sources, and compile the graph."""
         self._strategy = strategy
@@ -142,6 +144,8 @@ class BullBearReview:
         self._universe_on = universe_on  # the stocks to rank on a market date: a constant list in paper/live, the month's list in a backtest
         self._bars = bars
         self._sector_of = sector_of
+        self._ticker_of = ticker_of  # the ticker the agents see for a symbol: the one of the time in a backtest
+        self._symbol_of = symbol_of  # the way back, in rank order: refilled by every review, and read by the researcher's tools
         self._fundamentals_of = fundamentals_of  # (symbol, the strategy clock's now) -> the SEC fields of the fact sheet
         self._momentum = momentum  # cross_momentum's CONFIG: the score weights, the skip and the filters
         # max_volatility gates new entries only: holdings are scored with a copy that lifts it (CONFIG itself is never changed)
@@ -258,7 +262,15 @@ class BullBearReview:
     def _fact_sheets_node(self, state: ReviewState) -> dict[str, Any]:
         """One fact sheet per candidate, its SEC fields read as of the strategy clock."""
         as_of = self._strategy.clock.now()
-        sheets = {stock.symbol: fact_sheet_row(stock, sector=self._sector_of(stock.symbol), fundamentals=self._fundamentals(stock.symbol, as_of)) for stock in state["debate"].stocks}
+        self._symbol_of.clear()
+        sheets: dict[str, dict[str, Any]] = {}
+        for stock in state["debate"].stocks:
+            symbol = stock.symbol
+            ticker = self._ticker_of(symbol)
+            if ticker in state["debate"].symbols or ticker in self._symbol_of:
+                ticker = symbol  # two candidates under one ticker could not be told apart in the answers
+            self._symbol_of[ticker] = symbol
+            sheets[symbol] = {**fact_sheet_row(stock, sector=self._sector_of(symbol), fundamentals=self._fundamentals(symbol, as_of)), "symbol": ticker}
         return {"sheets": sheets}
 
     def _research_node(self, state: ReviewState) -> dict[str, Any]:
@@ -266,13 +278,13 @@ class BullBearReview:
         params, strategy = self._params, self._strategy
         symbols, sheets, moment = state["debate"].symbols, state["sheets"], state["now"].isoformat()
         notes: dict[str, str] = {}
-        for symbol in symbols:
-            self._recorder.expect_note(symbol)
+        for ticker, symbol in self._symbol_of.items():
+            self._recorder.expect_note(ticker)
             try:
                 self._run_stage(
                     "researcher",
                     "submit_note",
-                    researcher_task(symbol, params.note_max_chars),
+                    researcher_task(ticker, params.note_max_chars),
                     {"current_datetime": moment, "fact_sheet": sheets[symbol]},
                     tool_budget=params.research_tool_budget,
                 )
@@ -290,19 +302,23 @@ class BullBearReview:
         """What the bull and the bear both read: each candidate's fact sheet and note, in rank order."""
         return [{"fact_sheet": state["sheets"][symbol], "note": state["notes"][symbol]} for symbol in state["debate"].symbols]
 
+    def _with_symbols(self, answers: Sequence[Any]) -> list[Any]:
+        """An agent's answers under our symbols: it knows the stocks by the tickers it was shown."""
+        return [replace(answer, symbol=self._symbol_of[answer.symbol]) for answer in answers]
+
     def _bull_node(self, state: ReviewState) -> dict[str, Any]:
         """The bull's case for every candidate; it never sees the bear's."""
-        symbols, limit = state["debate"].symbols, self._params.argument_max_chars
-        self._recorder.expect_bull(symbols)
+        limit = self._params.argument_max_chars
+        self._recorder.expect_bull(list(self._symbol_of))
         self._run_stage("bull", "submit_bull_case", bull_task(limit), {"current_datetime": state["now"].isoformat(), "stocks": self._evidence(state), "constraints": {"argument_max_chars": limit}})
-        return {"bull": {case.symbol: case for case in self._recorder.submission}}
+        return {"bull": {case.symbol: case for case in self._with_symbols(self._recorder.submission)}}
 
     def _bear_node(self, state: ReviewState) -> dict[str, Any]:
         """The bear's case against every candidate, from the same evidence; then both sides are logged stock by stock."""
         symbols, limit, bull = state["debate"].symbols, self._params.argument_max_chars, state["bull"]
-        self._recorder.expect_bear(symbols)
+        self._recorder.expect_bear(list(self._symbol_of))
         self._run_stage("bear", "submit_bear_case", bear_task(limit), {"current_datetime": state["now"].isoformat(), "stocks": self._evidence(state), "constraints": {"argument_max_chars": limit}})
-        bear: dict[str, BearCase] = {case.symbol: case for case in self._recorder.submission}
+        bear: dict[str, BearCase] = {case.symbol: case for case in self._with_symbols(self._recorder.submission)}
         self._record.update(bull_conviction=dict(Counter(case.conviction for case in bull.values())), bear_risk=dict(Counter(case.risk for case in bear.values())))
         for symbol in symbols:
             self._strategy.log_info(f"[debate]   {symbol}: bull {bull[symbol].conviction} ({bull[symbol].argument}); bear {bear[symbol].risk}/{bear[symbol].concern} ({bear[symbol].argument})")
@@ -313,7 +329,8 @@ class BullBearReview:
         params, symbols, saved = self._params, state["debate"].symbols, state["saved"]
         sheets, notes, bull, bear = state["sheets"], state["notes"], state["bull"], state["bear"]
         previous = {symbol: saved.verdicts[symbol] for symbol in symbols if symbol in saved.verdicts}
-        self._recorder.expect_verdicts(symbols, max_in=params.max_book_size, previous={symbol: entry["verdict"] for symbol, entry in previous.items()})
+        before = {ticker: previous[symbol]["verdict"] for ticker, symbol in self._symbol_of.items() if symbol in previous}
+        self._recorder.expect_verdicts(list(self._symbol_of), max_in=params.max_book_size, previous=before)
         context = {
             "current_datetime": state["now"].isoformat(),
             "stocks": [
@@ -329,7 +346,7 @@ class BullBearReview:
             "constraints": {"max_in": params.max_book_size, "reason_max_chars": params.reason_max_chars},
         }
         self._run_stage("judge", "submit_verdicts", judge_task(params.reason_max_chars), context)
-        verdicts: Verdicts = self._recorder.submission
+        verdicts = Verdicts(tuple(self._with_symbols(self._recorder.submission.verdicts)))
         outs = ", ".join(f"{verdict.symbol} ({verdict.reason})" for verdict in verdicts.verdicts if verdict.verdict == "out")
         ins = ", ".join(f"{verdict.symbol} ({verdict.strength})" for verdict in verdicts.verdicts if verdict.verdict == "in")
         self._strategy.log_info(f"[judge] in: {ins or 'none'}; out: {outs or 'none'}")

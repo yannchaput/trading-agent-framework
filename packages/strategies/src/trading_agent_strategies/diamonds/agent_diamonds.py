@@ -21,7 +21,7 @@ from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.memory.tools import memory_tools
 from trading_agent_framework.utils.errors import AgentError, AgentLoopError, FatalStrategyError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, all_stocks_parameters, ensure_all_stocks
-from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
+from trading_agent_strategies.common.all_stocks.sec_records import past_records
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
@@ -416,7 +416,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
         stocks = ensure_all_stocks(market_day(start), market_day(end))
         self.parameters["universe"] = all_stocks_parameters(stocks)
-        records = SecRecords(default_client(self.project_root), market_day(start), market_day(end))
+        records = past_records(default_client(self.project_root), market_day(start), market_day(end), stocks)
         data = AllStocksBacktestData(start, end, stocks=stocks, records=records)
         self._companies = PastCompanies(stocks.history, data, records)
         return super().run_backtesting(**{"data_source": data, **overrides})

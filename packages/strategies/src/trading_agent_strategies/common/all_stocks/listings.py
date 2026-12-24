@@ -70,6 +70,11 @@ class Listing:
         return self.key != self.ticker
 
 
+def is_stock_ticker(ticker: str) -> bool:
+    """Whether the ticker has the shape of a stock's: not a warrant, a unit, a right or a preferred share."""
+    return _STOCK_TICKER.fullmatch(ticker) is not None
+
+
 def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers: Iterable[Filer], ended: Iterable[EndedSymbol]) -> list[Candidate]:
     """Today's stocks plus the companies that disappeared, once per ticker they had, sorted by key.
 
@@ -81,7 +86,7 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
         filers: 10-K and 10-Q filings of the period.
         ended: Listings ended by a corporate action in the period.
     """
-    listed = {ticker for ticker in today if _STOCK_TICKER.fullmatch(ticker)}
+    listed = {ticker for ticker in today if is_stock_ticker(ticker)}
     cik_of = {ticker: cik for cik, tickers in ciks.items() for ticker in tickers}
     latest: dict[tuple[str, str], Filer] = {}
     funds: set[str] = set()
@@ -99,7 +104,7 @@ def merge_candidates(today: Sequence[str], ciks: Mapping[str, set[str]], filers:
         if not still_listed and not owner_unknown:
             gone.append(Candidate(filer.ticker, filer.cik, filer.name, filer.filed))
     known = funds | {candidate.ticker for candidate in gone}
-    gone += [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.kind != "rename" and item.symbol not in known and _STOCK_TICKER.fullmatch(item.symbol)]
+    gone += [Candidate(item.symbol, None, item.symbol, item.day - BEFORE_END) for item in ended if item.kind != "rename" and item.symbol not in known and is_stock_ticker(item.symbol)]
 
     # Alpaca has one price series for a ticker in a month. When several companies claim it, whose it is stays unknown.
     claims: dict[tuple[str, str], list[Candidate]] = {}

@@ -283,11 +283,21 @@ def parse_ended(response: object) -> list[EndedSymbol]:
     return result
 
 
+def _name_changes(response: object) -> list[tuple[str, str, date]]:
+    """Old ticker, new ticker and Alpaca's processing date of every name change of a corporate-actions response."""
+    data = cast(Mapping[str, Sequence[object]], _field(response, "data") or {})
+    rows = data.get("name_changes", [])
+    return [(from_alpaca_symbol(str(_field(row, "old_symbol"))), from_alpaca_symbol(str(_field(row, "new_symbol"))), cast(date, _field(row, "process_date"))) for row in rows]
+
+
 def parse_renumbered(response: object) -> list[tuple[str, date]]:
     """The stocks of a corporate-actions response whose security number (CUSIP) changed under the same ticker, and Alpaca's processing date."""
-    data = cast(Mapping[str, Sequence[object]], _field(response, "data") or {})
-    rows = [row for row in data.get("name_changes", []) if _field(row, "old_symbol") == _field(row, "new_symbol")]
-    return [(from_alpaca_symbol(str(_field(row, "old_symbol"))), cast(date, _field(row, "process_date"))) for row in rows]
+    return [(old, day) for old, new, day in _name_changes(response) if old == new]
+
+
+def parse_renames(response: object) -> list[tuple[str, str, date]]:
+    """The changes of ticker of a corporate-actions response: old ticker, new ticker, first day of the new one. Hardly any before November 2019."""
+    return [(old, new, day) for old, new, day in _name_changes(response) if old != new]
 
 
 def _bars_frame(rows: Sequence[object]) -> pd.DataFrame:

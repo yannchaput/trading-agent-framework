@@ -27,6 +27,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError, UniverseHistoryError
 from trading_agent_strategies.bull_bear import agent_bull_bear
 from trading_agent_strategies.bull_bear.agent_bull_bear import BullBearStrategy
+from trading_agent_strategies.common.all_stocks import sec_records
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.listings import Listing
@@ -156,6 +157,7 @@ def _recorder(monkeypatch: pytest.MonkeyPatch, error: Exception | None = None) -
     monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", recorder.ensure)
     monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: _Edgar())
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: recorder.run(self, **kwargs))
+    monkeypatch.setattr(sec_records, "read_renames", lambda *args: {})
     return recorder
 
 
@@ -294,3 +296,25 @@ def test_only_a_backtest_asks_the_broker_for_the_name_of_the_day(mode: TradingMo
     assert strategy.review is not None
 
     assert strategy.review._fundamentals_of("XYZ", et(2024, 2, 6))["company"] == expected
+
+
+def test_the_researchers_statements_are_read_under_the_ticker_of_the_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    edgar: Any = _Edgar()
+    edgar.ticker_to_cik = lambda symbol: f"today's {symbol}"
+    asked: list[str] = []
+    edgar.get_company_facts_payload = lambda cik, *, as_of: asked.append(cik) or {}
+    monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: edgar)
+    strategy = _strategy(TradingMode.BACKTESTING)
+    monkeypatch.setattr(strategy.broker, "company_id", lambda symbol: {"XYZ": "square"}.get(symbol), raising=False)
+    cast(FakeBroker, strategy.broker).news = FakeNewsProvider()
+    agents = _FakeAgents()
+    strategy._agents = cast(AgentManager, agents)
+    strategy.initialize()
+    assert strategy.review is not None
+    strategy.review._symbol_of["SQ"] = "XYZ"
+    researcher = next(created for created in agents.created if created["name"] == "researcher")
+    statement = next(tool for tool in researcher["tools"] if tool.__name__ == "get_income_statement")
+
+    assert statement("SQ")["symbol"] == "SQ"
+    statement("AMD")
+    assert asked == ["square", "today's AMD"]

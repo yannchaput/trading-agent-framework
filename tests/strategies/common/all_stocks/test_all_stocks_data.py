@@ -168,10 +168,16 @@ def test_a_held_stock_whose_ticker_is_reused_is_closed_at_its_own_price(source: 
 
 
 class _Records:
-    """The SEC knows company 2 under an older name, and nothing of company 1."""
+    """The SEC knows company 2 under an older name, and nothing of company 1. Company 2 took over the ticker's former company, 9, on 2024-02-08."""
 
     def name(self, cik: str | None, day: date) -> str | None:
-        return "Overstock" if cik == "2" and day == date(2024, 2, 7) else None
+        return "Overstock" if cik == "9" and day == date(2024, 2, 7) else None
+
+    def company_id(self, listing: Listing, day: date) -> str | None:
+        return "9" if listing.cik == "2" and day < date(2024, 2, 8) else listing.cik
+
+    def ticker(self, listing: Listing, day: date) -> str:
+        return f"{listing.ticker} of {listing.cik}"
 
 
 def test_a_company_has_the_name_it_reported_under_that_day(source: AllStocksBacktestData) -> None:
@@ -192,3 +198,19 @@ def test_a_gone_company_without_sec_id_has_no_name(source: AllStocksBacktestData
     source._listings["BBBY"][1] = replace(source._listings["BBBY"][1], cik=None, name="BBBY")
 
     assert source.company_name(BBBY, _close(date(2024, 1, 10))) is None
+
+
+def test_the_company_id_is_the_one_of_that_day(source: AllStocksBacktestData) -> None:
+    source._records = cast(SecRecords, _Records())
+
+    assert [source.company_id(BBBY, _close(date(2024, 2, day))) for day in (7, 8)] == ["9", "2"]
+
+
+def test_the_ticker_shown_is_the_one_of_the_owner_of_that_day(source: AllStocksBacktestData) -> None:
+    february = _close(date(2024, 2, 7))
+    assert source.ticker(BBBY, february) == "BBBY"  # without SEC records
+
+    source._records = cast(SecRecords, _Records())
+
+    assert (source.ticker(BBBY, february), source.ticker(BBBY, _close(date(2024, 1, 10)))) == ("BBBY of 2", "BBBY of 1")
+    assert source.ticker(SPY, february) == "SPY"

@@ -271,6 +271,10 @@ class BacktestBroker(Broker):
         """Name of the owner of a ticker at the simulated time; None when the data source does not know it."""
         return self._data_source.company_name(Asset(symbol.strip().upper()), self.clock.now())
 
+    def ticker(self, symbol: str) -> str:
+        """The ticker the stock traded under at the simulated time."""
+        return self._data_source.ticker(Asset(symbol.strip().upper()), self.clock.now())
+
     @_tripwire(write=False)
     def get_account(self) -> AccountBalances:
         """Balances, with `buying_power` net of orders still pending.

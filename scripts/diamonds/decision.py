@@ -26,7 +26,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks, ensure_all_stocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
-from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
+from trading_agent_strategies.common.all_stocks.sec_records import SecRecords, past_records
 from trading_agent_strategies.common.sessions import bar_dates
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import MONTH, YEAR, PoolRow, pool_row
@@ -304,7 +304,10 @@ def report(run_dir: Path, built: AllStocks, frames: Mapping[str, pd.DataFrame], 
     liquid = without_thin(fills)
     months = {f"{day:%Y-%m}": set(built.history.on(day)) for day in days}
     firsts = {f"{day:%Y-%m}": day for day in reversed(days)}
-    members = {month: {listing.key for listing in built.listings if listing.ticker in tickers and records.identified(listing.cik, listing.ticker, firsts[month])} for month, tickers in months.items()}
+    members = {
+        month: {listing.key for listing in built.listings if listing.ticker in tickers and records.identified(records.company_id(listing, firsts[month]), listing.ticker, firsts[month])}
+        for month, tickers in months.items()
+    }
     cheap, sizes = basket(frames, members, days, params, payout, cost=lambda price, dollars: OWN_COST)
     strict, _ = basket(frames, members, days, params, payout, cost=trade_cost)
     strict_liquid, _ = basket(frames, members, days, params, payout, cost=trade_cost, min_dollars=THIN)
@@ -362,7 +365,7 @@ def main() -> None:
         equity = pd.read_parquet(args.bull_bear / "equity.parquet")
         others["bull_bear"] = equity["portfolio_value"].set_axis(bar_dates(equity))
     frames = load_frames(built, last)
-    records = SecRecords(default_client(Path.cwd()), first, last)
+    records = past_records(default_client(Path.cwd()), first, last, built)
     passed = [report(run, built, frames, payout, others, args.known_until, records) for run in args.runs]
     if not all(passed):
         answer = "NO GO"
