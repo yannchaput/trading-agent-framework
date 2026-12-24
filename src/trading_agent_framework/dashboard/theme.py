@@ -124,6 +124,7 @@ div[class*="st-key-run_description"] textarea {
     .metric-card { padding: 10px 8px; }
     .metric-card .value { font-size: 1.15rem; }
     [data-testid="stMainBlockContainer"] { padding-top: 3.75rem; }
+    .st-key-agents_review_list { max-height: 220px; }  /* the chosen review sits under the list */
     [data-testid="stMainBlockContainer"] h1 { font-size: 1.75rem; }
 }
 </style>

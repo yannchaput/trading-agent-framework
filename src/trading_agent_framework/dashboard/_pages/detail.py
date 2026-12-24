@@ -22,7 +22,7 @@ from trading_agent_framework.dashboard.components.charts import (
     session_pnl_chart,
     trades_chart,
 )
-from trading_agent_framework.dashboard.components.metric_cards import render_header_card, render_metric_card
+from trading_agent_framework.dashboard.components.metric_cards import card_grid, render_header_card, render_metric_card
 from trading_agent_framework.dashboard.components.tables import SHARPE_HELP, SORTINO_HELP, render_reviews_table
 from trading_agent_framework.dashboard.reader import (
     load_agent_calls,
@@ -127,54 +127,36 @@ def page_detail():
             return value if has_spy else None
 
         st.subheader("Returns")
-        cols = st.columns(2)
-        with cols[0]:
+        with card_grid(2):
             render_metric_card("Total Return", m.total_return_strategy, spy=spy(m.total_return_benchmark))
-        with cols[1]:
             render_metric_card("CAGR", m.cagr_strategy, spy=spy(m.cagr_benchmark))
 
         st.subheader("Risk-Adjusted")
-        cols = st.columns(4)
-        with cols[0]:
+        with card_grid(4):
             render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, help=SHARPE_HELP, spy=spy(m.sharpe_benchmark))
-        with cols[1]:
             render_metric_card("Sortino", m.sortino_strategy, is_pct=False, help=SORTINO_HELP, spy=spy(m.sortino_benchmark))
-        with cols[2]:
             render_metric_card("Calmar", m.calmar_strategy, is_pct=False, spy=spy(m.calmar_benchmark))
-        with cols[3]:
             render_metric_card("Omega", m.omega_strategy, is_pct=False, spy=spy(m.omega_benchmark))
 
         st.subheader("Risk")
-        cols = st.columns(4)
-        with cols[0]:
+        with card_grid(4):
             render_metric_card("Max DD", m.max_drawdown_strategy, spy=spy(m.max_drawdown_benchmark))
-        with cols[1]:
             render_metric_card("Volatility", m.volatility_strategy, spy=spy(m.volatility_benchmark))
-        with cols[2]:
             render_metric_card("Avg DD", m.avg_drawdown_strategy, spy=spy(m.avg_drawdown_benchmark))
-        with cols[3]:
             render_metric_card("Longest DD Days", m.longest_dd_days_strategy, fmt=".0f", is_pct=False, spy=spy(m.longest_dd_days_benchmark))
 
         st.subheader("Win / Loss")
-        cols = st.columns(4)
-        with cols[0]:
+        with card_grid(4):
             render_metric_card("Win Days %", m.win_days_pct_strategy, spy=spy(m.win_days_pct_benchmark))
-        with cols[1]:
             render_metric_card("Win Month %", m.win_month_pct_strategy, spy=spy(m.win_month_pct_benchmark))
-        with cols[2]:
             render_metric_card("Skew", m.skew_strategy, fmt=".2f", is_pct=False, spy=spy(m.skew_benchmark))
-        with cols[3]:
             render_metric_card("Kurtosis", m.kurtosis_strategy, fmt=".2f", is_pct=False, spy=spy(m.kurtosis_benchmark))
 
         st.subheader("Correlation")
-        cols = st.columns(4)
-        with cols[0]:
+        with card_grid(4):
             render_metric_card("Beta", m.beta, fmt=".2f", is_pct=False, help=BETA_HELP)
-        with cols[1]:
             render_metric_card("Alpha", m.alpha, fmt=".4f", is_pct=False)
-        with cols[2]:
             render_metric_card("Correlation", m.correlation, fmt=".4f", is_pct=False, help=CORRELATION_HELP)
-        with cols[3]:
             render_metric_card("Treynor", m.treynor_ratio, fmt=".2f", is_pct=False)
 
         with st.expander("All Metrics (raw JSON)"):
