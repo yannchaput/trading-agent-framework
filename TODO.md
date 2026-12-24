@@ -86,6 +86,11 @@ sudo ufw status numbered
 
 #### News fetch
 
+[ ] When a ticker is not specified, we expect general, macro economic news. But Alpaca can not provide it:
+```What I recommend instead
+1. Backtests: use GDELT for searches without a ticker over the whole window, and keep Alpaca for searches on a specific company. The cache already runs to 21 November 2026, so only about two weeks need downloading.
+2. Live and paper: GDELT also publishes new files every 15 minutes, so the same source could serve live. That is a separate, larger piece of work, and I haven't tested its speed or reliability.
+```
 [ ] Create an MCP server federating open-source (OSS) news sources
 * ~~Update the news_search tool: all news earlier than April 2026 are fetched from GEDLT cache. After it's Alpaca.~~
 * ~~Add a warning in the logs where no news are returned~~
