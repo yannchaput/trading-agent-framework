@@ -13,7 +13,7 @@ from requests import RequestException
 from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard._pages.account import REFRESH_EVERY, _select_window, auto_refresh, return_bases
 from trading_agent_framework.dashboard.components.charts import account_returns_chart, signed_usd
-from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+from trading_agent_framework.dashboard.components.metric_cards import card_grid, render_metric_card
 from trading_agent_framework.dashboard.janus_reader import JanusRow
 from trading_agent_framework.dashboard.pnl import AccountPnl, daily_returns_pct, days_between
 from trading_agent_framework.utils.clock import MARKET_TZ
@@ -62,17 +62,15 @@ def page_janus() -> None:
 
     dates = sorted({day["date"] for _, pnl in slices for day in pnl.days})
     start, end = _select_window(f"janus_{mode}", [{"date": d} for d in dates]) if dates else (date.min, date.max)
-    account_column, pnl_column = st.columns(2)
-    with account_column:
+    with card_grid(2):
         render_metric_card("Account value", f"${account_value:,.2f}")
-    with pnl_column:
         render_metric_card("Total P&L", signed_usd(total_pnl), tone="positive" if total_pnl >= 0 else "negative")
     rows = [asdict(row) for row, _ in slices]
     # What the account holds beyond the slices (cash no budget covers, price differences between the two sources): the value column then adds up to the account value.
     # The other columns are left out on purpose: pandas shows them empty.
     unallocated = {"strategy": "Unallocated cash", "value": round(account_value - sum(row["value"] for row in rows), 2)}
     st.dataframe(
-        pd.DataFrame([*rows, unallocated]),
+        pd.DataFrame([*rows, unallocated])[["strategy", "value", "return_pct", "max_drawdown_pct", "budget", "cash"]],  # the result first, as on Live
         hide_index=True,
         width="stretch",
         column_config={

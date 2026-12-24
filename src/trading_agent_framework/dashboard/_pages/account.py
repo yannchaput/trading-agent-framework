@@ -14,7 +14,7 @@ from requests import RequestException
 
 from trading_agent_framework.dashboard import account_reader, janus_reader
 from trading_agent_framework.dashboard.components.charts import account_pnl_chart, account_returns_chart, signed_usd
-from trading_agent_framework.dashboard.components.metric_cards import render_metric_card
+from trading_agent_framework.dashboard.components.metric_cards import card_grid, render_metric_card
 from trading_agent_framework.dashboard.pnl import AccountPnl, ReturnBases, daily_returns_pct, days_between
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, YahooDataError
@@ -95,11 +95,9 @@ def _select_window(mode: str, days: list[dict[str, Any]]) -> tuple[date, date]:
 def _render_metrics(account_value: float, pnl: AccountPnl, realized: float) -> None:
     total = realized + pnl.unrealized_now
     cards = [("Realized", realized), ("Unrealized now", pnl.unrealized_now), ("Total", total)]
-    first, *others = st.columns(len(cards) + 1)
-    with first:
+    with card_grid(len(cards) + 1):
         render_metric_card("Account value", f"${account_value:,.2f}")
-    for column, (label, value) in zip(others, cards, strict=True):
-        with column:
+        for label, value in cards:
             render_metric_card(label, signed_usd(value), tone="positive" if value >= 0 else "negative")
 
 
@@ -122,19 +120,23 @@ def _render_returns(strategy: str, mode: str, pnl: AccountPnl, start: date, end:
     )
 
 
+# The result first: a phone shows the first columns only, the others need a swipe.
+_POSITION_COLUMNS = ["symbol", "unrealized_pl", "unrealized_plpc", "market_value", "qty", "avg_entry_price", "current_price"]
+
+
 def _render_positions(pnl: AccountPnl) -> None:
     st.subheader("Open positions")
     if not pnl.positions:
         st.caption("No open position.")
         return
-    frame = pd.DataFrame([asdict(p) for p in pnl.positions])
+    frame = pd.DataFrame([asdict(p) for p in pnl.positions])[_POSITION_COLUMNS]
     frame["unrealized_plpc"] = frame["unrealized_plpc"] * 100
     st.dataframe(
         frame,
         hide_index=True,
         width="stretch",
         column_config={
-            "symbol": st.column_config.TextColumn("Symbol"),
+            "symbol": st.column_config.TextColumn("Symbol", pinned=True),
             "qty": st.column_config.NumberColumn("Qty", format="%g"),
             "avg_entry_price": st.column_config.NumberColumn("Avg cost", format="$%.2f"),
             "current_price": st.column_config.NumberColumn("Price", format="$%.2f"),
@@ -207,6 +209,10 @@ def page_account(mode: str) -> None:
         st.caption(f"Realized covers {start} to {end}; unrealized is the open positions now, whatever the window.")
     if abs(pnl.unrealized_now - pnl.broker_unrealized) > 0.005:
         st.caption(_BROKER_COST_BASIS[settings.kind].format(figure=signed_usd(pnl.broker_unrealized)))
+    problems = _problems(pnl)
+    if problems:
+        st.warning("The figures may not fully explain the account:\n\n" + "\n".join(f"- {p}" for p in problems))
+    _render_positions(pnl)
     if pnl.days:
         st.plotly_chart(account_pnl_chart(days), width="stretch")
         st.caption(
@@ -217,10 +223,6 @@ def page_account(mode: str) -> None:
         _render_returns(strategy, mode, pnl, start, end)
     else:
         st.info("No fill history in this account: only today's unrealized P&L is known.")
-    problems = _problems(pnl)
-    if problems:
-        st.warning("The figures may not fully explain the account:\n\n" + "\n".join(f"- {p}" for p in problems))
-    _render_positions(pnl)
 
 
 def page_live() -> None:

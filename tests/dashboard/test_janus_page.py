@@ -70,6 +70,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert not at.exception
     assert calls == [("live", root)]
     table = at.dataframe[0].value
+    assert list(table.columns) == ["strategy", "value", "return_pct", "max_drawdown_pct", "budget", "cash"]
     assert table["strategy"].tolist() == ["alpha", "beta", "Unallocated cash"]
     assert table["value"].tolist() == [1035.0, 500.0, 465.0]  # the account's 2000 minus the slices' 1535, so the column adds up to the account value
     assert table.loc[2, ["budget", "cash", "return_pct", "max_drawdown_pct"]].isna().all()  # nothing but a value to a row that is not a slice
