@@ -47,8 +47,8 @@ A was picked because one set of code keeps the figures identical on both screens
 - The card's ⓘ opens on tap as well as on hover. Its text does not change.
 - Charts: legends and margins must leave the plot most of the width, in particular `account_returns_chart`, whose
   130 px right margin is a third of the phone. The end-of-line labels keep their information.
-- Swiping over a chart must scroll the page. Check it first with touch emulation; if a chart captures the swipe, turn
-  off drag-to-zoom (`dragmode=False`). Zoom then stays available from the chart's toolbar.
+- Swiping over a chart must scroll the page. Measured: Plotly's drag-to-zoom blocks the swipe, so it is turned
+  off (`dragmode=False`) on both screens. Zoom stays available from the chart's toolbar.
 
 ### Live and Paper (`_pages/account.py`)
 
