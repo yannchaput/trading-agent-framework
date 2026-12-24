@@ -59,6 +59,15 @@
 
 ### Dashboard
 
+[ ] Enable and Update the firewall rules:
+```bash
+sudo ufw allow 22/tcp
+sudo ufw allow 8501/tcp
+sudo ufw enable
+sudo ufw status verbose
+sudo ufw status numbered
+```
+[ ] Make the dashboard mobile first
 [x] ~~Plot the SPY line plot on a side by side view.~~
 [x] ~~Add a column for the broker~~
 [x] ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
