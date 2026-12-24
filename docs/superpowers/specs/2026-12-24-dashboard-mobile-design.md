@@ -12,6 +12,7 @@ and be usable by touch.
 - The figures matter most; plots stay where possible.
 - The phone and the desktop show the same information: only the layout changes.
 - One layout that adapts (approach A).
+- Live is the default tab, on the phone and on the desktop.
 
 ## Goals
 
@@ -23,7 +24,6 @@ and be usable by touch.
 ## Non-goals
 
 - No new, removed or recomputed figure. No change to the readers, `pnl.py` or the refresh timer.
-- No new default tab: `/live` and `/janus` can be bookmarked on the phone.
 - No phone detection, no second set of pages, no new dependency, no visual restyle.
 - DNS, Google sign-in and firewall are separate TODO items.
 
@@ -41,7 +41,7 @@ A was picked because one set of code keeps the figures identical on both screens
 
 ### Every page
 
-- `app.py`: `initial_sidebar_state="auto"` (open on desktop, closed on a phone).
+- `app.py`: `initial_sidebar_state="auto"` (open on desktop, closed on a phone); `DEFAULT_PAGE = "Live"`.
 - Card rows use `st.grid(n, min_column_width=140)` in place of `st.columns(n)`: n per row on desktop, two on the phone.
 - `theme.py`: one media query for narrow screens, on our own `.metric-card` (less padding) and page padding/title size.
 - The card's ⓘ opens on tap as well as on hover. Its text does not change.
