@@ -68,6 +68,8 @@ sudo ufw status verbose
 sudo ufw status numbered
 ```
 [ ] Make the dashboard mobile first
+[ ] Add a DNS domain
+[ ] Add a google authentication
 [x] ~~Plot the SPY line plot on a side by side view.~~
 [x] ~~Add a column for the broker~~
 [x] ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
