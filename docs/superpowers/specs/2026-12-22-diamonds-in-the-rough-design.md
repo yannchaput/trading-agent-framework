@@ -220,7 +220,7 @@ Apart from the last point, existing strategies behave as before.
 |---|---|---|
 | `max_positions` | 10 | Lumibot |
 | `max_weight` | 20% | Lumibot |
-| size of a purchase | 9.8% (98% / 10), less when cash is short, nothing under half of it | chosen by the user after the first run |
+| size of a purchase | 9.8% (98% / 10); when cash is short the largest holdings are trimmed to pay (2026-12-24) | chosen by the user after the first two runs |
 | `rebalance_band` | 2 points above `max_weight` before a trim | Lumibot's 2 points |
 | invested at most | 98% | framework rule; Lumibot has 95% |
 | `min_fall` | 40% | **(call)** |

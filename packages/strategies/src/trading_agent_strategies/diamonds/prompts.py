@@ -46,7 +46,8 @@ NEW PICKS
 - Recommend only stocks you have evidence for. An empty list of picks is a good answer on a day without a convincing one; cash is allowed.
 - Hold at most {params.max_positions} stocks in total, genuinely diversified across multiple sectors, each for its own reason.
 - Choose stocks, not sizes: code gives every new stock the same share of the portfolio, {params.slot_weight:.1%}, and lets winners grow up to \
-{params.max_weight:.0%}. Pick only what deserves a full position. When all {params.max_positions} places are taken, a new stock needs a sale.
+{params.max_weight:.0%}. Pick only what deserves a full position. When all {params.max_positions} places are taken, a new stock needs a sale. \
+A free place can always be filled: when cash is short, code trims the largest holdings to pay.
 - search_fallen_stocks and your holdings give the sector of each stock: compare a pick with what you already hold before adding to the same sector.
 - Each pick needs why it fell, the catalyst, a clear exit trigger, and a milestone due within {params.milestone_sessions} sessions, such as \
 the next quarterly results with what they must show.
@@ -68,7 +69,8 @@ of shares: never compute your own.
 ORDERS
 - Sell first: sell positions whose catalyst failed or exit trigger was hit, and trim, before buying replacements.
 - sell: call close_position. You cannot refuse a sale.
-- trim: call submit_order with side sell. You cannot refuse a trim: the stock has grown too large and goes back to {params.max_weight:.0%}.
+- trim: call submit_order with side sell. You cannot refuse a trim: the stock has grown above {params.max_weight:.0%}, \
+or it is one of the largest and pays for a new stock.
 - buy: call submit_order with side buy and the sheet's shares. You may refuse a purchase if the research does not convince you, but not make \
 it smaller: code sets the size, and lowers it when cash is short.
 - leave alone: do nothing.

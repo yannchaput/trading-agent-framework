@@ -46,3 +46,8 @@ def test_the_agents_are_not_asked_for_sizes() -> None:
 
     assert "target_weight" not in text and "0.08" not in text
     assert "9.8%" in text
+
+
+def test_both_agents_know_that_the_largest_holdings_pay() -> None:
+    assert "code trims the largest holdings to pay" in researcher_prompt(DiamondsParams())
+    assert "pays for a new stock" in trader_prompt(DiamondsParams())
