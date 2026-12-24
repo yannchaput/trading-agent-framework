@@ -119,7 +119,8 @@ def test_legends_are_above_the_plot_not_over_the_lines() -> None:
     ]
 
     for fig in figures:
-        assert fig.layout.legend.orientation == "h" and fig.layout.legend.y > 1, fig.layout.title.text
+        legend = fig.layout.template.layout.legend
+        assert legend.orientation == "h" and legend.y > 1 and fig.layout.legend.y is None, fig.layout.title.text
 
 
 def test_a_legend_of_many_names_is_under_the_plot() -> None:

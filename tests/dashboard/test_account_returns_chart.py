@@ -24,7 +24,7 @@ def test_the_legend_gives_the_last_value_of_each_line() -> None:
 
 
 def test_the_legend_is_above_the_plot_not_over_the_lines() -> None:
-    legend = account_returns_chart(ROWS).layout.legend
+    legend = account_returns_chart(ROWS).layout.template.layout.legend
 
     assert legend.orientation == "h" and legend.y > 1
 

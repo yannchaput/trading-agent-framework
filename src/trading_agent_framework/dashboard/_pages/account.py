@@ -217,7 +217,7 @@ def page_account(mode: str) -> None:
         st.plotly_chart(account_pnl_chart(days), width="stretch")
         st.caption(
             "Each point is that day's P&L: the day's sales (net of fees, against the average cost) plus the move of the open "
-            "positions' P&L since the previous close; today, at the current price. Hover a point for the realized part and "
+            "positions' P&L since the previous close; today, at the current price. Hover over or tap a point for the realized part and "
             "the open P&L level at the close. The purple area is that open P&L level at each close."
         )
         _render_returns(strategy, mode, pnl, start, end)

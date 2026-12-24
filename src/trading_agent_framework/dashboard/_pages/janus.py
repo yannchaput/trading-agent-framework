@@ -35,10 +35,9 @@ def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl, star
     except (APIError, RequestException, BrokerError, ConfigurationError, YahooDataError) as exc:
         st.warning(f"{strategy}: could not load the daily returns: {exc}")
         return
-    chart = account_returns_chart(
-        days_between(daily_returns_pct(pnl.days, bases), start, end), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}:<br>daily return vs {account_reader.BENCHMARK_SYMBOL}"
-    )
-    st.plotly_chart(chart, width="stretch")
+    chart = account_returns_chart(days_between(daily_returns_pct(pnl.days, bases), start, end), account_reader.BENCHMARK_SYMBOL, title=f"Daily return vs {account_reader.BENCHMARK_SYMBOL}")
+    st.subheader(strategy)  # not in the chart title, which does not wrap: a long name is cut on a phone
+    st.plotly_chart(chart, width="stretch", key=f"janus_returns_{strategy}")  # two slices with the same figures need distinct ids
 
 
 def page_janus() -> None:

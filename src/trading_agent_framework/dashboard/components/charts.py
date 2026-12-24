@@ -20,6 +20,8 @@ _template_layout: Any = CHART_TEMPLATE.layout
 _template_layout.paper_bgcolor = "rgba(0,0,0,0)"
 _template_layout.plot_bgcolor = "rgba(0,0,0,0)"
 _template_layout.font.color = "#d1d4dc"
+# Between the title and the plot: over the plot, a legend covers the lines of a phone-sized chart.
+_template_layout.legend = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
 _template_layout.dragmode = False  # drag-to-zoom swallows a finger's swipe, so the page would not scroll; zoom stays in the toolbar
 _template_layout.xaxis.gridcolor = GRID_COLOR
 _template_layout.yaxis.gridcolor = GRID_COLOR
@@ -37,9 +39,7 @@ _REGIME_BAND_OPACITY = {1: 0.10, 2: 0.30}  # by row: faint behind the portfolio,
 # Equity and drawdown charts are stacked: fixed (not auto-grown) left/right margins keep their plot areas, and so the
 # regime row above and the drawdowns below, on the same x pixels.
 _STACKED_MARGIN = dict(l=80, r=20, t=90, b=40)
-# Between the title and the plot: over the plot, a legend covers the lines of a phone-sized chart. The top margin holds two
-# lines of it.
-LEGEND_ABOVE = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
+# Room above the plot for the title and two lines of legend (CHART_TEMPLATE puts it there).
 LEGEND_MARGIN = dict(l=40, r=20, t=90, b=40)
 # Under the x-axis title, for long names: on a phone each takes its own line.
 LEGEND_BELOW = dict(orientation="h", y=-0.35, yanchor="top")
@@ -187,7 +187,6 @@ def equity_curve_chart(
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=_STACKED_MARGIN,
-        legend=LEGEND_ABOVE,
     )
     _label_date_axis(fig, regime)
     if x_range:
@@ -256,8 +255,6 @@ def drawdown_chart(equity: list[dict[str, Any]], title: str = "Drawdown", benchm
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=_STACKED_MARGIN,
-        # Inside the plot, bottom left: the drawdown hangs from the top and is shallow early on.
-        legend=LEGEND_ABOVE,
     )
     fig.update_yaxes(tickformat=".1f", automargin=False)
     if "date" in df.columns:
@@ -588,7 +585,6 @@ def cumulative_returns_chart(
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=LEGEND_MARGIN,
-        legend=LEGEND_ABOVE,
     )
     _label_date_axis(fig, regime)
     fig.update_yaxes(title_text="Cumulative Return (%)", tickformat=".1f", **top)
@@ -694,7 +690,6 @@ def _rolling_metric(
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=LEGEND_MARGIN,
-        legend=LEGEND_ABOVE,
     )
     return fig
 
@@ -921,7 +916,6 @@ def trades_chart(trades_data: dict[str, Any], title: str = "Trade Activity", ind
         template=CHART_TEMPLATE,
         hovermode="closest",
         margin=LEGEND_MARGIN,
-        legend=LEGEND_ABOVE,
     )
     return fig
 
@@ -966,7 +960,7 @@ def allocation_chart(rows: list[dict[str, Any]], title: str = "Allocation at the
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=_STACKED_MARGIN,
-        legend=dict(orientation="h", traceorder="normal", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
+        legend=dict(traceorder="normal", xanchor="center", x=0.5),
     )
     fig.update_yaxes(range=[0, 100], ticksuffix="%", automargin=False)
     return fig
@@ -1124,7 +1118,6 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=LEGEND_MARGIN,
-        legend=LEGEND_ABOVE,
     )
     fig.update_xaxes(type="category")  # trading days only: no empty weekend gaps
     fig.update_yaxes(ticksuffix="%", tickformat="+.1f")

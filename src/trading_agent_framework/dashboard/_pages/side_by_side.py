@@ -13,6 +13,7 @@ from trading_agent_framework.dashboard.components.charts import (
     MODEL_COLORS,
     benchmark_equity,
 )
+from trading_agent_framework.dashboard.components.metric_cards import format_value
 from trading_agent_framework.dashboard.models import MetricSet, Run
 from trading_agent_framework.dashboard.reader import load_cumulative_returns, load_portfolio_breakdown, load_run
 
@@ -36,8 +37,7 @@ def _metrics_frame(runs: Sequence[Run], spy_metrics: MetricSet | None, benchmark
     """
 
     def cells(metrics: MetricSet | None, suffix: str) -> list[str]:
-        values = [getattr(metrics, field.replace("_strategy", suffix), 0) for _, field, _ in METRICS]
-        return [f"{value * 100:.2f}%" if is_pct else f"{value:.2f}" for value, (_, _, is_pct) in zip(values, METRICS, strict=True)]
+        return [format_value(getattr(metrics, field.replace("_strategy", suffix), 0), ".2f", is_pct) for _, field, is_pct in METRICS]
 
     table = {"Metric": ["Run date", *(label for label, _, _ in METRICS)]}
     for run in runs:

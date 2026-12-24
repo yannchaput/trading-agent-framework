@@ -76,6 +76,7 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert table.loc[2, ["budget", "cash", "return_pct", "max_drawdown_pct"]].isna().all()  # nothing but a value to a row that is not a slice
     page_text = " ".join(md.value for md in at.markdown)
     assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text
+    assert [heading.value for heading in at.subheader] == ["alpha", "beta"]
     assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice, none for the unallocated row
 
 
