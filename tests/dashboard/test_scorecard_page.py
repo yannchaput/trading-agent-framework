@@ -82,5 +82,7 @@ def test_the_scorecard_pins_the_strategy_and_hides_the_constant_columns(logs: Pa
 
     columns = json.loads(at.dataframe[0].proto.columns)
     assert {name for name, config in columns.items() if config.get("pinned")} == {"Select", "Strategy"}  # more would fill a phone, and pinned columns do not scroll
+    # Wide enough to tell fallout_defensive_swing from fallout_defensive_swing_leveraged: a cut name looks like the other.
+    assert columns["Strategy"]["width"] == "medium"
     assert {name for name, config in columns.items() if config.get("hidden")} >= {"Mode", "Budget", "Broker"}
     assert {columns[name]["width"] for name in ("CAGR%", "Sharpe", "Sortino", "Max DD%", "Volatility%")} == {"small"}

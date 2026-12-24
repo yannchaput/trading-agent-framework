@@ -70,12 +70,13 @@ def test_page_janus_renders_rows(root: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert not at.exception
     assert calls == [("live", root)]
     table = at.dataframe[0].value
-    assert list(table.columns) == ["strategy", "value", "return_pct", "max_drawdown_pct", "budget", "cash"]
+    assert list(table.columns) == ["strategy", "return_pct", "value", "max_drawdown_pct", "budget", "cash"]
     assert table["strategy"].tolist() == ["alpha", "beta", "Unallocated cash"]
     assert table["value"].tolist() == [1035.0, 500.0, 465.0]  # the account's 2000 minus the slices' 1535, so the column adds up to the account value
     assert table.loc[2, ["budget", "cash", "return_pct", "max_drawdown_pct"]].isna().all()  # nothing but a value to a row that is not a slice
     page_text = " ".join(md.value for md in at.markdown)
     assert "$2,000.00" in page_text and "Total P&L" in page_text and "+$35.00" in page_text
+    assert "width" not in json.loads(at.dataframe[0].proto.columns)["strategy"]  # sized to its longest name: a cut one looks like another
     assert [heading.value for heading in at.subheader] == ["alpha", "beta"]
     assert len(at.get("plotly_chart")) == 2  # one returns line vs SPY per slice, none for the unallocated row
 

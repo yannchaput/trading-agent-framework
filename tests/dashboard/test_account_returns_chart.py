@@ -20,11 +20,13 @@ def test_the_legend_gives_the_last_value_of_each_line() -> None:
     # Not at the end of the line: on a phone the text covers the lines, or takes a third of the width beside them.
     strategy, spy = account_returns_chart(ROWS).data
 
-    assert (strategy.name, spy.name) == ("Strategy -0.50%", "SPY +0.25%")
+    assert (strategy.name, spy.name) == ("Strategy, last day -0.50%", "SPY, last day +0.25%")
 
 
 def test_the_legend_is_above_the_plot_not_over_the_lines() -> None:
     legend = account_returns_chart(ROWS).layout.template.layout.legend
+    title = account_returns_chart(ROWS).layout.template.layout.title
+    assert (title.yanchor, title.y) == ("top", 0.98)  # at the very top: a two-line legend needs the rest of the margin
 
     assert legend.orientation == "h" and legend.y > 1
 
@@ -39,7 +41,7 @@ def test_a_day_without_a_value_is_a_gap_and_the_legend_gives_the_last_known_valu
     strategy, spy = account_returns_chart(rows).data
 
     assert spy.connectgaps is False
-    assert (strategy.name, spy.name) == ("Strategy +1.50%", "SPY +0.75%")
+    assert (strategy.name, spy.name) == ("Strategy, last day +1.50%", "SPY, last day +0.75%")
 
 
 def test_a_series_without_any_value_keeps_its_plain_name() -> None:
@@ -47,7 +49,7 @@ def test_a_series_without_any_value_keeps_its_plain_name() -> None:
 
 
 def test_the_benchmark_label_is_the_one_given() -> None:
-    assert account_returns_chart(ROWS, "QQQ").data[1].name == "QQQ +0.25%"
+    assert account_returns_chart(ROWS, "QQQ").data[1].name == "QQQ, last day +0.25%"
 
 
 def test_the_chart_uses_the_dark_template() -> None:

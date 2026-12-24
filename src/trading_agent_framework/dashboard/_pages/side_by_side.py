@@ -116,7 +116,7 @@ def page_side_by_side():
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=dict(l=40, r=20, t=40, b=40),
-        legend=LEGEND_BELOW,
+        legend={**LEGEND_BELOW, "y": -0.15},  # closer: the offset is a share of the plot, taller here
         height=650,
     )
     st.plotly_chart(fig, width="stretch")

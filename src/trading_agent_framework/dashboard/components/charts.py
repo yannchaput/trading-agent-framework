@@ -22,6 +22,7 @@ _template_layout.plot_bgcolor = "rgba(0,0,0,0)"
 _template_layout.font.color = "#d1d4dc"
 # Between the title and the plot: over the plot, a legend covers the lines of a phone-sized chart.
 _template_layout.legend = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
+_template_layout.title = dict(y=0.98, yanchor="top")  # at the very top: a legend of two lines needs the rest of the margin
 _template_layout.dragmode = False  # drag-to-zoom swallows a finger's swipe, so the page would not scroll; zoom stays in the toolbar
 _template_layout.xaxis.gridcolor = GRID_COLOR
 _template_layout.yaxis.gridcolor = GRID_COLOR
@@ -1102,7 +1103,7 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
             go.Scatter(
                 x=[row["date"] for row in rows],
                 y=values,
-                name=name if last is None else f"{name} {last:+.2f}%",
+                name=name if last is None else f"{name}, last day {last:+.2f}%",
                 mode="lines+markers",
                 line=dict(color=color, **line),
                 marker=dict(size=6, color=color),

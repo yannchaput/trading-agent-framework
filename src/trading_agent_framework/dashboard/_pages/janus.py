@@ -71,13 +71,13 @@ def page_janus() -> None:
     # The other columns are left out on purpose: pandas shows them empty.
     unallocated = {"strategy": "Unallocated cash", "value": round(account_value - sum(row["value"] for row in rows), 2)}
     st.dataframe(
-        pd.DataFrame([*rows, unallocated])[["strategy", "value", "return_pct", "max_drawdown_pct", "budget", "cash"]],  # the result first, as on Live
+        pd.DataFrame([*rows, unallocated])[["strategy", "return_pct", "value", "max_drawdown_pct", "budget", "cash"]],  # the result first, as on Live
         hide_index=True,
         width="stretch",
         column_config={
-            "strategy": st.column_config.TextColumn("Strategy", width=130),
+            "strategy": st.column_config.TextColumn("Strategy"),
             "budget": st.column_config.NumberColumn("Budget", format="$%,.2f"),
-            "value": st.column_config.NumberColumn("Total value (inc. cash)", width=130, format="$%,.2f"),
+            "value": st.column_config.NumberColumn("Total value (inc. cash)", format="$%,.2f"),
             "cash": st.column_config.NumberColumn("Remaining cash", format="$%,.2f"),
             "return_pct": st.column_config.NumberColumn("Return", width="small", format="%+.2f%%"),
             "max_drawdown_pct": st.column_config.NumberColumn("Max drawdown", format="%.2f%%"),
