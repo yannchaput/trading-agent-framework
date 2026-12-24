@@ -71,7 +71,7 @@ sudo ufw status numbered
 [ ] Add a DNS domain
 [ ] Add a certificate on that domain and enable HTTPS
 [ ] Add a google authentication
-[ ] Make a progressive webapp
+[ ] Make a [widget with claude](https://claude.com/fr/resources/articles/make-widgets)
 [x] ~~Plot the SPY line plot on a side by side view.~~
 [x] ~~Add a column for the broker~~
 [x] ~~REplace VIX, ADX etc with a "regime" indicator: 1 =bullish, neutral =0, bearish = -1~~
