@@ -3,6 +3,7 @@
 from html import escape
 
 import streamlit as st
+from streamlit.elements.lib.grid_container import GridContainer
 
 
 def _format_value(value: float | str, fmt: str, is_pct: bool) -> str:
@@ -11,6 +12,11 @@ def _format_value(value: float | str, fmt: str, is_pct: bool) -> str:
         return str(value)
     spec = fmt or (".1f" if is_pct else ".2f")
     return f"{value * 100:{spec}}%" if is_pct else f"{value:{spec}}"
+
+
+def card_grid(columns: int) -> GridContainer:
+    """A row of `columns` metric cards on a desktop, wrapping to two per row on a phone. Use as a context manager."""
+    return st.grid(columns, min_column_width=140)
 
 
 def render_metric_card(
@@ -23,14 +29,14 @@ def render_metric_card(
     spy: float | None = None,
     detail: str | None = None,
 ) -> None:
-    """Render a single KPI metric card. Use inside st.columns().
+    """Render a single KPI metric card. Use inside `card_grid()`.
 
     `detail` adds a small plain line under the value, for text too long to sit in the value (a model name).
 
     `spy` adds the same metric for SPY under the value, in small italics, formatted like the value.
 
     `tone` ("positive"/"negative") overrides the colour, which otherwise follows the sign of a numeric value.
-    `help` adds an ⓘ next to the label whose hover tooltip shows that text.
+    `help` adds an ⓘ next to the label, which shows that text on hover and, for a touch screen, on tap.
     """
     display = _format_value(value, fmt, is_pct)
     css_class = ""
@@ -42,7 +48,7 @@ def render_metric_card(
 
     # &#10; keeps the tooltip's line breaks without a real newline: a blank line would end the HTML block below.
     tip = escape(help, quote=True).replace("\n", "&#10;") if help else ""
-    hint = f' <span title="{tip}" style="cursor: help;">ⓘ</span>' if help else ""
+    hint = f' <details class="help"><summary title="{tip}">ⓘ</summary>{tip}</details>' if help else ""
 
     spy_line = f'<div class="spy">SPY {_format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
 
@@ -86,17 +92,17 @@ def render_header_card(
     `parameters` is the run's settings.json `parameters`; its `universe.mode == "point_in_time"` (cross_momentum and
     bull_bear backtests) selects the Universe line, anything else is today's list.
     """
-    cols = st.columns(4)
-    with cols[0]:
+    grid = card_grid(4)
+    with grid.cell():
         st.markdown(f"**Strategy:** {strategy_name}")
         st.markdown(f"**Run:** {run_ts}")
-    with cols[1]:
+    with grid.cell():
         st.markdown(f"**Period:** {period_start} → {period_end}")
         st.markdown(f"**Budget:** ${budget:,.0f}")
-    with cols[2]:
+    with grid.cell():
         st.markdown(f"**Mode:** {mode}")
         st.markdown(f"**Data:** {data_source}")
-    with cols[3]:
+    with grid.cell():
         if model:
             st.markdown(f"**Model:** `{model}`")
         if backtest_time > 0:

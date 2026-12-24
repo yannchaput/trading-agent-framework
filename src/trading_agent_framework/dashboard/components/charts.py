@@ -20,6 +20,7 @@ _template_layout: Any = CHART_TEMPLATE.layout
 _template_layout.paper_bgcolor = "rgba(0,0,0,0)"
 _template_layout.plot_bgcolor = "rgba(0,0,0,0)"
 _template_layout.font.color = "#d1d4dc"
+_template_layout.dragmode = False  # drag-to-zoom swallows a finger's swipe, so the page would not scroll; zoom stays in the toolbar
 _template_layout.xaxis.gridcolor = GRID_COLOR
 _template_layout.yaxis.gridcolor = GRID_COLOR
 
@@ -1105,7 +1106,7 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
                 line=dict(color=color, **line),
                 marker=dict(size=6, color=color),
                 text=[f"{name} {value:+.2f}%" if i == ends[key] else "" for i, value in enumerate(values)],
-                textposition="top right" if higher else "bottom right",
+                textposition="top left" if higher else "bottom left",
                 textfont=dict(color=color, size=13),
                 cliponaxis=False,
                 connectgaps=False,
@@ -1119,7 +1120,7 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
         yaxis_title="Change vs the day before (%)",
         template=CHART_TEMPLATE,
         hovermode="x unified",
-        margin=dict(l=40, r=130, t=60, b=40),  # room on the right for the end-of-line labels
+        margin=dict(l=40, r=20, t=60, b=40),
         legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
     )
     fig.update_xaxes(type="category")  # trading days only: no empty weekend gaps

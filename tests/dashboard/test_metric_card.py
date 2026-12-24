@@ -31,7 +31,9 @@ def test_a_card_with_help_shows_it_as_a_tooltip_on_the_label() -> None:
     at = AppTest.from_function(script, default_timeout=30).run()
 
     assert not at.exception
-    assert 'title="tip"' in at.markdown[0].value
+    html = at.markdown[0].value
+    assert 'title="tip"' in html
+    assert "<details" in html and "<summary" in html  # a phone has no hover: a tap opens it
 
 
 def test_a_multi_line_help_keeps_the_card_one_html_block() -> None:
@@ -47,6 +49,7 @@ def test_a_multi_line_help_keeps_the_card_one_html_block() -> None:
     html = at.markdown[0].value
     assert "\n" not in html
     assert 'title="first&#10;&#10;second&#10;third"' in html
+    assert html.count("first&#10;&#10;second&#10;third") == 2  # the hover title and the tapped text
 
 
 def test_a_card_without_a_spy_value_has_no_spy_line_and_no_blank_line() -> None:

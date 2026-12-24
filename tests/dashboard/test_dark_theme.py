@@ -38,3 +38,7 @@ def test_no_chart_is_left_on_the_white_template() -> None:
 
 def test_every_backtesting_view_has_the_reduced_top_padding() -> None:
     assert "st-key-view_picker" in THEME_CSS
+
+
+def test_a_swipe_over_a_chart_scrolls_the_page() -> None:
+    assert charts.CHART_TEMPLATE.layout.dragmode is False

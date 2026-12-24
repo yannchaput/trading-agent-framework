@@ -11,6 +11,7 @@ from tests.backtesting.dashboard_contract import METRIC_SET_FIELDS
 
 from trading_agent_framework.backtesting import report
 from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord, IndicatorLine, Ledger
+from trading_agent_framework.dashboard import account_reader
 from trading_agent_framework.entities.enums import OrderSide, OrderType
 
 NOW = datetime(2026, 1, 5, 21, tzinfo=UTC)
@@ -83,6 +84,8 @@ def _build_full_run(base: Path) -> Path:
 @pytest.fixture
 def run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
+    # The app opens on Live: without this, booting it would read the real accounts of the project's env files.
+    monkeypatch.setattr(account_reader, "default_env_dir", lambda: tmp_path / "env")
     logs_dir = tmp_path / "logs"
     logs_dir.mkdir()
     return _build_full_run(logs_dir)
@@ -91,15 +94,19 @@ def run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 APP_PATH = Path(__file__).resolve().parents[2] / "src" / "trading_agent_framework" / "dashboard" / "app.py"
 
 
-def test_app_boots_and_scorecard_lists_the_run(run_dir: Path) -> None:
-    # Use an absolute path anchored on this test file's own location, not a
-    # cwd-relative one: the `run_dir` fixture does `monkeypatch.chdir(tmp_path)`
-    # (needed for scan_runs("logs") to resolve), which would otherwise break a
-    # repo-root-relative path to app.py.
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
-    at.run()
+def _backtesting_script() -> None:
+    # Serialized by AppTest.from_function: must be self-contained.
+    from trading_agent_framework.dashboard._pages.backtesting import page_backtesting
+
+    page_backtesting()
+
+
+def test_the_app_opens_on_live(run_dir: Path) -> None:
+    # An absolute path: the `run_dir` fixture changes the working directory (scan_runs("logs") needs it).
+    at = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
 
     assert not at.exception
+    assert [title.value for title in at.title] == ["Live"]
 
 
 def test_scorecard_shows_the_runs_slippage_right_of_the_broker_column(run_dir: Path) -> None:
@@ -108,7 +115,7 @@ def test_scorecard_shows_the_runs_slippage_right_of_the_broker_column(run_dir: P
     settings["slippage"] = 0.0005
     settings_path.write_text(json.dumps(settings))
 
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    at = AppTest.from_function(_backtesting_script, default_timeout=30)
     at.run()
 
     assert not at.exception
@@ -163,7 +170,7 @@ def _detail_page(run_dir: Path, *, agents: dict | None, with_calls_db: bool) -> 
         store = LLMStatsStore(llm_stats_db_path(run_dir.parents[3], "momentum", TradingMode.BACKTESTING), run_id=run_dir.name)
         for ts, tokens in ((NOW, 120), (LATER, 140)):
             store.record(CallRecord(ts=ts, agent="trader", model="qwen3-8b", input_tokens=tokens - 20, output_tokens=20, reasoning_tokens=None, total_tokens=tokens, latency_ms=2000.0, tool_calls=0))
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
+    at = AppTest.from_function(_backtesting_script, default_timeout=30)
     at.session_state["current_page"] = "Run Detail"
     at.session_state["detail_ref"] = scan_runs("logs").runs[0]
     at.run()
@@ -211,7 +218,7 @@ def test_nav_has_janus_tab() -> None:
         ("Backtesting", "backtesting"),
         ("Models", "models"),
     ]
-    assert app.DEFAULT_PAGE == "Backtesting"
+    assert app.DEFAULT_PAGE == "Live"
 
 
 def test_the_logo_files_exist_and_carry_the_name() -> None:
@@ -234,8 +241,8 @@ def test_the_stacked_logo_is_as_wide_as_the_css_that_sizes_it() -> None:
     assert f"max-width: {width.group(1)}px" in THEME_CSS
 
 
-def test_backtesting_is_the_default_tab_with_its_sidebar(run_dir: Path) -> None:
-    at = AppTest.from_file(str(APP_PATH), default_timeout=30)
+def test_backtesting_opens_on_the_scorecard_with_its_sidebar(run_dir: Path) -> None:
+    at = AppTest.from_function(_backtesting_script, default_timeout=30)
     at.run()
 
     assert not at.exception

@@ -27,7 +27,11 @@ def test_the_last_value_of_each_line_is_written_at_its_end_in_the_lines_colour()
 def test_the_higher_end_label_goes_above_and_the_lower_below() -> None:
     strategy, spy = account_returns_chart(ROWS).data  # SPY ends higher
 
-    assert (spy.textposition, strategy.textposition) == ("top right", "bottom right")
+    assert (spy.textposition, strategy.textposition) == ("top left", "bottom left")
+
+
+def test_the_plot_keeps_the_width_of_a_phone() -> None:
+    assert account_returns_chart(ROWS).layout.margin.r <= 20
 
 
 def test_a_day_without_a_value_is_a_gap_and_the_label_sits_on_the_last_known_point() -> None:
