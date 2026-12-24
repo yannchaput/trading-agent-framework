@@ -201,7 +201,9 @@ def page_detail():
             if session_pnl:
                 st.subheader("Realized P&L per session")
                 st.plotly_chart(session_pnl_chart(session_pnl), width="stretch")
-                st.caption("Each point is the P&L realized by the positions sold during that session, net of fees, against their average cost. Hover over or tap a point for the detail of each position sold.")
+                st.caption(
+                    "Each point is the P&L realized by the positions sold during that session, net of fees, against their average cost. Hover over or tap a point for the detail of each position sold."
+                )
             try:
                 allocation = load_allocation(ref, _sleeve_closes)
             except YahooDataError as exc:
