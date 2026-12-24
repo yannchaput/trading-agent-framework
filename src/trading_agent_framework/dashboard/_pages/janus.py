@@ -35,7 +35,9 @@ def _render_returns(strategy: str, mode: str, today: date, pnl: AccountPnl, star
     except (APIError, RequestException, BrokerError, ConfigurationError, YahooDataError) as exc:
         st.warning(f"{strategy}: could not load the daily returns: {exc}")
         return
-    chart = account_returns_chart(days_between(daily_returns_pct(pnl.days, bases), start, end), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}: daily return vs {account_reader.BENCHMARK_SYMBOL}")
+    chart = account_returns_chart(
+        days_between(daily_returns_pct(pnl.days, bases), start, end), account_reader.BENCHMARK_SYMBOL, title=f"{strategy}:<br>daily return vs {account_reader.BENCHMARK_SYMBOL}"
+    )
     st.plotly_chart(chart, width="stretch")
 
 
@@ -74,11 +76,11 @@ def page_janus() -> None:
         hide_index=True,
         width="stretch",
         column_config={
-            "strategy": st.column_config.TextColumn("Strategy"),
+            "strategy": st.column_config.TextColumn("Strategy", width=130),
             "budget": st.column_config.NumberColumn("Budget", format="$%,.2f"),
-            "value": st.column_config.NumberColumn("Total value (inc. cash)", format="$%,.2f"),
+            "value": st.column_config.NumberColumn("Total value (inc. cash)", width=130, format="$%,.2f"),
             "cash": st.column_config.NumberColumn("Remaining cash", format="$%,.2f"),
-            "return_pct": st.column_config.NumberColumn("Return", format="%+.2f%%"),
+            "return_pct": st.column_config.NumberColumn("Return", width="small", format="%+.2f%%"),
             "max_drawdown_pct": st.column_config.NumberColumn("Max drawdown", format="%.2f%%"),
         },
     )

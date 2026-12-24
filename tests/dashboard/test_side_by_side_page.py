@@ -80,6 +80,13 @@ def test_metrics_table_has_no_spy_column_without_a_benchmark(tmp_path: Path) -> 
     assert "SPY" not in _metrics_table([_write_run(tmp_path, "alpha", 1000.0, None)]).columns
 
 
+def test_the_run_names_are_under_the_plot_not_beside_it(tmp_path: Path) -> None:
+    at = AppTest.from_function(_page_script, args=([_write_run(tmp_path, "alpha", 1000.0, None)],), default_timeout=30).run()
+
+    legend = json.loads(at.get("plotly_chart")[0].proto.spec)["layout"]["legend"]
+    assert legend["orientation"] == "h" and legend["y"] < 0
+
+
 def test_two_runs_of_one_strategy_keep_their_own_columns(tmp_path: Path) -> None:
     runs = [_write_run(tmp_path, "alpha", 1000.0, None, stamp) for stamp in ("2026-06-22_194053", "2026-06-22_201500")]
     for run, cagr in zip(runs, (0.1, 0.2), strict=True):

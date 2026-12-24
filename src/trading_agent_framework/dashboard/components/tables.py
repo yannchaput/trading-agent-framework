@@ -97,7 +97,7 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
     disabled_cols = [c for c in display_cols if c not in ("Select", *PICKER_COLUMNS)]
 
     column_config = {
-        "Select": st.column_config.CheckboxColumn("Select", width=60, pinned=True),
+        "Select": st.column_config.CheckboxColumn("Select", width="small", pinned=True),
         "Strategy": st.column_config.TextColumn("Strategy", width=130, pinned=True),
         "Run Date": st.column_config.TextColumn("Run Date"),
         # hidden to make room: near-constant across runs, still reachable from the table's column menu

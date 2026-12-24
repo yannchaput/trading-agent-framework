@@ -10,6 +10,7 @@ THEME_CSS = """
 .metric-card {
     background: #131722; border: 1px solid #2a2e39;
     border-radius: 8px; padding: 16px; text-align: center;
+    margin-bottom: 1rem;  /* cancels the -1rem st.markdown ends with, so wrapped rows do not touch */
 }
 .metric-card .label {
     font-size: 0.8rem; color: #8a8f98;
@@ -124,7 +125,9 @@ div[class*="st-key-run_description"] textarea {
     .metric-card { padding: 10px 8px; }
     .metric-card .value { font-size: 1.15rem; }
     [data-testid="stMainBlockContainer"] { padding-top: 3.75rem; }
-    .st-key-agents_review_list { max-height: 220px; }  /* the chosen review sits under the list */
+    /* The review list sits above the chosen review; its wrapper keeps the 520 px given in Python unless told otherwise. */
+    .st-key-agents_review_list { max-height: 220px; }
+    [data-testid="stLayoutWrapper"]:has(> .st-key-agents_review_list) { height: auto; flex-basis: auto; }
     [data-testid="stMainBlockContainer"] h1 { font-size: 1.75rem; }
 }
 </style>

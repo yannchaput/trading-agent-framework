@@ -36,7 +36,13 @@ _REGIME_LINE_COLOR = "#d1d4dc"
 _REGIME_BAND_OPACITY = {1: 0.10, 2: 0.30}  # by row: faint behind the portfolio, stronger on the regime row
 # Equity and drawdown charts are stacked: fixed (not auto-grown) left/right margins keep their plot areas, and so the
 # regime row above and the drawdowns below, on the same x pixels.
-_STACKED_MARGIN = dict(l=80, r=20, t=40, b=40)
+_STACKED_MARGIN = dict(l=80, r=20, t=90, b=40)
+# Between the title and the plot: over the plot, a legend covers the lines of a phone-sized chart. The top margin holds two
+# lines of it.
+LEGEND_ABOVE = dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
+LEGEND_MARGIN = dict(l=40, r=20, t=90, b=40)
+# Under the x-axis title, for long names: on a phone each takes its own line.
+LEGEND_BELOW = dict(orientation="h", y=-0.35, yanchor="top")
 _BENCHMARK_COLOR = "#f59e0b"  # the benchmark's dashed line on the equity and drawdown charts
 
 
@@ -181,7 +187,7 @@ def equity_curve_chart(
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=_STACKED_MARGIN,
-        legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
+        legend=LEGEND_ABOVE,
     )
     _label_date_axis(fig, regime)
     if x_range:
@@ -251,7 +257,7 @@ def drawdown_chart(equity: list[dict[str, Any]], title: str = "Drawdown", benchm
         hovermode="x unified",
         margin=_STACKED_MARGIN,
         # Inside the plot, bottom left: the drawdown hangs from the top and is shallow early on.
-        legend=dict(yanchor="bottom", y=0.01, xanchor="left", x=0.01),
+        legend=LEGEND_ABOVE,
     )
     fig.update_yaxes(tickformat=".1f", automargin=False)
     if "date" in df.columns:
@@ -291,31 +297,34 @@ def monthly_returns_heatmap(equity: list[dict[str, Any]], title: str = "Monthly 
     returns_df = returns.to_frame("return")
     returns_df["year"] = returns_df.index.year
     returns_df["month"] = returns_df.index.month
-    pivot = returns_df.pivot_table(values="return", index="year", columns="month", aggfunc="sum")
+    # Months down and years across: on a phone, twelve columns are too narrow for their figures.
+    pivot = returns_df.pivot_table(values="return", index="month", columns="year", aggfunc="sum")
 
     month_names = {1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun", 7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec"}
-    pivot.columns = [month_names.get(c, str(c)) for c in pivot.columns]
+    pivot.index = [month_names[month] for month in pivot.index]
 
     fig = go.Figure(
         data=go.Heatmap(
             z=pivot.values,
-            x=list(pivot.columns),
-            y=[str(y) for y in pivot.index],
+            x=[str(year) for year in pivot.columns],
+            y=list(pivot.index),
             colorscale=DIVERGING_SCALE,
             zmid=0,
             text=[[f"{v:.1f}%" if not np.isnan(v) else "" for v in row] for row in pivot.values],
             texttemplate="%{text}",
             textfont={"size": 10},
-            colorbar=dict(title="Return %"),
+            showscale=False,  # every cell prints its value
         )
     )
     fig.update_layout(
         title=title,
         template=CHART_TEMPLATE,
-        xaxis_title="Month",
-        yaxis_title="Year",
+        xaxis_title="Year",
+        yaxis_title="Month",
         margin=dict(l=40, r=20, t=40, b=40),
     )
+    fig.update_xaxes(type="category")
+    fig.update_yaxes(autorange="reversed")  # January on top
     return fig
 
 
@@ -506,6 +515,7 @@ def monthly_returns_distribution(
         bargap=0.05,
         barmode="overlay",
         margin=dict(l=40, r=20, t=40, b=40),
+        legend=LEGEND_BELOW,
     )
     return fig
 
@@ -577,8 +587,8 @@ def cumulative_returns_chart(
         title=title,
         template=CHART_TEMPLATE,
         hovermode="x unified",
-        margin=dict(l=40, r=20, t=40, b=40),
-        legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
+        margin=LEGEND_MARGIN,
+        legend=LEGEND_ABOVE,
     )
     _label_date_axis(fig, regime)
     fig.update_yaxes(title_text="Cumulative Return (%)", tickformat=".1f", **top)
@@ -683,8 +693,8 @@ def _rolling_metric(
         yaxis_title=y_label,
         template=CHART_TEMPLATE,
         hovermode="x unified",
-        margin=dict(l=40, r=20, t=40, b=40),
-        legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
+        margin=LEGEND_MARGIN,
+        legend=LEGEND_ABOVE,
     )
     return fig
 
@@ -910,8 +920,8 @@ def trades_chart(trades_data: dict[str, Any], title: str = "Trade Activity", ind
         height=450 + (140 if regime is not None else 0),
         template=CHART_TEMPLATE,
         hovermode="closest",
-        margin=dict(l=40, r=20, t=40, b=40),
-        legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
+        margin=LEGEND_MARGIN,
+        legend=LEGEND_ABOVE,
     )
     return fig
 
@@ -1080,7 +1090,7 @@ BENCHMARK_COLOR = "#eab308"  # the benchmark line of every backtest chart
 def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SPY", title: str = "Daily return vs benchmark") -> go.Figure:
     """The strategy's and the benchmark's move against the day before, in percent (`pnl.daily_returns_pct` rows), one line each in the backtest colours.
 
-    The last known value of each line is written at its end, in the line's colour;
+    The legend, above the plot, gives the last known value of each line;
     a day without a base is a gap.
     """
     if not any(row[key] is not None for row in rows for key in ("strategy", "benchmark")):
@@ -1090,25 +1100,18 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
         return fig
 
     series = [("Strategy", "strategy", STRATEGY_COLOR, dict(width=2)), (benchmark_label, "benchmark", BENCHMARK_COLOR, dict(width=1.5, dash="dash"))]
-    ends = {key: max((i for i, row in enumerate(rows) if row[key] is not None), default=None) for _, key, _, _ in series}
-    last = {key: rows[i][key] if i is not None else float("-inf") for key, i in ends.items()}
     fig = go.Figure()
     for name, key, color, line in series:
         values = [row[key] for row in rows]
-        # The two labels end the plot side by side: the higher value's sits above its point, the other below, so they never overlap.
-        higher = last[key] >= max(last.values())
+        last = next((value for value in reversed(values) if value is not None), None)
         fig.add_trace(
             go.Scatter(
                 x=[row["date"] for row in rows],
                 y=values,
-                name=name,
-                mode="lines+markers+text",
+                name=name if last is None else f"{name} {last:+.2f}%",
+                mode="lines+markers",
                 line=dict(color=color, **line),
                 marker=dict(size=6, color=color),
-                text=[f"{name} {value:+.2f}%" if i == ends[key] else "" for i, value in enumerate(values)],
-                textposition="top left" if higher else "bottom left",
-                textfont=dict(color=color, size=13),
-                cliponaxis=False,
                 connectgaps=False,
                 hovertemplate=f"%{{y:+.2f}}%<extra>{name}</extra>",
             )
@@ -1120,8 +1123,8 @@ def account_returns_chart(rows: list[dict[str, Any]], benchmark_label: str = "SP
         yaxis_title="Change vs the day before (%)",
         template=CHART_TEMPLATE,
         hovermode="x unified",
-        margin=dict(l=40, r=20, t=60, b=40),
-        legend=dict(yanchor="top", y=0.99, xanchor="left", x=0.01),
+        margin=LEGEND_MARGIN,
+        legend=LEGEND_ABOVE,
     )
     fig.update_xaxes(type="category")  # trading days only: no empty weekend gaps
     fig.update_yaxes(ticksuffix="%", tickformat="+.1f")
@@ -1216,7 +1219,7 @@ def benchmark_category_chart(models: Sequence[BenchmarkModel], categories: Seque
         barmode="group",
         xaxis=dict(title="Score (%)", range=[0, 100]),
         yaxis=dict(autorange="reversed"),
-        legend=dict(orientation="h", y=-0.35, yanchor="top"),  # under the x-axis title, one long model name per line
+        legend=LEGEND_BELOW,
         height=460,
     )
     return fig
@@ -1247,7 +1250,7 @@ def benchmark_speed_quality_chart(models: Sequence[BenchmarkModel], title: str =
         xaxis=dict(title="Median run time (s, log scale)", type="log"),
         yaxis=dict(title="Overall score (%)", range=[lowest, 102]),
         showlegend=True,
-        legend=dict(orientation="h", y=-0.35, yanchor="top"),  # under the x-axis title, one long model name per line
+        legend=LEGEND_BELOW,
         height=460,
     )
     return fig

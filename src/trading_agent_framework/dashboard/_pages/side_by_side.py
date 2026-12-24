@@ -9,6 +9,7 @@ import streamlit as st
 from trading_agent_framework.dashboard.components.charts import (
     BENCHMARK_COLOR,
     CHART_TEMPLATE,
+    LEGEND_BELOW,
     MODEL_COLORS,
     benchmark_equity,
 )
@@ -115,6 +116,7 @@ def page_side_by_side():
         template=CHART_TEMPLATE,
         hovermode="x unified",
         margin=dict(l=40, r=20, t=40, b=40),
+        legend=LEGEND_BELOW,
         height=650,
     )
     st.plotly_chart(fig, width="stretch")
