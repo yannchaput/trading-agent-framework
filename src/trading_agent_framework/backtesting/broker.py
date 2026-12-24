@@ -259,7 +259,8 @@ class BacktestBroker(Broker):
             from trading_agent_framework.brokers.alpaca.news import lazy_news_provider
             from trading_agent_framework.config.env import AlpacaCredentials
 
-            self._news_source = CutoffNewsProvider(GdeltNewsProvider(), lazy_news_provider(AlpacaCredentials.for_news))
+            gdelt = GdeltNewsProvider(company_name=lambda symbol, at: self._data_source.company_name(Asset(symbol), at))
+            self._news_source = CutoffNewsProvider(gdelt, lazy_news_provider(AlpacaCredentials.for_news))
         return self._news_source
 
     def company_id(self, symbol: str) -> str | None:

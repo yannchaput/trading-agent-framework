@@ -35,18 +35,20 @@ from trading_agent_strategies.bull_bear.prompts import BEAR_SYSTEM, BULL_SYSTEM,
 from trading_agent_strategies.bull_bear.state import StateStore
 from trading_agent_strategies.common.all_stocks.build import ensure_universe_history, universe_parameters
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
+from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
 from trading_agent_strategies.common.daily_bars import DailyBars, GateBars, YahooBars
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
-from trading_agent_strategies.common.sector_provider import SectorProvider
+from trading_agent_strategies.common.sector_provider import SectorProvider, Sectors
 from trading_agent_strategies.common.sessions import parse_rebalance_time
 from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
 from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 if TYPE_CHECKING:
     from trading_agent_framework.backtesting.runner import BacktestResult
+    from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
 
 _RESEARCH_TOOLS = {"search_news", "get_income_statement", "get_balance_sheet"}
 
@@ -85,7 +87,7 @@ class BullBearStrategy(OrderLoggingStrategy):
             universe: Tickers the weekly review draws candidates from.
             settings: Strategy parameters; the defaults when omitted.
             bars_source: Daily-bars source for paper/live (injected in tests); backtests read the data source.
-            sector_of: Maps a ticker to its sector (injected in tests); a cached yfinance lookup when omitted.
+            sector_of: Maps a ticker to its sector (injected in tests); yfinance when omitted, with the SEC industry code for a backtest's delisted companies.
             fundamentals_of: Maps a ticker and a time to its fundamentals (injected in tests); SEC EDGAR when omitted.
             **kwargs: Passed on to `Strategy`.
         """
@@ -195,7 +197,7 @@ class BullBearStrategy(OrderLoggingStrategy):
             rebalancer=Rebalancer(self, self.settings),
             universe_on=self._universe_on,
             bars=self._daily_bars(),
-            sector_of=self._sector_of or SectorProvider().get_sector,
+            sector_of=self._sector_of or self._sector_source(sec_client),
             fundamentals_of=self._fundamentals_of or SecFundamentals(sec_client, company_id=self.broker.company_id),
             momentum=CONFIG,
         )
@@ -234,6 +236,19 @@ class BullBearStrategy(OrderLoggingStrategy):
             return self.universe
         return month_universe(self._history, day, exclude={self.settings.parking_symbol})
 
+    def _sector_source(self, edgar: SecEdgarClient) -> Callable[[str], str]:
+        """Yahoo's sectors; in a backtest `Sectors`, because Yahoo's missing one would tell the agents which companies will disappear."""
+        if not self.is_backtesting:
+            return SectorProvider().get_sector
+        listed = edgar.tickers_by_cik()
+        sectors = Sectors(edgar, SectorProvider().get_sector)
+
+        def sector(symbol: str) -> str:
+            cik = self.broker.company_id(symbol)
+            return sectors.get(symbol, cik, listed=symbol in listed.get(cik or "", ()), at=self.clock.now())
+
+        return sector
+
     def _warn(self, message: str) -> None:
         self.log_warning(message)
 
@@ -263,10 +278,11 @@ class BullBearStrategy(OrderLoggingStrategy):
         # Recorded in settings.json (the runner writes `dict(strategy.parameters)`)
         self.parameters["universe"] = universe_parameters(built)
         benchmark = overrides.get("benchmark", self.parameters["benchmark_symbol"])
+        records = SecRecords(default_client(self.project_root), market_day(start), market_day(end))
         stocks = window_symbols(built.history, start, end, exclude={self.settings.parking_symbol})
         symbols = list(dict.fromkeys([*stocks, self.settings.parking_symbol, benchmark]))
         defaults: dict[str, Any] = dict(
-            data_source=partial(AllStocksBacktestData, stocks=built),  # prices from the universe's cache, not downloaded
+            data_source=partial(AllStocksBacktestData, stocks=built, records=records),  # prices from the universe's cache, not downloaded
             preload_assets=[Asset(symbol=symbol) for symbol in symbols],
             timestep="day",
             agent_telemetry=True,

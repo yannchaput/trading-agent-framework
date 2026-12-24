@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
@@ -19,21 +19,26 @@ from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
 from trading_agent_strategies.common.universe_history import market_day
 
+if TYPE_CHECKING:
+    from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
+
 
 class AllStocksBacktestData(BacktestDataSource):
     """Daily bars of every listing, dead companies included; tickers outside the universe come from Alpaca."""
 
-    def __init__(self, start: datetime, end: datetime, *, stocks: AllStocks, inner: BacktestDataSource | None = None) -> None:
+    def __init__(self, start: datetime, end: datetime, *, stocks: AllStocks, records: SecRecords | None = None, inner: BacktestDataSource | None = None) -> None:
         """Create the data source.
 
         Args:
             start: First day of the window.
             end: Last day of the window; no later bar is served.
             stocks: The built universe.
+            records: The SEC's filing tables, for the companies' names of the time; a strategy whose agents read news needs them.
             inner: Source of the sessions and of the tickers outside the universe; `AlpacaBacktestData` when omitted.
         """
         self.inner = inner if inner is not None else AlpacaBacktestData(start, end)
         self._end = market_day(end)
+        self._records = records
         self.name = f"alpaca_{stocks.cache_dir.name}"
         self._cache_dir = stocks.cache_dir
         self._listings: dict[str, list[Listing]] = {}
@@ -81,6 +86,14 @@ class AllStocksBacktestData(BacktestDataSource):
         """SEC company id of the owner of the ticker at `at`."""
         owner = self.owner(asset, at)
         return owner.cik if owner is not None else None
+
+    def company_name(self, asset: Asset, at: datetime) -> str | None:
+        """The name on the owner's last report before that day, else the universe's name of a company that is gone."""
+        owner = self.owner(asset, at)
+        if owner is None:
+            return None
+        name = self._records.name(owner.cik, market_day(at)) if self._records is not None else None
+        return name or (owner.name if owner.gone else None)
 
     def owner(self, asset: Asset, at: datetime) -> Listing | None:
         """The company that has the ticker at `at`; None when unknown."""

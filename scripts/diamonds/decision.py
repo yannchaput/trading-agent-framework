@@ -26,8 +26,8 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks, ensure_all_stocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
+from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
 from trading_agent_strategies.common.sessions import bar_dates
-from trading_agent_strategies.diamonds.companies import SecRecords
 from trading_agent_strategies.diamonds.parameters import DiamondsParams
 from trading_agent_strategies.diamonds.pool import MONTH, YEAR, PoolRow, pool_row
 

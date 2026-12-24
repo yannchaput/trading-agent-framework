@@ -20,7 +20,7 @@ A researcher looks for US stocks that fell hard and are turning around, a trader
 ## Contracts with other modules
 
 - **Prices shown to an agent are those really traded that day** (`traded_close`). `close` is adjusted for later splits and would show the future; percentages use it. Never give these agents `market_data_tools` or `indicator_tools`.
-- **Company names are those of the day** (`companies.py`), from the SEC's quarterly tables: a later name ("... Bitcoin Treasury") tells the future.
+- **Company names are those of the day** (`common/all_stocks/`), from the SEC's quarterly tables: a later name ("... Bitcoin Treasury") tells the future.
 - **A stock is left out while its ticker would tell the future** (`SecRecords.identified`): the universe knows a company by its last ticker, and `DFDV` beside "Janover" gives the change of business away. So is one without an SEC number: nearly all of those are dead. The report's basket uses the same rule, or the two would not hold the same stocks. Not caught: companies that file no 10-K/10-Q. A sector is today's, not that day's.
 - **A sector is never missing because a company is gone** (`Sectors`). Yahoo has no sector for a dead company, and a blank one would tell which stocks will disappear: those get the sector of their SEC industry code, in Yahoo's words.
 - **A source must be something a tool returned in this run**: a new research tool has to go through `tracked()` or register in `Sources`, or the researcher cannot cite it. It counts only for the stock it is about.

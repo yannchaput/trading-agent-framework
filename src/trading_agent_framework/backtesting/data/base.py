@@ -68,3 +68,7 @@ class BacktestDataSource(ABC):
     def company_id(self, asset: Asset, at: datetime) -> str | None:
         """SEC company id (CIK) of the owner of the ticker at `at`; None when the source does not know it."""
         return None
+
+    def company_name(self, asset: Asset, at: datetime) -> str | None:
+        """Name of the owner of the ticker at `at`, as it was called then; None when today's name applies or the source does not know it."""
+        return None

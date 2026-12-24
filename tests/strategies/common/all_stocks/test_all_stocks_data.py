@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 import pytest
@@ -21,6 +22,7 @@ from trading_agent_framework.utils.errors import BacktestDataError
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
 from trading_agent_strategies.common.universe_history import UniverseHistory
 
 BBBY, SPY = Asset("BBBY"), Asset("SPY")
@@ -163,3 +165,23 @@ def test_a_held_stock_whose_ticker_is_reused_is_closed_at_its_own_price(source: 
     assert broker.pull_positions() == []
     assert broker.get_account().cash == 1000
     assert asked == [("BBBY", OLD_LAST, "1")]
+
+
+class _Records:
+    """The SEC knows company 2 under an older name, and nothing of company 1."""
+
+    def name(self, cik: str | None, day: date) -> str | None:
+        return "Overstock" if cik == "2" and day == date(2024, 2, 7) else None
+
+
+def test_a_company_has_the_name_it_reported_under_that_day(source: AllStocksBacktestData) -> None:
+    source._records = cast(SecRecords, _Records())
+
+    assert source.company_name(BBBY, _close(date(2024, 2, 7))) == "Overstock"
+    assert source.company_name(BBBY, _close(date(2024, 1, 10))) == "Bed Bath"  # no report: the universe's name of a company that is gone
+    assert source.company_name(BBBY, _close(date(2024, 2, 8))) is None  # still listed: today's name applies
+    assert source.company_name(SPY, _close(date(2024, 2, 7))) is None
+
+
+def test_without_sec_records_only_a_company_that_is_gone_has_a_name(source: AllStocksBacktestData) -> None:
+    assert (source.company_name(BBBY, _close(date(2024, 1, 10))), source.company_name(BBBY, _close(date(2024, 2, 7)))) == ("Bed Bath", None)

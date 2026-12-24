@@ -337,6 +337,7 @@ def test_run_backtesting_passes_the_class_window_the_cached_prices_and_the_prelo
     captured: dict[str, Any] = {}
     monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(_history_of("AAA", "BBB", "CCC", "SHV"), [], tmp_path, {}))
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(agent_bull_bear, "SecRecords", lambda *args: None)  # no SEC table is read
     strategy, _ = _strategy(tmp_path, mode=TradingMode.BACKTESTING)
 
     strategy.run_backtesting()

@@ -25,10 +25,11 @@ from trading_agent_strategies.common.all_stocks import data as all_stocks_data
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.all_stocks.sec_records import SecRecords
 from trading_agent_strategies.common.sector_provider import SectorProvider
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.diamonds import DiamondsStrategy, agent_diamonds
-from trading_agent_strategies.diamonds.companies import PastCompanies, SecRecords
+from trading_agent_strategies.diamonds.companies import PastCompanies
 
 DAYS = weekdays(date(2024, 1, 2), date(2025, 2, 14))
 WINDOW = [day for day in DAYS if day >= date(2025, 1, 20)]  # 20 sessions
@@ -159,8 +160,8 @@ def test_a_backtest_buys_holds_and_loses_a_dead_company(
 
 def test_a_company_is_named_as_it_was_that_day(stocks: AllStocks, source: Callable[..., AllStocksBacktestData]) -> None:
     sessions = {day: session.close for day, session in zip(DAYS, market_sessions(DAYS), strict=True)}
-    edgar: Any = _Edgar()
-    companies = PastCompanies(stocks.history, source(sessions[WINDOW[0]], sessions[WINDOW[-1]], stocks=stocks), edgar, WINDOW[0], WINDOW[-1])
+    records = SecRecords(cast(Any, _Edgar()), WINDOW[0], WINDOW[-1])
+    companies = PastCompanies(stocks.history, source(sessions[WINDOW[0]], sessions[WINDOW[-1]], stocks=stocks, records=records), records)
 
     assert companies.name("ACME", sessions[date(2025, 2, 3)]) == "ACME ROCKETS INC"  # filed that day: known the next
     assert companies.name("ACME", sessions[date(2025, 2, 4)]) == "ACME BITCOIN TREASURY INC"

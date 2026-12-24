@@ -237,3 +237,35 @@ def test_a_ticker_that_changed_hands_is_searched_under_the_name_of_that_day(tmp_
     assert _headlines(provider.get_news(["BBBY"], end=end)) == ["Bed Bath & Beyond warns of bankruptcy"]
     assert _headlines(provider.get_news(["AAPL"], end=end)) == ["Apple rises"]
     assert asked == [("BBBY", end), ("AAPL", end)]
+
+
+@pytest.mark.parametrize(
+    ("registered", "short"),
+    [
+        ("STMICROELECTRONICS NV", "STMICROELECTRONICS"),
+        ("HI-CRUSH PARTNERS LP", "HI-CRUSH PARTNERS"),
+        ("CLAYTON WILLIAMS ENERGY INC /DE", "CLAYTON WILLIAMS ENERGY"),
+        ("ABERCROMBIE & FITCH CO /DE/", "ABERCROMBIE & FITCH"),
+        ("UNIVERSAL DISPLAY CORP \\PA\\", "UNIVERSAL DISPLAY"),
+        ("UNIVERSAL DISPLAY CORP PA", "UNIVERSAL DISPLAY"),
+    ],
+)
+def test_short_name_drops_the_endings_of_sec_names(registered: str, short: str) -> None:
+    assert short_name(registered) == short
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("Abercrombie & Fitch Co", "abercrombie fitch shares jump"),  # titles read from a URL (before 2019-09-23) have no punctuation
+        ("U.S. Silica Holdings, Inc.", "why u s silica stock popped"),
+        ("Wix.com Ltd.", "Wix.com beats estimates"),
+        ("McDonald's Corp", "mcdonalds raises its dividend"),
+    ],
+)
+def test_a_company_name_matches_a_title_whatever_the_punctuation(tmp_path: Path, name: str, title: str) -> None:
+    _day(tmp_path / "gkg", "2018-08-07", [_row("20180807100000", title), _row("20180807110000", "Apple rises")])
+
+    articles = _provider(tmp_path, {"ANY": name}).get_news(["ANY"], end=datetime(2018, 8, 7, 23, tzinfo=UTC))
+
+    assert _headlines(articles) == [title]
