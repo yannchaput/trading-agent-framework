@@ -10,6 +10,7 @@ THEME_CSS = """
 .metric-card {
     background: #131722; border: 1px solid #2a2e39;
     border-radius: 8px; padding: 16px; text-align: center;
+    margin-bottom: 1rem;  /* cancels the -1rem st.markdown ends with, so wrapped rows do not touch */
 }
 .metric-card .label {
     font-size: 0.8rem; color: #8a8f98;
@@ -22,6 +23,13 @@ THEME_CSS = """
 .metric-card .spy { font-size: 0.7rem; font-style: italic; color: #8a8f98; }
 .metric-card .value.positive { color: #22c55e; }
 .metric-card .value.negative { color: #ef4444; }
+.metric-card details.help { display: inline; }
+.metric-card details.help summary { display: inline; list-style: none; cursor: help; padding: 0 6px; }
+.metric-card details.help summary::-webkit-details-marker { display: none; }
+.metric-card details.help[open] {
+    display: block; text-align: left; white-space: pre-line;
+    text-transform: none; letter-spacing: normal;
+}
 .strategy-badge {
     display: inline-block; background: rgba(34, 211, 238, 0.12);
     color: #22d3ee; padding: 2px 8px; border-radius: 4px;
@@ -111,6 +119,16 @@ div[class*="st-key-run_description"] textarea {
     color: #d1d4dc !important;
     -webkit-text-fill-color: #d1d4dc !important;
     opacity: 1 !important;
+}
+/* A phone. */
+@media (max-width: 640px) {
+    .metric-card { padding: 10px 8px; }
+    .metric-card .value { font-size: 1.15rem; }
+    [data-testid="stMainBlockContainer"] { padding-top: 3.75rem; }
+    /* The review list sits above the chosen review; its wrapper keeps the 520 px given in Python unless told otherwise. */
+    .st-key-agents_review_list { max-height: 220px; }
+    [data-testid="stLayoutWrapper"]:has(> .st-key-agents_review_list) { height: auto; flex-basis: auto; }
+    [data-testid="stMainBlockContainer"] h1 { font-size: 1.75rem; }
 }
 </style>
 """

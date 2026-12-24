@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -108,10 +110,44 @@ def test_paper_tab_lists_the_paper_strategies_and_shows_the_first_ones_pnl(env_d
 def test_the_account_value_is_the_first_card(env_dir: Path, monkeypatch: pytest.MonkeyPatch, script: Callable[[], None]) -> None:
     at, _ = _run(script, monkeypatch, PNL)
 
-    cards = [column.markdown[0].value for column in at.columns]
+    cards = [md.value for md in at.markdown if 'class="metric-card"' in md.value]
     assert len(cards) == 4
     assert "Account value" in cards[0] and "$1,234.50" in cards[0] and "+$" not in cards[0]  # a level, not a gain
     assert "Realized" in cards[1] and "Unrealized now" in cards[2] and "Total" in cards[3]
+
+
+def _kinds(at: AppTest) -> list[str]:
+    """The page's elements, top to bottom."""
+    return [element.type for element in at.main]
+
+
+def test_the_positions_come_before_the_plots(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    at, _ = _run(_live_script, monkeypatch, PNL)
+
+    kinds = _kinds(at)
+    assert kinds.index("dataframe") < kinds.index("plotly_chart")
+
+
+def test_the_positions_table_starts_with_the_result(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    at, _ = _run(_live_script, monkeypatch, PNL)
+
+    assert list(at.dataframe[0].value.columns) == ["symbol", "unrealized_pl", "unrealized_plpc", "market_value", "qty", "avg_entry_price", "current_price"]
+    assert json.loads(at.dataframe[0].proto.columns)["symbol"]["pinned"] is True
+
+
+def test_a_warning_about_the_figures_comes_before_the_positions(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    at, _ = _run(_live_script, monkeypatch, replace(PNL, unpriced=["AAA"]))
+
+    kinds = _kinds(at)
+    assert kinds.index("warning") < kinds.index("dataframe")
+
+
+def test_positions_without_a_fill_history_still_show(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    at, _ = _run(_live_script, monkeypatch, replace(PNL, days=[], realized_total=0.0))
+
+    assert not at.exception
+    assert at.dataframe[0].value["symbol"].tolist() == ["AAA"]
+    assert any("No fill history" in info.value for info in at.info)
 
 
 def test_a_broken_janus_config_shows_its_error_and_keeps_the_standalone_strategies(env_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

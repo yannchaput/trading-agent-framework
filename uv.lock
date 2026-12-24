@@ -2897,7 +2897,7 @@ requires-dist = [
     { name = "pypdf", specifier = ">=6.19.0" },
     { name = "python-dotenv", specifier = ">=1.2" },
     { name = "rich", specifier = ">=13.9" },
-    { name = "streamlit", marker = "extra == 'dashboard'", specifier = ">=1.40" },
+    { name = "streamlit", marker = "extra == 'dashboard'", specifier = ">=1.68" },
     { name = "vectorbt", specifier = ">=1.1.0,<2.0" },
     { name = "websockets", specifier = ">=16.1,<17" },
     { name = "yfinance", specifier = ">=0.2.61" },

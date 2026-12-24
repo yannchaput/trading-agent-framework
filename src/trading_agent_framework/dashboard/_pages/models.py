@@ -15,7 +15,7 @@ from trading_agent_framework.dashboard.components.charts import (
     benchmark_scenario_heatmap,
     benchmark_speed_quality_chart,
 )
-from trading_agent_framework.dashboard.components.metric_cards import format_duration, render_metric_card
+from trading_agent_framework.dashboard.components.metric_cards import card_grid, format_duration, render_metric_card
 from trading_agent_framework.dashboard.components.tables import render_benchmark_summary_table, scenario_runs_frame
 from trading_agent_framework.dashboard.models import BenchmarkModel, BenchmarkRun, BenchmarkRunRef, ScenarioRuns
 from trading_agent_framework.dashboard.reader import load_description, save_description
@@ -168,8 +168,8 @@ def _render_headline_cards(ran: Sequence[BenchmarkModel]) -> None:
         ("⚡ Fastest (tokens/s)", f"{fastest.median_tokens_per_s:.0f}" if fastest else "—", fastest),
         ("⏱ Lowest median run", f"{quickest.median_run_s:.1f} s" if quickest else "—", quickest),
     ]
-    for column, (label, figure, model) in zip(st.columns(len(cards)), cards, strict=True):
-        with column:
+    with card_grid(len(cards)):
+        for label, figure, model in cards:
             render_metric_card(label, figure, detail=model.display_name if model else None)
 
 

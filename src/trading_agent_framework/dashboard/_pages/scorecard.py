@@ -102,15 +102,16 @@ def page_scorecard():
         rows.append(
             {
                 "Strategy": ref.strategy_name,
-                "Run Date": ref.run_ts.replace("_", " "),
-                "Mode": ref.mode,
-                "Budget": settings.budget if settings else 0,
-                "Period": period,
+                # The results next to the strategy: a phone shows no more than that without a swipe.
                 "CAGR%": (metrics.cagr_strategy * 100) if metrics else 0,
                 "Sharpe": metrics.sharpe_strategy if metrics else 0,
                 "Sortino": metrics.sortino_strategy if metrics else 0,
                 "Max DD%": (metrics.max_drawdown_strategy * 100) if metrics else 0,
                 "Volatility%": (metrics.volatility_strategy * 100) if metrics else 0,
+                "Run Date": ref.run_ts.replace("_", " "),
+                "Mode": ref.mode,
+                "Budget": settings.budget if settings else 0,
+                "Period": period,
                 "Model": model,
                 "Broker": broker,
                 "Slippage fee": slippage_bps,

@@ -1,16 +1,22 @@
 """Metric KPI card components."""
 
+from contextlib import AbstractContextManager
 from html import escape
 
 import streamlit as st
 
 
-def _format_value(value: float | str, fmt: str, is_pct: bool) -> str:
+def format_value(value: float | str, fmt: str, is_pct: bool) -> str:
     """Format a card value: a percentage or a plain number, strings untouched."""
     if not isinstance(value, (int, float)):
         return str(value)
     spec = fmt or (".1f" if is_pct else ".2f")
     return f"{value * 100:{spec}}%" if is_pct else f"{value:{spec}}"
+
+
+def card_grid(columns: int) -> AbstractContextManager[object]:
+    """A row of `columns` metric cards on a desktop, wrapping to two per row on a phone. Use as a context manager."""
+    return st.grid(columns, min_column_width=140)
 
 
 def render_metric_card(
@@ -23,16 +29,16 @@ def render_metric_card(
     spy: float | None = None,
     detail: str | None = None,
 ) -> None:
-    """Render a single KPI metric card. Use inside st.columns().
+    """Render a single KPI metric card. Use inside `card_grid()`.
 
     `detail` adds a small plain line under the value, for text too long to sit in the value (a model name).
 
     `spy` adds the same metric for SPY under the value, in small italics, formatted like the value.
 
     `tone` ("positive"/"negative") overrides the colour, which otherwise follows the sign of a numeric value.
-    `help` adds an ⓘ next to the label whose hover tooltip shows that text.
+    `help` adds an ⓘ next to the label, which shows that text on hover and, for a touch screen, on tap.
     """
-    display = _format_value(value, fmt, is_pct)
+    display = format_value(value, fmt, is_pct)
     css_class = ""
     if isinstance(value, (int, float)):
         css_class = "positive" if value >= 0 else "negative"
@@ -42,9 +48,9 @@ def render_metric_card(
 
     # &#10; keeps the tooltip's line breaks without a real newline: a blank line would end the HTML block below.
     tip = escape(help, quote=True).replace("\n", "&#10;") if help else ""
-    hint = f' <span title="{tip}" style="cursor: help;">ⓘ</span>' if help else ""
+    hint = f' <details class="help"><summary title="{tip}">ⓘ</summary>{tip}</details>' if help else ""
 
-    spy_line = f'<div class="spy">SPY {_format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
+    spy_line = f'<div class="spy">SPY {format_value(spy, fmt, is_pct)}</div>' if spy is not None else ""
 
     detail_line = f'<div class="detail">{escape(detail)}</div>' if detail is not None else ""
 
@@ -86,20 +92,20 @@ def render_header_card(
     `parameters` is the run's settings.json `parameters`; its `universe.mode == "point_in_time"` (cross_momentum and
     bull_bear backtests) selects the Universe line, anything else is today's list.
     """
-    cols = st.columns(4)
-    with cols[0]:
-        st.markdown(f"**Strategy:** {strategy_name}")
-        st.markdown(f"**Run:** {run_ts}")
-    with cols[1]:
-        st.markdown(f"**Period:** {period_start} → {period_end}")
-        st.markdown(f"**Budget:** ${budget:,.0f}")
-    with cols[2]:
-        st.markdown(f"**Mode:** {mode}")
-        st.markdown(f"**Data:** {data_source}")
-    with cols[3]:
-        if model:
-            st.markdown(f"**Model:** `{model}`")
-        if backtest_time > 0:
-            st.markdown(f"**Time:** {format_duration(backtest_time)}")
+    with card_grid(4):
+        with st.container():
+            st.markdown(f"**Strategy:** {strategy_name}")
+            st.markdown(f"**Run:** {run_ts}")
+        with st.container():
+            st.markdown(f"**Period:** {period_start} → {period_end}")
+            st.markdown(f"**Budget:** ${budget:,.0f}")
+        with st.container():
+            st.markdown(f"**Mode:** {mode}")
+            st.markdown(f"**Data:** {data_source}")
+        with st.container():
+            if model:
+                st.markdown(f"**Model:** `{model}`")
+            if backtest_time > 0:
+                st.markdown(f"**Time:** {format_duration(backtest_time)}")
     st.markdown(f"**Universe:** {_universe_label(parameters)}")  # full width: too long for a column
     st.divider()

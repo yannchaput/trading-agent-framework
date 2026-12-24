@@ -27,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dashboard = ["streamlit>=1.40", "pandas>=2.0"]
+dashboard = ["streamlit>=1.68", "pandas>=2.0"]
 
 [project.scripts]
 agent = "trading_agent_framework.main:main"
@@ -57,7 +57,7 @@ dev = [
     "bump-my-version>=1.8.7",
 ]
 #batch-universe =["alpaca-py>=0.43.5", "yfinance>=0.2"]
-#dashboard = ["streamlit>=1.40", "pandas>=2.0"]
+#dashboard = ["streamlit>=1.68", "pandas>=2.0"]
 
 [tool.ruff]
 line-length = 200

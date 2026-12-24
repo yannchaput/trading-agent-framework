@@ -98,8 +98,8 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
 
     column_config = {
         "Select": st.column_config.CheckboxColumn("Select", width="small", pinned=True),
-        "Strategy": st.column_config.TextColumn("Strategy", pinned=True),
-        "Run Date": st.column_config.TextColumn("Run Date", pinned=True),
+        "Strategy": st.column_config.TextColumn("Strategy", width="medium", pinned=True),
+        "Run Date": st.column_config.TextColumn("Run Date"),
         # hidden to make room: near-constant across runs, still reachable from the table's column menu
         "Mode": None,
         "Budget": {**st.column_config.NumberColumn("Budget", format="$%,.0f"), "hidden": True},
@@ -189,8 +189,7 @@ def render_benchmark_summary_table(models: Sequence[BenchmarkModel], categories:
     frame = benchmark_summary_frame(models, categories)
     score_columns = ["Overall score (all categories)", "Score (math excluded)", *(category.capitalize() for category in categories)]
     short = {"Overall score (all categories)": "Overall", "Score (math excluded)": "Excl. math"}  # headers that would force wide columns
-    column_config: dict[str, Any] = {"Model": st.column_config.TextColumn(pinned=True)}
-    column_config |= {column: st.column_config.ProgressColumn(short.get(column, column), width="small", min_value=0, max_value=100, format="%.0f%%") for column in score_columns}
+    column_config: dict[str, Any] = {column: st.column_config.ProgressColumn(short.get(column, column), width="small", min_value=0, max_value=100, format="%.0f%%") for column in score_columns}
     column_config |= {
         "Avg tool calls": st.column_config.NumberColumn(format="%.2f"),
         "Median run (s)": st.column_config.NumberColumn(format="%.1f"),
@@ -245,7 +244,7 @@ def render_reviews_table(ref: RunRef) -> None:
 
     left, right = st.columns([1, 3])
     with left:
-        with st.container(height=520):
+        with st.container(height=520, key="agents_review_list"):
             index = st.radio("Review", range(len(loaded.records) - 1, -1, -1), format_func=label, label_visibility="collapsed", key=f"agents_review_{ref.path}")
     with right:
         st.json(loaded.records[index], expanded=True)

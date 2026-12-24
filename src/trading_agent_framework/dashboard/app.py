@@ -25,7 +25,7 @@ NAV_PAGES = (
     ("Backtesting", "backtesting", page_backtesting),
     ("Models", "models", page_models),
 )
-DEFAULT_PAGE = "Backtesting"
+DEFAULT_PAGE = "Live"
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
         page_title="Yann's Trading Bots",
         page_icon=str(ASSETS / "logo-icon.svg"),
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="auto",  # open on a desktop, closed on a phone, where it covers the page
     )
     apply_theme()
     st.logo(str(ASSETS / "logo.svg"), icon_image=str(ASSETS / "logo-icon.svg"), size="large")

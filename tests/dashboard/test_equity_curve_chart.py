@@ -10,9 +10,12 @@ import pytest
 from trading_agent_framework.dashboard.components.charts import (
     REGIME_BAND_COLORS,
     benchmark_equity,
+    cumulative_returns_chart,
     drawdown_chart,
     equity_curve_chart,
+    monthly_returns_distribution,
     monthly_returns_heatmap,
+    rolling_volatility_chart,
 )
 
 T0 = datetime(2026, 9, 1, 20, 0, tzinfo=UTC)
@@ -105,10 +108,25 @@ def test_drawdown_without_benchmark_is_unchanged() -> None:
     assert [t.name for t in cast(Any, fig.data)] == ["Drawdown %"]
 
 
-def test_drawdown_legend_overlays_the_plot_on_the_left() -> None:
-    fig = drawdown_chart(EQUITY, benchmark=benchmark_equity(CUMULATIVE, 1000.0))
-    legend = fig.layout.legend
-    assert legend.xanchor == "left" and 0 <= legend.x < 0.5  # inside the plot, not in the right margin
+def test_legends_are_above_the_plot_not_over_the_lines() -> None:
+    dates, returns = pd.date_range("2025-01-01", periods=200).strftime("%Y-%m-%d").tolist(), [0.001, -0.001] * 100
+    equity = [{"date": "2026-11-03", "value": 1010.0}, {"date": "2026-11-04", "value": 1000.0}]
+    figures = [
+        equity_curve_chart(equity),
+        drawdown_chart(equity),
+        rolling_volatility_chart(dates, returns, returns),
+        cumulative_returns_chart({"dates": dates, "strategy": returns, "benchmark": returns}),
+    ]
+
+    for fig in figures:
+        legend = fig.layout.template.layout.legend
+        assert legend.orientation == "h" and legend.y > 1 and fig.layout.legend.y is None, fig.layout.title.text
+
+
+def test_a_legend_of_many_names_is_under_the_plot() -> None:
+    legend = monthly_returns_distribution([0.01, -0.02, 0.03], benchmark_monthly=[0.01, 0.0, 0.02]).layout.legend
+
+    assert legend.orientation == "h" and legend.y < 0
 
 
 def test_drawdown_and_equity_share_horizontal_margins_so_their_plots_align() -> None:
@@ -146,8 +164,10 @@ def test_monthly_heatmap_measures_the_first_month_from_the_budget() -> None:
     fig = monthly_returns_heatmap(equity, budget=1000.0)
 
     heatmap = cast(Any, fig.data)[0]
-    assert list(heatmap.x) == ["Jan", "Feb"]
-    assert list(heatmap.z[0]) == pytest.approx([10.0, 10.0])
+    # Months down, years across: twelve columns of figures overlap on a phone.
+    assert list(heatmap.y) == ["Jan", "Feb"]
+    assert [row[0] for row in heatmap.z] == pytest.approx([10.0, 10.0])
+    assert cast(Any, fig.layout).yaxis.autorange == "reversed"  # January on top
 
 
 def test_monthly_heatmap_shows_a_run_shorter_than_two_months() -> None:
