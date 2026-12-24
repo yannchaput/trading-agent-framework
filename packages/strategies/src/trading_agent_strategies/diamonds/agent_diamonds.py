@@ -255,7 +255,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         """Have the trader work through the order sheet, then finish by code what it must not leave out."""
         prices = {symbol: item.price for symbol, item in held.items()}
         prices |= {asset.symbol: price for asset, price in self.get_last_prices(research.picks).items() if price is not None}
-        lines = build_sheet(research.holdings, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self._params)
+        lines = build_sheet(research.holdings, {symbol: item.quantity for symbol, item in held.items()}, prices, self.portfolio_value, self.spendable_cash(), self._params)
         self._desk.set_sheet(lines)
         for line in lines:
             self.log_info(f"order sheet: {line.action} {line.shares:f} {line.symbol} (now {line.current_weight:.1%})")

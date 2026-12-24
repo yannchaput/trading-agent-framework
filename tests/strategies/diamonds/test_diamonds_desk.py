@@ -216,3 +216,11 @@ def test_order_tools_are_marked_as_trading() -> None:
     _, tools, _ = _desk()
 
     assert [vars(tools[name]).get("mutates_trading") for name in ("submit_order", "close_position", "get_orders")] == [True, True, None]
+
+
+def test_a_sale_leaves_out_the_shares_of_a_trim_still_open() -> None:
+    desk, _, broker = _desk(_line("SELL", "sell", 87))  # 100 are held, 13 of them already on sale
+
+    desk.place_required()
+
+    assert _sent(broker) == [("SELL", "sell", 87)]

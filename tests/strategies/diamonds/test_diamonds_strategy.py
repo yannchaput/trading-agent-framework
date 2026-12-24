@@ -213,6 +213,20 @@ def test_a_pick_without_the_cash_for_half_a_position_is_not_held(world: _World) 
     assert (world.orders, world.strategy._state.holdings) == ([], {})
 
 
+def test_a_large_holding_pays_for_a_new_stock(world: _World) -> None:
+    world.hold("HELD", 42)
+    world.broker.account = AccountBalances(cash=Decimal(300), portfolio_value=Decimal(10_000), buying_power=Decimal(10_000))
+
+    def trade(tools: dict[str, Callable[..., Any]]) -> None:
+        assert "error" not in tools["submit_order"](symbol="HELD", quantity=17.600001, side="sell")
+        _buys("ACME", 19)(tools)
+
+    world.session(date(2026, 9, 14), [_picks("ACME", reviews=(_review("HELD"),))], [trade])
+
+    assert world.orders == [("sell", "HELD"), ("buy", "ACME")]
+    assert [float(order.quantity or 0) for order in world.broker.submitted] == pytest.approx([17.6, 19.6], abs=0.001)
+
+
 def test_only_fallen_stocks_that_rise_again_are_offered(world: _World) -> None:
     seen: list[dict[str, Any]] = []
     world.session(date(2026, 9, 14), [lambda tools: seen.append(tools["search_fallen_stocks"]()), _picks()])

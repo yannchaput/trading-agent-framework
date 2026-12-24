@@ -104,8 +104,8 @@ class OrderDesk:
                 if affordable < line.shares * _LEAST_POSITION:
                     return {"error": f"not enough cash for half a position in {symbol}: it is not bought"}
                 order, quantity = submit_buy(strategy, symbol, min(quantity, affordable), float(line.price))
-            elif quantity == line.shares and line.action == "sell":
-                order = strategy.close_position(symbol)
+            elif line.action == "sell" and ((position := strategy.get_position(symbol)) is None or position.quantity == quantity):
+                order = strategy.close_position(symbol)  # not while a trim is open: it would sell those shares twice
             else:
                 order = strategy.submit_order(strategy.create_order(symbol, quantity, "sell"))
         except BrokerUncertainError as exc:
