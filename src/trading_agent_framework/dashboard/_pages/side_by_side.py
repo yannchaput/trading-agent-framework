@@ -30,20 +30,22 @@ METRICS = [
 ]
 
 
-def _metrics_frame(runs: Sequence[Run], spy_metrics: MetricSet | None, benchmark_label: str, benchmark_run: str) -> pd.DataFrame:
-    """One row per metric (after the run date) and one column per run, then the benchmark's when `spy_metrics` is given.
+def _run_label(run: Run) -> str:
+    """The strategy and the run's date and time, as the Scorecard writes them: two runs of one strategy can share a day."""
+    return f"{run.ref.strategy_name} ({run.ref.run_ts.replace('_', ' ')})"
 
-    A run's column carries its full timestamp: two runs of one strategy, even on the same day, need distinct names.
-    """
+
+def _metrics_frame(runs: Sequence[Run], spy_metrics: MetricSet | None, benchmark_label: str, benchmark_run: str) -> pd.DataFrame:
+    """One row per metric (after the run's date and time) and one column per run, then the benchmark's when `spy_metrics` is given."""
 
     def cells(metrics: MetricSet | None, suffix: str) -> list[str]:
         return [format_value(getattr(metrics, field.replace("_strategy", suffix), 0), ".2f", is_pct) for _, field, is_pct in METRICS]
 
-    table = {"Metric": ["Run date", *(label for label, _, _ in METRICS)]}
+    table = {"Metric": ["Run date", "Run time", *(label for label, _, _ in METRICS)]}
     for run in runs:
-        table[f"{run.ref.strategy_name} ({run.ref.run_ts})"] = [run.ref.run_ts[:10], *cells(run.metrics, "_strategy")]
+        table[_run_label(run)] = [run.ref.run_ts[:10], run.ref.run_ts[11:], *cells(run.metrics, "_strategy")]
     if spy_metrics is not None:
-        table[benchmark_label] = [f"as in {benchmark_run}", *cells(spy_metrics, "_benchmark")]
+        table[benchmark_label] = [f"as in {benchmark_run}", "", *cells(spy_metrics, "_benchmark")]
     return pd.DataFrame(table)
 
 
@@ -84,7 +86,7 @@ def page_side_by_side():
         else:
             continue
 
-        label = f"{run.ref.strategy_name} ({run.ref.run_ts[:10]})"
+        label = _run_label(run)
         benchmark = benchmark_equity(load_cumulative_returns(run.ref), run.settings.budget if run.settings else 10000.0)
         if benchmark:
             benchmarks.append((benchmark, label, run))
@@ -137,5 +139,5 @@ def page_side_by_side():
     for label, attr, _ in METRICS:
         best = max(runs, key=lambda r, a=attr: getattr(r.metrics, a, -999))
         best_val = getattr(best.metrics, attr, 0)
-        summaries.append(f"- **{label}**: {best.ref.strategy_name} - {best.ref.run_ts[:10]} ({best_val:.3f})")
+        summaries.append(f"- **{label}**: {_run_label(best)}: {best_val:.3f}")
     st.markdown("\n".join(summaries))

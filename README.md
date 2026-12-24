@@ -286,7 +286,7 @@ both sides). The run's totals are in
 
 ### 📊 Strategy Dashboard
 
-Compare backtesting runs across all strategies, and the local vLLM models benchmarked for the agents, in a dark-themed Streamlit web app with two tabs.
+Follow the live and paper accounts, compare backtesting runs across all strategies, and compare the local vLLM models benchmarked for the agents, in a dark-themed Streamlit web app with five tabs: Live, Paper, Janus, Backtesting and Models.
 
 The dashboard opens on the Live tab, and its layout adapts to a phone: same figures, fewer per row.
 
@@ -294,13 +294,15 @@ The dashboard opens on the Live tab, and its layout adapts to a phone: same figu
 
 **What it shows:**
 
-- **Backtesting tab** — the three pages below, reached from the sidebar:
+- **Live and Paper tabs** — one strategy's broker account (Alpaca or Tastytrade), refreshed every 2 minutes: account value, realized and unrealized P&L, open positions, P&L per day, and daily return vs SPY. A strategy is listed only if its env file sets `DASHBOARD_DISPLAY=true`.
+- **Janus tab** — every strategy's slice of the shared Alpaca account, live or paper: return, value, max drawdown, budget and remaining cash, with each slice's daily return vs SPY.
+- **Backtesting tab** — the three pages below, reached from the switcher at the top of the page:
   - **Scorecard page** — aggregate table of all strategies' latest runs with key metrics (CAGR, Sharpe, Sortino, Max DD, Win Days%, etc.)
   - **Run Detail page** — deep dive into a single run with equity curve (with cash/asset decomposition), drawdown chart, cumulative returns vs SPY benchmark, rolling Sharpe/Sortino/volatility charts, monthly returns heatmap, daily returns distribution, parameters & LLM telemetry table, and yearly returns vs benchmark table. The **Agents** sub-tab (before Parameters; only for a run that wrote a `reviews.jsonl`: bill_ackman, bull_bear) lists its reviews as one row each — date, completed/abandoned, stage, holdings, target weights, forced exits, orders, error — with a clickable list of reviews beside the selected review's full record (verdicts, picks, bull/bear cases...) as JSON.
-  - **Side-by-Side page** — compare two runs across all metrics.
+  - **Side-by-Side page** — compare two or more runs: equity curves on one plot, the key metrics in one table, and the best run for each metric.
 - **Models tab** — pick a benchmark run (latest by default): best/fastest model cards, a summary table (overall and per-category scores, runs passed, text tool calls, latency, tokens/s), category bars, a quality-vs-speed scatter, a per-scenario heatmap, and a drill-down listing each repeat's checks with their pass/fail reasons.
 
-**Data sources:** Reads from `logs/` directory — auto-discovers backtesting runs by scanning for `*_tearsheet_metrics.json` files. No manual indexing needed.
+**Data sources:** The Backtesting tab finds its runs by scanning `logs/` for `metrics.json` files; no manual indexing needed. Live and Paper read the broker accounts with the keys in `env/`, and Janus also reads its own ledger.
 
 **Why:** Rapidly compare strategy performance, debug LLM agent behavior (token usage, latency, call counts), and validate that config changes (model, tools, prompts) produce measurable improvements.
 
