@@ -40,6 +40,7 @@ LIVE_FILE = "us_stock_universe_all.json"
 WARMUP_DAYS = warmup_calendar_days(300)  # the sessions the strategies ask for before the first month
 SAME_BARS = 20  # two series ending with this many identical closes and volumes are one company
 FIRST_ALPACA_DAY = date(2016, 1, 4)
+ALPACA_DELAY = timedelta(minutes=15)
 FIRST_MONTH = date(2017, 3, 1)  # the 12-1 month return needs 274 sessions
 
 
@@ -121,6 +122,11 @@ def ensure_universe_history(start: date, end: date, *, output_dir: Path | None =
     return ensure_all_stocks(start, end, spec=TOP_STOCKS, output_dir=output_dir)
 
 
+def _market_today() -> date:
+    """The date in New York, 15 minutes late: Alpaca refuses newer prices, and the build asks for every day before this one."""
+    return (datetime.now(MARKET_TZ) - ALPACA_DELAY).date()
+
+
 def ensure_all_stocks(
     start: date,
     end: date,
@@ -128,7 +134,7 @@ def ensure_all_stocks(
     spec: UniverseSpec = ALL_STOCKS,
     output_dir: Path | None = None,
     cache_dir: Path | None = None,
-    today: Callable[[], date] = date.today,
+    today: Callable[[], date] = _market_today,
     pool: Callable[[], batch.HistoryPool] | None = None,
     edgar: SecEdgarClient | None = None,
     bars_client: market_data.AlpacaStockDataClient | None = None,
