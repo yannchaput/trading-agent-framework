@@ -31,6 +31,7 @@
 [x] ~~Replace every instance variable `self.` with `self.vars` to avoid namespace collisions~~
 
 ## Evolutions
+[ ] Next agentic strategy 'release_rank' (cf the pdf in the studies)
 [ ] [fast_decision_topstepx](https://lumibot.lumiwealth.com/agents_example_fast_decision_topstepx_futures_bot.html)
 [ ] Pick undone strategies from lumibot
 
