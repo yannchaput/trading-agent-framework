@@ -34,6 +34,13 @@ class _Edgar:
         return {"name": {IAC: "Match Group, Inc."}.get(cik, "SOMETHING ELSE")}
 
 
+class _Foreign(_Edgar):
+    """The same filings as foreign annual reports."""
+
+    def get_filers_table(self, year: int, quarter: int) -> str:
+        return super().get_filers_table(year, quarter).replace("10-Q", "40-F")
+
+
 def _records(*rows: tuple[str, str, str, str], renames: Mapping[str, Sequence[tuple[str, date]]] | None = None, listings: Sequence[Listing] = ()) -> SecRecords:
     edgar: Any = _Edgar(*rows)
     return SecRecords(edgar, date(2020, 1, 1), date(2021, 12, 31), renames or {}, listings)
@@ -113,11 +120,6 @@ def test_before_alpaca_knows_renames_the_ticker_is_the_one_in_the_sec_files(monk
 
 def test_the_ticker_in_a_foreign_annual_report_is_not_taken_for_the_american_one() -> None:
     """Methanex files as `MX`, its ticker in Toronto: MX was another company in New York."""
-
-    class _Foreign(_Edgar):
-        def get_filers_table(self, year: int, quarter: int) -> str:
-            return super().get_filers_table(year, quarter).replace("10-Q", "40-F")
-
     edgar: Any = _Foreign(("0000886977", "20180316", "METHANEX CORP", "mx"))
     records = SecRecords(edgar, date(2018, 1, 1), date(2018, 12, 31), {}, [])
     listing = Listing("MEOH", "MEOH", "MEOH", "0000886977", "MEOH", date(2016, 1, 4), date(2021, 12, 31))
@@ -125,3 +127,14 @@ def test_the_ticker_in_a_foreign_annual_report_is_not_taken_for_the_american_one
     assert records.ticker(listing, date(2018, 6, 29)) == "MEOH"
     assert records.identified("0000886977", "MEOH", date(2018, 6, 29))
     assert records.name("0000886977", date(2018, 6, 29)) == "METHANEX CORP"
+
+
+def test_a_reorganised_foreign_company_is_found_by_its_annual_report() -> None:
+    """Sibanye was SBGL under another SEC id until February 2020: without it, its name and its news were missing."""
+    old, new = "0001561694", "0001786909"
+    edgar: Any = _Foreign((old, "20190409", "SIBANYE GOLD LTD", "sbgl"), (new, "20200428", "SIBANYE STILLWATER LTD", "sbsw"))
+    listing = _listing("SBSW", new)
+    records = SecRecords(edgar, date(2020, 1, 1), date(2020, 12, 31), {"SBSW": [("SBGL", date(2020, 2, 24))]}, [listing])
+
+    assert [records.company_id(listing, day) for day in (date(2020, 2, 4), date(2020, 6, 2))] == [old, new]
+    assert records.name(old, date(2020, 2, 4)) == "SIBANYE GOLD LTD"
