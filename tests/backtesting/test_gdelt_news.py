@@ -152,13 +152,13 @@ def _titles_day(tmp_path: Path, titles: list[str]) -> None:
     _day(tmp_path / "gkg", "2024-03-05", [_row(f"202403051{i:02d}000", title) for i, title in enumerate(titles)])
 
 
-def test_short_name_drops_legal_suffixes_and_refuses_short_names() -> None:
+def test_short_name_drops_legal_suffixes() -> None:
     assert short_name("NVIDIA CORP") == "NVIDIA"
     assert short_name("Apple Inc.") == "Apple"
     assert short_name("Apple Inc. /DE/") == "Apple"
     assert short_name("Alphabet Inc.") == "Alphabet"
     assert short_name("Super Micro Computer, Inc.") == "Super Micro Computer"
-    assert short_name("BP p.l.c.") is None  # under 4 characters
+    assert short_name("BP p.l.c.") == "BP"
 
 
 def test_a_symbol_matches_its_ticker_tag_or_its_name_case_insensitive(tmp_path: Path) -> None:
@@ -174,10 +174,26 @@ def test_a_name_matches_whole_words_only(tmp_path: Path) -> None:
     assert _headlines(articles) == ["Apple launches a phone"]
 
 
-def test_a_short_name_matches_by_ticker_tag_only(tmp_path: Path) -> None:
-    _titles_day(tmp_path, ["BP sees profit", "Shares rise (NYSE:BP)"])
-    articles = _provider(tmp_path, {"BP": "BP p.l.c."}).get_news(["BP"], end=_END)
-    assert _headlines(articles) == ["Shares rise (NYSE:BP)"]
+@pytest.mark.parametrize(
+    ("registered", "title", "found"),
+    [
+        ("RH", "RH Reports Second Quarter Results", True),
+        ("RH", "Shares rise (NYSE:XYZ)", False),
+        ("RH", "blood type rh negative", False),
+        ("2U, INC.", "2U Announces Proposed Convertible Notes", True),
+        ("GDS HOLDINGS LTD", "gds holdings ltd shares bought by a fund", True),  # read from a URL: no capitals left
+        ("SEA LTD", "SEA urges members to continue dispatches", False),  # also a word
+        ("SEA LTD", "Sea Limited beats estimates", True),
+        ("HP INC", "850 HP Demon-Swapped Gladiator", False),
+        ("DOW INC.", "S&P 500, DOW close higher", False),
+        ("Q2 HOLDINGS, INC.", "Apple Q2 earnings beat", False),
+        ("Q2 HOLDINGS, INC.", "Q2 Holdings names a new chief", True),
+    ],
+)
+def test_a_short_name_matches_in_capitals_or_with_its_legal_form(tmp_path: Path, registered: str, title: str, found: bool) -> None:
+    _titles_day(tmp_path, [title])
+    articles = _provider(tmp_path, {"XX": registered}).get_news(["XX"], end=_END)
+    assert _headlines(articles) == ([title] if found else [])
 
 
 def test_aliases_cover_broad_etfs(tmp_path: Path) -> None:

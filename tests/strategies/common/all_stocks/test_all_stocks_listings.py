@@ -65,6 +65,43 @@ def test_a_ticker_whose_current_owner_is_unknown_is_not_doubled() -> None:
     assert [candidate.key for candidate in merge_candidates(["BBBY"], {}, [old], [])] == ["BBBY"]
 
 
+def test_a_stock_the_sec_list_no_longer_knows_gets_the_company_that_files_under_its_ticker() -> None:
+    """Roku left the SEC's list when it was bought, while today's stocks still had it."""
+    filers = [
+        Filer("0001428439", "ROKU, INC", "ROKU", "4841", date(2022, 11, 4)),
+        Filer("0001428439", "ROKU, INC", "ROKU", "4841", FILED),
+        Filer("0000000001", "ROKU FINANCE LLC", "ROKU", "4841", FILED),
+    ]
+
+    assert merge_candidates(["ROKU"], {}, filers, []) == [Candidate("ROKU", "0001428439", "ROKU", None)]
+
+
+def test_a_ticker_several_companies_file_under_as_often_stays_unknown() -> None:
+    filers = [BIG, Filer("0000000001", "BIG LOTS STORES LLC", "BIG", "5331", FILED)]
+
+    assert merge_candidates(["BIG"], {}, filers, []) == [Candidate("BIG", None, "BIG", None)]
+
+
+def test_an_old_filing_does_not_say_who_has_the_ticker_today() -> None:
+    old = Filer("0000886158", "BED BATH & BEYOND", "BBBY", "5700", date(2021, 6, 1))
+
+    assert [candidate.cik for candidate in merge_candidates(["BBBY"], {}, [old, BIG], []) if candidate.ticker == "BBBY"] == [None]
+
+
+def test_an_ended_symbol_of_a_company_still_listed_gets_its_sec_id() -> None:
+    """Energy Transfer Equity was ETE until 2018, then ET."""
+    filer = Filer("0001276187", "ENERGY TRANSFER EQUITY", "ETE", "4922", FILED)
+
+    result = merge_candidates(["ET"], {"0001276187": {"ET"}}, [filer], [EndedSymbol("ETE", date(2023, 2, 1), "merger")])
+
+    assert Candidate("ETE", "0001276187", "ENERGY TRANSFER EQUITY", date(2023, 1, 25)) in result
+
+
+def test_a_dead_fund_or_note_is_not_a_stock() -> None:
+    """FNGA was a note on ten stocks with a leverage of three: nothing in its ticker or its ending says so."""
+    assert merge_candidates([], {}, [], [EndedSymbol("FNGA", date(2025, 5, 15), "worthless")]) == []
+
+
 def test_an_ended_symbol_missing_from_the_sec_file_is_added_a_week_before_its_end() -> None:
     ended = [EndedSymbol("FRC", date(2023, 5, 8), "merger")]
 

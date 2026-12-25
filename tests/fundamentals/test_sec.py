@@ -624,6 +624,14 @@ def test_parse_filer_names_keeps_every_form_and_a_file_name_without_ticker() -> 
     ]
 
 
+@pytest.mark.parametrize(("form", "read"), [("10-K", True), ("20-F", True), ("40-F", True), ("6-K", False)])
+def test_parse_filers_reads_the_annual_reports_of_foreign_companies(form: str, read: bool) -> None:
+    """Not their 6-K: it is often named after the ticker of another exchange (`ATH` was Athene in New York, Alterity in Sydney)."""
+    filers, _ = sec.parse_filers(_SUB + f"d\t1713443\tKIRKLAND LAKE GOLD LTD.\t1040\t{form}\t20210401\tkl-20201231.xml\n", foreign=True)
+
+    assert ("KL" in {filer.ticker for filer in filers}) is read
+
+
 def test_parse_filers_does_not_count_a_company_readable_in_another_filing() -> None:
     text = _SUB + "d\t768835\tBIG LOTS INC\t5331\t10-K\t20221208\tform10-k_htm.xml\n"
 

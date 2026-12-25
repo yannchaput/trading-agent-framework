@@ -12,7 +12,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -220,7 +220,7 @@ def _build(
     filers, without_ticker = _filers(edgar, first - timedelta(days=365), last, now)
     actions = actions_client.get_corporate_actions(market_data.build_ended_request(bars_start, bars_end))
     ended = market_data.parse_ended(actions)
-    candidates = merge_candidates(live.symbols, edgar.tickers_by_cik(), filers, ended)
+    candidates = merge_candidates(live.symbols, edgar.tickers_by_cik(as_of=datetime.combine(now, time(), MARKET_TZ)), filers, ended)
     batch.console.print(f"  {len(live.symbols)} stocks of today and {len(candidates) - len(live.symbols)} companies that may have disappeared")
     candidates += [Candidate(ticker, None, ticker, None) for ticker in spec.funds]
 
@@ -298,7 +298,7 @@ def _filers(edgar: SecEdgarClient, first: date, last: date, now: date) -> tuple[
     without_ticker = 0
     for quarter in quarters:
         try:
-            found, unreadable = sec.parse_filers(edgar.get_filers_table(quarter.year, quarter.quarter))
+            found, unreadable = sec.parse_filers(edgar.get_filers_table(quarter.year, quarter.quarter), foreign=True)
         except FundamentalsNotFoundError as exc:
             if quarter != quarters[-1]:
                 raise UniverseHistoryError(f"the SEC has no filer table for {quarter.year} Q{quarter.quarter}") from exc
