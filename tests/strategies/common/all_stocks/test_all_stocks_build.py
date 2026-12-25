@@ -150,13 +150,73 @@ def test_a_company_that_changed_its_ticker_is_listed_under_the_last_one_it_trade
     """ATI Physical Therapy filed as FAII, a blank-check company, and ended as ATIP; its later over-the-counter ticker is not it."""
     last = date(2024, 2, 14)
     market.fail("FAII", last, cik=1815849)
-    market.bars.companies += [Company("ATIP", OLD, last), Company("ATIPQ", OLD, last)]
+    volume = market.bars.companies[-1].volume
+    market.bars.companies += [Company("ATIP", OLD, last, volume=volume), Company("ATIPQ", OLD, last, volume=volume)]
     market.actions.add_merger("ATIP", date(2024, 3, 4))  # asked for as of a week before: after its last session, but nearest to it
     market.filings.append((1815849, "ATI PHYSICAL THERAPY", "ATIPQ", "20240320"))
 
     built = market.build()
 
     assert [(listing.ticker, listing.cik) for listing in built.listings] == [("AAPL", "0000320193"), ("ATIP", "0001815849")]
+
+
+def test_a_company_that_changed_its_ticker_and_went_on_trading_is_listed_once(market: Market) -> None:
+    """Owens & Minor was OMI until 2025; Alpaca serves ACH with the bars of its whole life, and the SEC does not know ACH."""
+    market.fail("OMI", date(2024, 2, 14), cik=75252)
+    market.live.append("ACH")
+    market.bars.companies.append(Company("ACH", OLD, YESTERDAY, volume=market.bars.companies[-1].volume))
+
+    built = market.build()
+
+    assert [(listing.key, listing.cik) for listing in built.listings] == [("AAPL", "0000320193"), ("ACH", "0000075252")]
+    assert sorted(built.history.months["2024-01"]) == ["AAPL", "ACH"]
+
+
+def test_a_company_that_took_a_used_ticker_has_it_only_after_its_old_one(market: Market) -> None:
+    """Black Hills was BKH until 2026, then HZN; Horizon Global was HZN until 2023, so HZN has no older bars of Black Hills."""
+    renamed = date(2024, 2, 14)
+    market.fail("BKH", renamed)
+    volume = market.bars.companies[-1].volume
+    market.bars.companies.append(Company("HZN", OLD, date(2023, 2, 7)))
+    market.filings.append((1637655, "HORIZON GLOBAL", "HZN", "20230110"))
+    market.live.append("HZN")
+    market.tickers["HZN"] = 1130464
+    market.bars.companies.append(Company("HZN", OLD, YESTERDAY, volume=volume, renamed=date(2023, 7, 3)))
+
+    built = market.build()
+
+    periods = {listing.key: (listing.first_session, listing.last_session) for listing in built.listings if listing.ticker != "AAPL"}
+    assert periods["BKH@2023-12-07"][1] == renamed
+    assert periods["HZN@2023-01-10"][1] == date(2023, 2, 7)
+    assert periods["HZN"] == (date(2024, 2, 15), YESTERDAY)
+    assert sorted(built.history.months["2024-01"]) == ["AAPL", "BKH"]
+
+
+def test_only_the_last_old_ticker_is_kept_beside_a_new_one_that_starts_later(market: Market) -> None:
+    market.fail("ONE", date(2023, 10, 31))
+    volume = market.bars.companies[-1].volume
+    market.bars.companies.append(Company("TWO", OLD, date(2024, 2, 14), volume=volume))
+    market.filings.append((768835, "TWO INC", "TWO", "20240110"))
+    market.bars.companies.append(Company("NEW", OLD, date(2023, 2, 7)))
+    market.filings.append((1637655, "ANOTHER COMPANY", "NEW", "20230110"))
+    market.live.append("NEW")
+    market.tickers["NEW"] = 1130464
+    market.bars.companies.append(Company("NEW", OLD, YESTERDAY, volume=volume, renamed=date(2023, 7, 3)))
+
+    keys = [listing.key for listing in market.build().listings]
+
+    assert keys == ["AAPL", "NEW", "NEW@2023-01-10", "TWO@2024-01-10"]
+
+
+def test_one_equal_bar_does_not_make_two_stocks_one(market: Market) -> None:
+    last = date(2024, 2, 14)
+    market.fail("GONE", last)
+    other = Company("LIVE", OLD, YESTERDAY)
+    market.live.append("LIVE")
+    market.bars.companies.append(other)
+    market.bars.volumes = {("LIVE", last): market.bars.companies[1].volume}
+
+    assert [listing.ticker for listing in market.build().listings] == ["AAPL", "GONE", "LIVE"]
 
 
 def test_a_stock_whose_security_number_changed_keeps_its_older_prices(market: Market) -> None:
