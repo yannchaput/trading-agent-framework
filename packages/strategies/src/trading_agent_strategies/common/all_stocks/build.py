@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -373,4 +373,44 @@ def _listings(candidates: Sequence[Candidate], filers: Sequence[sec.Filer], cach
             frames[listing.key] = frame
             taken_until = frame.index[-1]
             listings.append(replace(listing, first_session=frame.index[0].date()))
-    return sorted(listings, key=lambda listing: listing.key), frames, sorted(still_trading)
+    listings = _without_old_tickers(listings, frames)
+    return sorted(listings, key=lambda listing: listing.key), {listing.key: frames[listing.key] for listing in listings}, sorted(still_trading)
+
+
+def _without_old_tickers(listings: Sequence[Listing], frames: dict[str, pd.DataFrame]) -> list[Listing]:
+    """The listings with one per company at a time: Alpaca serves a company's whole life under its new ticker, and its life until then under the old one.
+
+    The new ticker is kept. When its bars start later, because another company had it before (`HZN`), the old one is kept
+    too and the new one starts after it; `frames` is cut accordingly.
+    """
+    ended: dict[tuple[int, float, float], list[Listing]] = {}  # last bar -> the listings that end with it
+    bars = {key: frame.loc[:, ["traded_close", "traded_volume"]] for key, frame in frames.items()}
+    for listing in listings:
+        ended.setdefault(next(_rows(bars[listing.key].tail(1))), []).append(listing)
+    renamed: dict[str, list[Listing]] = {}  # old listing -> those that hold its last bars and went on
+    for listing in listings:
+        for row in ended.keys() & set(_rows(bars[listing.key])):
+            for old in ended[row]:
+                if listing.last_session > old.last_session and bars[old.key].tail(SAME_BARS).equals(bars[listing.key].loc[: bars[old.key].index[-1]].tail(SAME_BARS)):
+                    renamed.setdefault(old.key, []).append(listing)
+
+    kept = {listing.key: listing for listing in listings}
+    for old in sorted(listings, key=lambda listing: listing.last_session, reverse=True):  # the last name and SEC id first
+        if old.key not in renamed:
+            continue
+        new = kept[max(renamed[old.key], key=lambda listing: listing.last_session).key]
+        if new.cik is None:
+            new = replace(new, cik=old.cik, name=old.name)
+        if any(listing.first_session <= old.first_session for listing in renamed[old.key]):
+            del kept[old.key]
+        elif new.first_session <= old.last_session:
+            frame = frames[new.key]
+            frames[new.key] = frame.loc[frame.index > frames[old.key].index[-1]]
+            new = replace(new, first_session=frames[new.key].index[0].date())
+        kept[new.key] = new
+    return list(kept.values())
+
+
+def _rows(bars: pd.DataFrame) -> Iterator[tuple[int, float, float]]:
+    """Each bar as (time, traded close, traded volume)."""
+    return zip(cast("pd.DatetimeIndex", bars.index).asi8.tolist(), bars["traded_close"].tolist(), bars["traded_volume"].tolist(), strict=True)

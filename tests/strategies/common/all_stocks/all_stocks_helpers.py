@@ -34,6 +34,7 @@ class Company:
 
     `renamed` is the day it took this ticker, when it traded under another one before: its bars start at `first` all the same.
     `renumbered` is the day its security number changed under the same ticker: asked from that day on, Alpaca has no older bars.
+    `volume` differs by ticker when omitted: two series with the same bars are one company.
     """
 
     ticker: str
@@ -41,10 +42,13 @@ class Company:
     last: date
     adjusted: float = 100.0
     traded: float = 100.0
-    volume: float = 1000.0
+    volume: float = 0.0
     idle: int = 0
     renamed: date | None = None
     renumbered: date | None = None
+
+    def __post_init__(self) -> None:
+        self.volume = self.volume or 1000.0 + int.from_bytes(self.ticker.encode()) % 997
 
 
 class FakeBarsClient:
@@ -59,6 +63,7 @@ class FakeBarsClient:
         self.requests: list[StockBarsRequest] = []
         self.fail_after: int | None = None
         self.joined = False
+        self.volumes: dict[tuple[str, date], float] = {}  # volumes of single days that differ from the company's own
 
     def get_stock_bars(self, request_params: StockBarsRequest) -> alpaca_data_models.BarSet:
         if self.fail_after is not None and len(self.requests) >= self.fail_after:
@@ -82,14 +87,13 @@ class FakeBarsClient:
             payload[symbol] = [bar for company in served for bar in self._bars(company, request_params)]
         return alpaca_data_models.BarSet(payload)
 
-    @staticmethod
-    def _bars(company: Company, request: StockBarsRequest) -> list[dict[str, object]]:
+    def _bars(self, company: Company, request: StockBarsRequest) -> list[dict[str, object]]:
         assert request.start is not None and request.end is not None
         days = [*weekdays(company.first, company.last), *[day.date() for day in pd.bdate_range(company.last, periods=company.idle + 1)[1:]]]
         price = company.traded if request.adjustment is Adjustment.RAW else company.adjusted
         stamps = {day: datetime.combine(day, time(), ET).astimezone(UTC) for day in days}
         return [
-            bar_payload(stamp.isoformat(), price, company.volume if day <= company.last else 0.0)
+            bar_payload(stamp.isoformat(), price, self.volumes.get((company.ticker, day), company.volume) if day <= company.last else 0.0)
             for day, stamp in stamps.items()
             if request.start <= stamp.replace(tzinfo=None) <= request.end  # the SDK turns both into naive UTC
         ]
