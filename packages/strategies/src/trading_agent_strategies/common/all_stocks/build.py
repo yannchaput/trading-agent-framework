@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -369,6 +369,7 @@ def _listings(candidates: Sequence[Candidate], filers: Sequence[sec.Filer], cach
 
     listings: list[Listing] = []
     frames: dict[str, pd.DataFrame] = {}
+    uncut: dict[str, pd.DataFrame] = {}
     for owners in by_ticker.values():
         taken_until: pd.Timestamp | None = None
         for listing, life in sorted(owners, key=lambda owner: owner[1].index[-1]):
@@ -376,30 +377,77 @@ def _listings(candidates: Sequence[Candidate], filers: Sequence[sec.Filer], cach
             frame = life if taken_until is None else life.loc[life.index > taken_until]
             if frame.empty or listing.key in frames:
                 continue
-            frames[listing.key] = frame
+            frames[listing.key], uncut[listing.key] = frame, life
             taken_until = frame.index[-1]
             listings.append(replace(listing, first_session=frame.index[0].date()))
-    listings = _without_old_tickers(listings, frames)
+    renamed = _cut_at_takeovers(listings, frames, uncut, _renamed(listings, frames), asof, {filer.cik: filer.name for filer in filers})
+    listings = _without_old_tickers(listings, frames, renamed)
     return sorted(listings, key=lambda listing: listing.key), {listing.key: frames[listing.key] for listing in listings}, sorted(still_trading)
 
 
-def _without_old_tickers(listings: Sequence[Listing], frames: dict[str, pd.DataFrame]) -> list[Listing]:
-    """The listings with one per company at a time: Alpaca serves a company's whole life under its new ticker, and its life until then under the old one.
-
-    The new ticker is kept. When its bars start later, because another company had it before (`HZN`), the old one is kept
-    too and the new one starts after it; `frames` is cut accordingly.
-    """
+def _renamed(listings: Sequence[Listing], frames: Mapping[str, pd.DataFrame]) -> dict[str, list[Listing]]:
+    """Key of each listing whose last bars are inside other listings that went on, and those listings: the stock changed ticker."""
     ended: dict[tuple[int, float, float], list[Listing]] = {}  # last bar -> the listings that end with it
     bars = {key: frame.loc[:, ["traded_close", "traded_volume"]] for key, frame in frames.items()}
     for listing in listings:
         ended.setdefault(next(_rows(bars[listing.key].tail(1))), []).append(listing)
-    renamed: dict[str, list[Listing]] = {}  # old listing -> those that hold its last bars and went on
+    renamed: dict[str, list[Listing]] = {}
     for listing in listings:
         for row in ended.keys() & set(_rows(bars[listing.key])):
             for old in ended[row]:
                 if listing.last_session > old.last_session and bars[old.key].tail(SAME_BARS).equals(bars[listing.key].loc[: bars[old.key].index[-1]].tail(SAME_BARS)):
                     renamed.setdefault(old.key, []).append(listing)
+    return renamed
 
+
+def _cut_at_takeovers(
+    listings: list[Listing],
+    frames: dict[str, pd.DataFrame],
+    uncut: Mapping[str, pd.DataFrame],
+    renamed: dict[str, list[Listing]],
+    asof: Mapping[str, date | None],
+    names: Mapping[str, str],
+) -> dict[str, list[Listing]]:
+    """Cut the old tickers that two companies had one after the other without a gap, and return `renamed` for what is left.
+
+    `GOLD` was Randgold's until 2018, then Barrick's, now `B`: until the takeover its prices are not those of `B`.
+
+    Args:
+        listings: Every listing; the one of the second company is added.
+        frames: Prices per listing, cut accordingly.
+        uncut: Prices per listing, with the years another company owned its ticker.
+        renamed: From `_renamed`.
+        asof: Day each candidate is known to have used its ticker.
+        names: Company name per SEC id.
+    """
+    result = dict(renamed)
+    for number, old in enumerate(list(listings)):
+        if old.key not in renamed:
+            continue
+        new = max(renamed[old.key], key=lambda listing: listing.last_session)
+        ours, theirs = uncut[old.key]["traded_close"].align(uncut[new.key]["traded_close"], join="inner")
+        others = ours.loc[ours != theirs].index
+        known = asof.get(old.key)
+        if others.empty or known is None or known > others[-1].date() or new.cik in (None, old.cik):
+            continue
+        frame = frames[old.key]
+        before, after = frame.loc[: others[-1]], frame.loc[frame.index > others[-1]]
+        if before.empty:
+            continue
+        second = Listing(f"{old.ticker}@{old.last_session}", old.file, old.ticker, new.cik, names.get(new.cik, old.ticker), after.index[0].date(), old.last_session)
+        listings[number] = replace(old, last_session=before.index[-1].date())
+        listings.append(second)
+        frames[old.key], frames[second.key] = before, after
+        result[second.key] = result.pop(old.key)
+    return result
+
+
+def _without_old_tickers(listings: Sequence[Listing], frames: dict[str, pd.DataFrame], renamed: Mapping[str, list[Listing]]) -> list[Listing]:
+    """The listings with one per company at a time: Alpaca serves a company's whole life under its new ticker, and its life until then under the old one.
+
+    The new ticker is kept. When its bars start later, because another company had it before (`HZN`), the old one is kept
+    too and the new one starts after it; `frames` is cut accordingly.
+    """
     kept = {listing.key: listing for listing in listings}
     for old in sorted(listings, key=lambda listing: listing.last_session, reverse=True):  # the last name and SEC id first
         if old.key not in renamed:

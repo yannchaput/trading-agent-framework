@@ -194,6 +194,53 @@ def test_a_company_that_took_a_used_ticker_has_it_only_after_its_old_one(market:
     assert sorted(built.history.months["2024-01"]) == ["AAPL", "BKH"]
 
 
+def _add_barrick(market: Market, *, randgold_report: str = "20230110", barrick_cik: int = 756894) -> None:
+    """GOLD was Randgold, then Barrick from the next session on, which became B: Barnes had B until 2024."""
+    last_randgold, last_as_gold = date(2023, 6, 30), date(2024, 5, 8)
+    market.bars.companies += [
+        Company("GOLD", OLD, last_randgold, traded=80.0),
+        Company("GOLD", date(2023, 7, 3), last_as_gold, volume=5000.0),
+        Company("B", OLD, date(2024, 1, 24)),
+        Company("B", OLD, YESTERDAY, volume=5000.0, renamed=date(2024, 5, 9)),
+    ]
+    market.bars.joined_tickers = {"GOLD"}
+    market.filings += [(1175580, "RANDGOLD RESOURCES LTD", "GOLD", randgold_report), (9984, "BARNES GROUP INC", "B", "20231029"), (756894, "BARRICK GOLD CORP", "ABX", "20230322")]
+    market.live.append("B")
+    market.tickers["B"] = barrick_cik
+
+
+def test_a_ticker_taken_over_overnight_is_cut_where_the_next_company_starts(market: Market) -> None:
+    _add_barrick(market)
+
+    listings = {listing.key: listing for listing in market.build().listings}
+
+    randgold, barrick = listings["GOLD@2023-01-10"], listings["GOLD@2024-05-08"]
+    assert (randgold.cik, randgold.name, randgold.last_session) == ("0001175580", "RANDGOLD RESOURCES LTD", date(2023, 6, 30))
+    assert (barrick.cik, barrick.name, barrick.file) == ("0000756894", "BARRICK GOLD CORP", randgold.file)
+    assert (barrick.first_session, barrick.last_session) == (date(2023, 7, 3), date(2024, 5, 8))
+    assert listings["B"].first_session == date(2024, 5, 9)
+    assert listings["B@2023-10-29"].last_session == date(2024, 1, 24)
+
+
+def test_a_series_is_not_cut_when_its_company_is_known_after_the_change(market: Market) -> None:
+    """LION's report is from after the change: the prices up to its last session are its own."""
+    _add_barrick(market, randgold_report="20240110")
+
+    gold = [listing for listing in market.build().listings if listing.ticker == "GOLD"]
+
+    assert [(listing.cik, listing.last_session) for listing in gold] == [("0001175580", date(2024, 5, 8))]
+
+
+def test_a_series_is_not_cut_when_both_tickers_are_one_company(market: Market) -> None:
+    """ESV and VAL have one SEC id."""
+    _add_barrick(market, barrick_cik=1175580)
+    market.actions.add_merger("GOLD", date(2023, 1, 17))
+
+    gold = [listing for listing in market.build().listings if listing.ticker == "GOLD"]
+
+    assert [(listing.cik, listing.last_session) for listing in gold] == [("0001175580", date(2024, 5, 8))]
+
+
 def test_only_the_last_old_ticker_is_kept_beside_a_new_one_that_starts_later(market: Market) -> None:
     market.fail("ONE", date(2023, 10, 31))
     volume = market.bars.companies[-1].volume

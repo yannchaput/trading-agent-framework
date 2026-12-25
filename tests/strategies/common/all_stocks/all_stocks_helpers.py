@@ -54,7 +54,8 @@ class Company:
 class FakeBarsClient:
     """Answers `get_stock_bars` like Alpaca: `asof` picks the company that used the ticker then, no `asof` today's.
 
-    With `joined`, a ticker's series holds every company that used it, one after the other: Alpaca does that too.
+    With `joined`, or for one of `joined_tickers`, a ticker's series holds every company that used it, one after the other: Alpaca does that too.
+    `hidden_by` gives the ticker beside which another one is left out of the answer (DOW beside DD).
     """
 
     def __init__(self, today: date, companies: Sequence[Company]) -> None:
@@ -63,6 +64,8 @@ class FakeBarsClient:
         self.requests: list[StockBarsRequest] = []
         self.fail_after: int | None = None
         self.joined = False
+        self.joined_tickers: set[str] = set()
+        self.hidden_by: dict[str, str] = {}
         self.volumes: dict[tuple[str, date], float] = {}  # volumes of single days that differ from the company's own
 
     def get_stock_bars(self, request_params: StockBarsRequest) -> alpaca_data_models.BarSet:
@@ -73,6 +76,8 @@ class FakeBarsClient:
         assert request_params.start is not None and request_params.end is not None
         payload = {}
         for symbol in request_params.symbol_or_symbols:
+            if self.hidden_by.get(symbol) in request_params.symbol_or_symbols:
+                continue
             owners = [company for company in self.companies if company.ticker == symbol and (company.renamed or company.first) <= asof]
             if not owners:
                 continue
@@ -81,7 +86,7 @@ class FakeBarsClient:
                 continue
             served = (
                 sorted((company for company in self.companies if company.ticker == symbol), key=lambda company: company.first)
-                if self.joined
+                if self.joined or symbol in self.joined_tickers
                 else [owner if owner.renumbered is None or asof < owner.renumbered else replace(owner, first=owner.renumbered)]
             )
             payload[symbol] = [bar for company in served for bar in self._bars(company, request_params)]

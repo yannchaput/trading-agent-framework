@@ -264,6 +264,10 @@ def test_a_ticker_that_changed_hands_is_searched_under_the_name_of_that_day(tmp_
         ("ABERCROMBIE & FITCH CO /DE/", "ABERCROMBIE & FITCH"),
         ("UNIVERSAL DISPLAY CORP \\PA\\", "UNIVERSAL DISPLAY"),
         ("UNIVERSAL DISPLAY CORP PA", "UNIVERSAL DISPLAY"),
+        ("AMARIN CORP PLCUK", "AMARIN"),
+        ("WORLD WRESTLING ENTERTAINMENTINC", "WORLD WRESTLING ENTERTAINMENT"),
+        ("HORSEHEAD ZINC", "HORSEHEAD ZINC"),
+        ("MCGRATH RENTCORP", "MCGRATH RENTCORP"),
     ],
 )
 def test_short_name_drops_the_endings_of_sec_names(registered: str, short: str) -> None:

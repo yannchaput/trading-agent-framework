@@ -33,6 +33,8 @@ _FILE_EXTENSION = re.compile(r"\.(html?|php|aspx?)$", re.I)
 ALIASES = {"SPY": "S&P 500", "VOO": "S&P 500", "IVV": "S&P 500", "QQQ": "Nasdaq", "DIA": "Dow"}
 # A legal form, with or without the state SEC adds after it ("CO /DE/", "INC /DE", "CORP \\PA\\").
 _LEGAL_SUFFIX = re.compile(r"[,\s]+(inc|corp|corporation|co|company|ltd|plc|p\.l\.c|holdings|group|class [abc]|n\.?v|s\.?a|l\.?p|/de/)\.?(\W+[a-z]{2}\W?)?$", re.I)
+# A legal form SEC's files glue to the state ("AMARIN CORP PLCUK") or to a long word ("ENTERTAINMENTINC"); RENTCORP is a real name.
+_GLUED_SUFFIX = re.compile(r"\s+plc[a-z]{2}$|(?<=[a-z]{8})inc$", re.I)
 # Names under 4 letters hit unrelated words ("rh negative"): they match in capitals only, or followed by a legal form.
 _MIN_NAME_LENGTH = 4
 _LEGAL_FORM = r"\W+(?:inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group)\b"
@@ -78,7 +80,7 @@ def short_name(sec_title: str) -> str:
     Returns:
         `Apple`, `Super Micro Computer`...
     """
-    name = sec_title.strip()
+    name = _GLUED_SUFFIX.sub("", sec_title.strip())
     while (stripped := _LEGAL_SUFFIX.sub("", name)) != name:
         name = stripped
     return re.sub(r"^the\s+", "", name, flags=re.I)
