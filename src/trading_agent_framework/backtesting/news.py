@@ -33,7 +33,10 @@ _FILE_EXTENSION = re.compile(r"\.(html?|php|aspx?)$", re.I)
 ALIASES = {"SPY": "S&P 500", "VOO": "S&P 500", "IVV": "S&P 500", "QQQ": "Nasdaq", "DIA": "Dow"}
 # A legal form, with or without the state SEC adds after it ("CO /DE/", "INC /DE", "CORP \\PA\\").
 _LEGAL_SUFFIX = re.compile(r"[,\s]+(inc|corp|corporation|co|company|ltd|plc|p\.l\.c|holdings|group|class [abc]|n\.?v|s\.?a|l\.?p|/de/)\.?(\W+[a-z]{2}\W?)?$", re.I)
-_MIN_NAME_LENGTH = 4  # shorter names ("BP") hit unrelated words: those match by ticker tag only
+# Names under 4 letters hit unrelated words ("rh negative"): they match in capitals only, or followed by a legal form.
+_MIN_NAME_LENGTH = 4
+_LEGAL_FORM = r"\W+(?:inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group)\b"
+_WORDS_IN_CAPITALS = frozenset({"AGM", "API", "DOW", "ESG", "GAP", "GEO", "HP", "NFT", "Q2", "SEA", "SOS"})  # names titles use for something else: the legal form is needed
 # A title about the US market as a whole (no symbols asked): market words, and not a single-company item
 # (a `(NASDAQ:XYZ)` tag). The filter of the news-sentiment study, `scripts/news/early_regime_spike.py`.
 _US_MARKET = re.compile(r"wall street|\bs ?& ?p\b|\bs&p 500\b|\bdow\b|\bnasdaq\b|\bnyse\b|russell 2000|\bu\.?s\.? stocks|american stocks", re.I)
@@ -66,20 +69,28 @@ def slug_title(url: str | None) -> str | None:
     return " ".join(words) or None
 
 
-def short_name(sec_title: str) -> str | None:
+def short_name(sec_title: str) -> str:
     """A company's everyday name from SEC's registered title: legal suffixes and a leading "The" dropped.
 
     Args:
         sec_title: SEC's `title`, e.g. `Apple Inc.` or `Super Micro Computer, Inc.`.
 
     Returns:
-        `Apple`, `Super Micro Computer`...; None when the result is under 4 characters (too ambiguous for a name match).
+        `Apple`, `Super Micro Computer`...
     """
     name = sec_title.strip()
     while (stripped := _LEGAL_SUFFIX.sub("", name)) != name:
         name = stripped
-    name = re.sub(r"^the\s+", "", name, flags=re.I)
-    return name if len(name) >= _MIN_NAME_LENGTH else None
+    return re.sub(r"^the\s+", "", name, flags=re.I)
+
+
+def _name_pattern(name: str) -> str:
+    """Regex finding a company's `short_name` in a title as whole words, in any case unless the name is short."""
+    words = r"\W*".join(re.escape(word) for word in re.findall(r"\w+", name))  # titles read from a URL have lost the punctuation
+    if len(name) >= _MIN_NAME_LENGTH:
+        return rf"(?i:\b{words}\b)"
+    with_form = rf"(?i:\b{words}{_LEGAL_FORM})"
+    return with_form if name.upper() in _WORDS_IN_CAPITALS else rf"\b{words.upper()}\b|{with_form}"
 
 
 def _load_names(path: Path) -> dict[str, str]:
@@ -131,8 +142,7 @@ class GdeltNewsProvider:
             then = self._company_name(ticker, at) if self._company_name else None
             name = ALIASES.get(ticker) or (short_name(then) if then else self._names.get(ticker))
             if name:
-                words = r"\W*".join(re.escape(word) for word in re.findall(r"\w+", name))  # titles read from a URL have lost the punctuation
-                parts.append(rf"(?i:\b{words}\b)")
+                parts.append(_name_pattern(name))
             patterns[ticker] = re.compile("|".join(parts))
         return patterns
 

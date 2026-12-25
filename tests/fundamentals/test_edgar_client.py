@@ -474,6 +474,15 @@ def test_filers_table_that_is_not_a_zip_raises_fundamentals_error(tmp_path: Path
     assert not (tmp_path / "filers" / "2022q4.txt").exists()
 
 
+def test_the_ticker_list_is_fetched_again_when_a_day_older_than_asked(tmp_path: Path) -> None:
+    lists = iter(["OLD", "NEW"])
+    client = _client(tmp_path, lambda request: httpx.Response(200, json={"0": {"cik_str": 1, "ticker": next(lists)}}))
+    client.tickers_by_cik()
+
+    assert client.tickers_by_cik() == {"0000000001": {"OLD"}}
+    assert client.tickers_by_cik(as_of=datetime.now(UTC) + timedelta(days=3)) == {"0000000001": {"NEW"}}
+
+
 def test_tickers_by_cik_groups_share_classes(tmp_path: Path) -> None:
     payload = {"0": {"cik_str": 1067983, "ticker": "BRK-B"}, "1": {"cik_str": 1067983, "ticker": "BRK-A"}, "2": {"cik_str": 320193, "ticker": "aapl"}}
 

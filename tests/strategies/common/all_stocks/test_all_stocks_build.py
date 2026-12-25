@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import date
 from itertools import product
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pandas as pd
@@ -660,3 +661,16 @@ def test_cli_builds_the_filtered_history(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert calls == [(JANUARY, MARCH, tmp_path)]
     assert "2024-03: 1 symbols" in capsys.readouterr().out
+
+
+def test_the_build_reads_the_annual_reports_of_foreign_companies() -> None:
+    """Kirkland Lake Gold only filed 40-Fs."""
+
+    class _Edgar:
+        def get_filers_table(self, year: int, quarter: int) -> str:
+            return "adsh\tcik\tname\tsic\tform\tfiled\tinstance\na\t1713443\tKIRKLAND LAKE GOLD LTD.\t1040\t40-F\t20210401\tkl-20201231.xml\n"
+
+    edgar: Any = _Edgar()
+    filers, _ = build._filers(edgar, date(2021, 4, 1), date(2021, 6, 30), date(2021, 8, 1))
+
+    assert [filer.ticker for filer in filers] == ["KL"]

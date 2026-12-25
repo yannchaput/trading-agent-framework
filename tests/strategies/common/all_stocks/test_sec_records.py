@@ -109,3 +109,19 @@ def test_before_alpaca_knows_renames_the_ticker_is_the_one_in_the_sec_files(monk
     monkeypatch.setattr(sec_records, "RENAMES_KNOWN_FROM", date(2020, 12, 1))
 
     assert [records.ticker(listing, date(2020, month, 1)) for month in (6, 9)] == ["IAC", "MTCH"]
+
+
+def test_the_ticker_in_a_foreign_annual_report_is_not_taken_for_the_american_one() -> None:
+    """Methanex files as `MX`, its ticker in Toronto: MX was another company in New York."""
+
+    class _Foreign(_Edgar):
+        def get_filers_table(self, year: int, quarter: int) -> str:
+            return super().get_filers_table(year, quarter).replace("10-Q", "40-F")
+
+    edgar: Any = _Foreign(("0000886977", "20180316", "METHANEX CORP", "mx"))
+    records = SecRecords(edgar, date(2018, 1, 1), date(2018, 12, 31), {}, [])
+    listing = Listing("MEOH", "MEOH", "MEOH", "0000886977", "MEOH", date(2016, 1, 4), date(2021, 12, 31))
+
+    assert records.ticker(listing, date(2018, 6, 29)) == "MEOH"
+    assert records.identified("0000886977", "MEOH", date(2018, 6, 29))
+    assert records.name("0000886977", date(2018, 6, 29)) == "METHANEX CORP"

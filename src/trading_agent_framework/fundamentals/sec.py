@@ -560,15 +560,22 @@ class Filer:
     filed: date
 
 
+_PERIODIC_FORMS = frozenset({"10-K", "10-Q"})
+_FOREIGN_ANNUAL_FORMS = frozenset({"20-F", "40-F"})
 _INSTANCE_TICKER = re.compile(r"^([a-z]{1,5})-\d{8}")  # the XBRL file is usually named `<ticker>-<period end>`
 
 
-def parse_filers(text: str) -> tuple[list[Filer], int]:
-    """The 10-K/10-Q filings of a `sub.txt` table that show a ticker, and how many companies show none in any of them."""
+def parse_filers(text: str, *, foreign: bool = False) -> tuple[list[Filer], int]:
+    """The 10-K/10-Q filings of a `sub.txt` table that show a ticker, and how many companies show none in any of them.
+
+    `foreign` adds the annual reports of foreign companies. Their ticker can be the one of another exchange (Methanex files
+    as `MX`), so it may lead to a company but must not be shown as its ticker. A 6-K is worse and never read.
+    """
+    forms = _PERIODIC_FORMS | _FOREIGN_ANNUAL_FORMS if foreign else _PERIODIC_FORMS
     filers: list[Filer] = []
     companies: set[str] = set()
     for row in csv.DictReader(text.split("\n"), delimiter="\t", quoting=csv.QUOTE_NONE):
-        if row["form"] not in ("10-K", "10-Q"):
+        if row["form"] not in forms:
             continue
         cik = f"{int(row['cik']):010d}"
         companies.add(cik)

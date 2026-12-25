@@ -192,10 +192,13 @@ class SecEdgarClient:
         except ValueError as exc:
             raise FundamentalsNotFoundError(str(exc)) from exc
 
-    def tickers_by_cik(self) -> dict[str, set[str]]:
-        """The tickers listed today, per zero-padded CIK (several for a company with share classes)."""
+    def tickers_by_cik(self, *, as_of: datetime | None = None) -> dict[str, set[str]]:
+        """The tickers listed today, per zero-padded CIK (several for a company with share classes).
+
+        The list is cached for good, unless `as_of` is given: then a copy over a day older than it is fetched again.
+        """
         tickers: dict[str, set[str]] = {}
-        for entry in self.get_json(SEC_COMPANY_TICKERS_URL, ("company_tickers.json",)).values():
+        for entry in self.get_json(SEC_COMPANY_TICKERS_URL, ("company_tickers.json",), as_of=as_of, max_age_days=DEFAULT_MAX_AGE_DAYS).values():
             tickers.setdefault(f"{int(entry['cik_str']):010d}", set()).add(str(entry["ticker"]).upper())
         return tickers
 
