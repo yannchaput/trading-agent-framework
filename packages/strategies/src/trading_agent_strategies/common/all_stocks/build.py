@@ -237,8 +237,7 @@ def _build(
     if fundless := sorted(without_bars & set(spec.funds)):
         raise UniverseHistoryError(f"Alpaca has no bars for {', '.join(fundless)}")
     listed = {candidate.key for candidate in candidates if candidate.asof is None} - without_bars
-    renumbered = [(ticker, day) for ticker, day in market_data.parse_renumbered(actions) if ticker in listed]
-    restore_older_bars(renumbered, bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions)
+    restore_older_bars(sorted(listed), bars_start, bars_end, cache_dir=cache_dir, client=bars_client, sessions=sessions)
     live_keys = set(live.symbols)
     live_without = sorted(without_bars & live_keys)
     dead_without = sorted(without_bars - live_keys)
