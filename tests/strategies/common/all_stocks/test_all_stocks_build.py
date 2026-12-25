@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import sys
 import threading
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime, tzinfo
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -674,3 +675,22 @@ def test_the_build_reads_the_annual_reports_of_foreign_companies() -> None:
     filers, _ = build._filers(edgar, date(2021, 4, 1), date(2021, 6, 30), date(2021, 8, 1))
 
     assert [filer.ticker for filer in filers] == ["KL"]
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        pytest.param(datetime(2026, 12, 25, 3, 11, tzinfo=UTC), date(2026, 12, 24), id="the 25th in Paris, still the 24th in New York"),
+        pytest.param(datetime(2026, 12, 25, 5, 10, tzinfo=UTC), date(2026, 12, 24), id="ten past midnight: Alpaca still refuses the prices of the 24th"),
+        pytest.param(datetime(2026, 12, 25, 5, 20, tzinfo=UTC), date(2026, 12, 25), id="twenty past midnight"),
+    ],
+)
+def test_the_build_date_is_the_one_in_new_york(monkeypatch: pytest.MonkeyPatch, now: datetime, expected: date) -> None:
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(build, "datetime", _Clock)
+
+    assert inspect.signature(ensure_all_stocks).parameters["today"].default() == expected
