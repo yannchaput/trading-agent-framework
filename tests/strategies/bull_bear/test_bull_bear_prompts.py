@@ -64,6 +64,7 @@ def test_every_agent_reads_the_fundamentals_fields_and_the_sources_rule() -> Non
         "total_debt_prior_year_bn",
         "current_assets_bn",
         "current_liabilities_bn",
+        "long_term_investments_bn",
         "runway_months",
         "currency",
         "fundamentals_stale",
@@ -77,6 +78,13 @@ def test_every_agent_reads_the_fundamentals_fields_and_the_sources_rule() -> Non
         for field in fields:
             assert field in text, field
         assert "Sources can be wrong or stale: do not repeat a figure from a news item as fact when the fact sheet or a filing says otherwise." in text
+
+
+def test_every_agent_is_told_that_money_raised_since_the_balance_sheet_is_not_in_the_runway() -> None:
+    """Cara, May 2017: the judge refused it on a 4-month runway although it cited the share sale that had made it about 16."""
+    rule = "Money raised after that balance sheet, such as a share sale, is not in runway_months and makes the real runway longer."
+    for system in (prompts.researcher_system(False), prompts.RESEARCHER_SYSTEM, prompts.BULL_SYSTEM, prompts.BEAR_SYSTEM, prompts.JUDGE_SYSTEM):
+        assert rule in " ".join(system.split())
 
 
 def test_the_bear_rates_high_only_on_fundamental_evidence() -> None:

@@ -126,6 +126,23 @@ def test_the_runway_needs_both_current_figures():
     assert "runway_months" not in fundamentals_fields(income, {"current_assets": _point(100e6)}, stale=False)
 
 
+def test_the_runway_counts_long_term_investments():
+    income = {"free_cash_flow": _flow(-70e6, "2016-01-01", "2016-12-31")}  # Global Blood Therapeutics: 23 months without its bonds
+    balance = {"current_assets": _point(149.769e6), "current_liabilities": _point(15.515e6), "long_term_investments": _point(50.058e6)}
+    f = fundamentals_fields(income, balance, stale=False)
+    assert f["runway_months"] == 32 and f["long_term_investments_bn"] == 0.05
+
+
+def test_long_term_investments_cover_a_shortfall_of_current_assets_first():
+    income = {"free_cash_flow": _flow(-60e6, "2026-01-01", "2026-06-30")}
+    balance = {"current_assets": _point(100e6), "current_liabilities": _point(150e6), "long_term_investments": _point(90e6)}
+    assert fundamentals_fields(income, balance, stale=False)["runway_months"] == 4  # (100 - 150 + 90) / 10
+
+
+def test_long_term_investments_of_zero_are_not_shown():
+    assert "long_term_investments_bn" not in fundamentals_fields(MU_INCOME, {**MU_BALANCE, "long_term_investments": _point(0)}, stale=False)
+
+
 def test_stale_figures_are_flagged():
     assert fundamentals_fields(MU_INCOME, MU_BALANCE, stale=True)["fundamentals_stale"] is True
 

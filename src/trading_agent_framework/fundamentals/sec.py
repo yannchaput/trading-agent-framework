@@ -35,6 +35,14 @@ BALANCE_SHEET_TAGS: dict[str, list[str]] = {
         "CashAndCashEquivalentsAtCarryingValue",
         "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
     ],
+    # First the bonds a company can sell; the general tag, which can also hold stakes in other companies, only without them.
+    "long_term_investments": [
+        "MarketableSecuritiesNoncurrent",
+        "AvailableForSaleSecuritiesDebtSecuritiesNoncurrent",
+        "AvailableForSaleSecuritiesNoncurrent",
+        "DebtSecuritiesAvailableForSaleExcludingAccruedInterestNoncurrent",
+        "LongTermInvestments",
+    ],
     "liabilities": ["Liabilities"],
     "current_liabilities": ["LiabilitiesCurrent"],
     "debt": ["LongTermDebtAndFinanceLeaseObligationsCurrent", "LongTermDebtCurrent", "LongTermDebt"],

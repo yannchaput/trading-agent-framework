@@ -445,6 +445,22 @@ def test_a_company_without_a_debt_figure_has_no_debt_field() -> None:
     assert "debt" not in sec.balance_sheet({"facts": {"us-gaap": {"Assets": _usd(_q(9_000))}}}, as_of=_AS_OF)
 
 
+def test_long_term_investments_are_read_once_from_the_securities_tag_first() -> None:
+    """Global Blood Therapeutics tags the same bonds; two tags at one date are two names for the holding, never a sum."""
+    tags = {"AssetsCurrent": _usd(_q(150)), "LongTermInvestments": _usd(_q(60)), "AvailableForSaleSecuritiesNoncurrent": _usd(_q(50))}
+
+    assert sec.balance_sheet({"facts": {"us-gaap": tags}}, as_of=_AS_OF)["long_term_investments"]["value"] == 50
+    del tags["AvailableForSaleSecuritiesNoncurrent"]
+    assert sec.balance_sheet({"facts": {"us-gaap": tags}}, as_of=_AS_OF)["long_term_investments"]["value"] == 60
+
+
+def test_long_term_investments_of_an_older_balance_sheet_are_left_out() -> None:
+    older = _q(50, end="2025-12-31", filed="2026-02-01", accn="k1")
+    payload = {"facts": {"us-gaap": {"Assets": _usd(_q(200)), "AssetsCurrent": _usd(_q(150)), "MarketableSecuritiesNoncurrent": _usd(older)}}}
+
+    assert "long_term_investments" not in sec.balance_sheet(payload, as_of=_AS_OF)
+
+
 def test_the_income_statement_adds_cash_flow_and_free_cash_flow() -> None:
     year = {"start": "2025-01-01", "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K", "accn": "k1"}
     before = {"start": "2024-01-01", "end": "2024-12-31", "filed": "2026-02-01", "form": "10-K", "accn": "k1"}

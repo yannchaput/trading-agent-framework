@@ -83,12 +83,12 @@ def _margin(operating: float | None, revenue: float | None) -> float | None:
     return None if operating is None or revenue is None or revenue <= 0 else _pct(operating / revenue)
 
 
-def _runway_months(flow_row: Mapping[str, Any] | None, assets: float | None, liabilities: float | None) -> int | None:
-    """The months of cash burn that current assets less current liabilities cover; None for a company not burning cash."""
+def _runway_months(flow_row: Mapping[str, Any] | None, assets: float | None, liabilities: float | None, investments: float) -> int | None:
+    """The months of cash burn that current assets and long-term investments, less current liabilities, cover; None for a company not burning cash."""
     burn, months = _number((flow_row or {}).get("value")), _months(flow_row or {})
     if burn is None or burn >= 0 or not months or assets is None or liabilities is None:
         return None
-    return max(0, round((assets - liabilities) / (-burn / months)))
+    return max(0, round((assets + investments - liabilities) / (-burn / months)))
 
 
 def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mapping[str, Mapping[str, Any]], *, stale: bool) -> dict[str, Any]:
@@ -99,6 +99,7 @@ def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mappin
     debt_row = balance.get("debt")
     assets_row = balance.get("current_assets")
     assets, liabilities = _number((assets_row or {}).get("value")), _number(balance.get("current_liabilities", {}).get("value"))
+    investments = _number(balance.get("long_term_investments", {}).get("value")) or 0.0
 
     revenue, revenue_before = _number((revenue_row or {}).get("value")), _prior_value(revenue_row)
     operating, operating_before = _number((operating_row or {}).get("value")), _prior_value(operating_row)
@@ -128,9 +129,11 @@ def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mappin
         figures["current_assets_bn"] = _billions(assets)
     if liabilities is not None:
         figures["current_liabilities_bn"] = _billions(liabilities)
+    if investments:
+        figures["long_term_investments_bn"] = _billions(investments)
     # Cash leaves out marketable securities, so a runway read from it alone can be years short. Code does the sum: told in words
-    # to use the two figures above, the bear and the judge of the replay still divided the cash in the note by the burn.
-    if (runway := _runway_months(cash_row or income.get("operating_cash_flow"), assets, liabilities)) is not None:
+    # to use the figures above, the bear and the judge of the replay still divided the cash in the note by the burn.
+    if (runway := _runway_months(cash_row or income.get("operating_cash_flow"), assets, liabilities, investments)) is not None:
         figures["runway_months"] = runway
     if not figures:
         return unavailable_fundamentals(_NO_FIGURES)
