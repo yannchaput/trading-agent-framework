@@ -55,6 +55,7 @@ class FakeBarsClient:
     """Answers `get_stock_bars` like Alpaca: `asof` picks the company that used the ticker then, no `asof` today's.
 
     With `joined`, or for one of `joined_tickers`, a ticker's series holds every company that used it, one after the other: Alpaca does that too.
+    `older` gives the stock whose bars Alpaca puts before a ticker's own when `asof` is a day before its owner's first.
     `hidden_by` gives the ticker beside which another one is left out of the answer (DOW beside DD).
     """
 
@@ -66,6 +67,7 @@ class FakeBarsClient:
         self.joined = False
         self.joined_tickers: set[str] = set()
         self.hidden_by: dict[str, str] = {}
+        self.older: dict[str, Company] = {}
         self.volumes: dict[tuple[str, date], float] = {}  # volumes of single days that differ from the company's own
 
     def get_stock_bars(self, request_params: StockBarsRequest) -> alpaca_data_models.BarSet:
@@ -79,6 +81,10 @@ class FakeBarsClient:
             if self.hidden_by.get(symbol) in request_params.symbol_or_symbols:
                 continue
             owners = [company for company in self.companies if company.ticker == symbol and (company.renamed or company.first) <= asof]
+            if not owners and symbol in self.older:
+                joined = [self.older[symbol], *(company for company in self.companies if company.ticker == symbol)]
+                payload[symbol] = [bar for company in joined for bar in self._bars(company, request_params)]
+                continue
             if not owners:
                 continue
             owner = max(owners, key=lambda company: company.renamed or company.first)

@@ -269,44 +269,63 @@ def test_one_equal_bar_does_not_make_two_stocks_one(market: Market) -> None:
 
 
 def test_a_stock_whose_security_number_changed_keeps_its_older_prices(market: Market) -> None:
-    """Teva swapped its receipts for ordinary shares in 2026, under the same ticker."""
-    change = date(2024, 6, 3)
-    market.live.append("TEVA")
-    market.bars.companies.append(Company("TEVA", OLD, YESTERDAY, renumbered=change))
-    market.actions.add_rename("TEVA", "TEVA", change)
+    """Tandem's reverse split of 2017 gave it a new number; Alpaca lists such changes from 2023 on only."""
+    market.live.append("TNDM")
+    market.bars.companies.append(Company("TNDM", OLD, YESTERDAY, renumbered=date(2024, 6, 3)))
 
     built = market.build()
 
-    assert "TEVA" in built.history.months["2024-01"]
+    assert "TNDM" in built.history.months["2024-01"]
     sessions = {listing.key: (listing.first_session, listing.last_session) for listing in built.listings}
-    assert sessions == {"AAPL": sessions["AAPL"], "TEVA": sessions["AAPL"]}
+    assert sessions == {"AAPL": sessions["AAPL"], "TNDM": sessions["AAPL"]}
 
 
 def test_a_stock_cut_by_an_earlier_version_is_repaired_from_the_cache(market: Market) -> None:
     change = date(2024, 6, 3)
-    market.live.append("TEVA")
-    market.bars.companies.append(Company("TEVA", OLD, YESTERDAY, renumbered=change))
-    assert "TEVA" not in market.build().history.months["2024-01"]
+    market.live.append("TNDM")
+    market.bars.companies.append(Company("TNDM", change, YESTERDAY))
+    assert "TNDM" not in market.build().history.months["2024-01"]
     (market.tmp_path / "out" / ALL_STOCKS.history_file).unlink()
-    market.actions.add_rename("TEVA", "TEVA", change)
+    market.bars.companies[-1] = Company("TNDM", OLD, YESTERDAY, renumbered=change)
     market.bars.requests = []
 
-    assert "TEVA" in market.build().history.months["2024-01"]
+    assert "TNDM" in market.build().history.months["2024-01"]
 
-    assert market.bars.requested() == [(["TEVA"], "2024-05-27")]
+    assert market.bars.requested() == [(["TNDM"], "2024-05-27")] * 2  # a look at the days around the change, then every price
 
 
 def test_a_new_company_under_the_same_ticker_does_not_get_the_older_ones_prices(market: Market) -> None:
-    """INBX was bought in 2024 and its spin-off took the ticker the next day: a new number, but another company."""
+    """INBX was bought in 2024 and its spin-off took the ticker the next day."""
     change = date(2024, 6, 3)
     market.live.append("INBX")
     market.bars.companies += [Company("INBX", OLD, date(2024, 5, 31)), Company("INBX", change, YESTERDAY)]
-    market.actions.add_rename("INBX", "INBX", change)
 
     built = market.build()
 
     assert "INBX" not in built.history.months["2024-01"]
     assert [listing.first_session for listing in built.listings if listing.key == "INBX"] == [change]
+
+
+@pytest.mark.parametrize(
+    ("volume", "price"),
+    [
+        pytest.param(0.0, 100.0, id="the older stock no longer traded (ARRY)"),
+        pytest.param(5000.0, 4.0, id="new shares after a bankruptcy (TDW)"),
+    ],
+)
+def test_older_prices_joined_to_another_stock_are_not_kept(market: Market, volume: float, price: float) -> None:
+    """Alpaca puts the years of an earlier stock in front of today's one, up to the day before, and both end with the same bars."""
+    change = date(2024, 6, 3)
+    today = Company("ARRY", change, YESTERDAY)
+    market.live.append("ARRY")
+    market.bars.companies.append(today)
+    market.bars.older["ARRY"] = Company("ARRY", OLD, date(2024, 5, 31), adjusted=price, traded=price)
+    market.bars.volumes = {("ARRY", day): volume for day in weekdays(OLD, date(2024, 5, 31))}
+
+    built = market.build()
+
+    assert "ARRY" not in built.history.months["2024-01"]
+    assert [listing.first_session for listing in built.listings if listing.key == "ARRY"] == [change]
 
 
 def test_no_price_volume_or_size_limit(market: Market) -> None:

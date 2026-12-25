@@ -8,8 +8,8 @@ never extends it. The file of a stock dead for long is final: only an earlier st
 from __future__ import annotations
 
 from bisect import bisect_right
-from collections.abc import Sequence
-from datetime import date, datetime, time
+from collections.abc import Iterable, Sequence
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +27,8 @@ from trading_agent_strategies.common.all_stocks.listings import BEFORE_END, Cand
 
 MAX_GAP = 90  # sessions without a trade: thin share classes such as BIO-B stay under it, tickers taken over do not
 RESTART_JUMP = 3.0  # after a halt, adjusted prices this many times higher are new shares: DBD's old ones ended worthless
+AROUND_FIRST_BAR = timedelta(days=15)  # enough sessions on each side to compare two series
+SAME_STOCK_JUMP = 1.5  # a larger move is new shares after a bankruptcy, or a change Alpaca does not adjust for (CDLR's receipts): a false gain or loss
 
 
 def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
@@ -100,14 +102,14 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
     return sorted(absent)
 
 
-def restore_older_bars(renumbered: Sequence[tuple[str, date]], start: date, end: date, *, cache_dir: Path, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> None:
-    """Download again the live stocks whose cached bars start where their security number changed.
+def restore_older_bars(tickers: Iterable[str], start: date, end: date, *, cache_dir: Path, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> None:
+    """Download again the live stocks whose cached bars start late although the same stock already traded before.
 
-    Asked as of today, Alpaca sometimes has only the bars since the change (`TEVA`); asked as of a day before, all of them.
-    When another company took the ticker over (`INBX`), the earlier day gives that company's bars, which stop: they are not kept.
+    Asked as of today, Alpaca sometimes has only the bars since the security number (CUSIP) changed (`TNDM`, `MT`); asked as
+    of a day before, all of them. Most late starters are new companies, so the days around the first bar are looked at first.
 
     Args:
-        renumbered: Cached live stocks and the day of a change.
+        tickers: Cached live stocks.
         start: First day.
         end: Last day.
         cache_dir: Directory of the price files.
@@ -116,14 +118,34 @@ def restore_older_bars(renumbered: Sequence[tuple[str, date]], start: date, end:
     """
     bars_dir = cache_dir / "bars"
     index = batch._load_bars_index(bars_dir)
-    for ticker, day in renumbered:
-        cached = read_bars(cache_dir, ticker).index
-        if abs(cached[0].date() - day) > BEFORE_END:
-            continue
-        asset = Asset(ticker)
-        frame = _download([asset], start, end, day - BEFORE_END, client, sessions).get(asset)
-        if frame is not None and frame.index[0] < cached[0] and frame.index[-1] == cached[-1]:
-            batch._store_batch(bars_dir, index, {ticker: frame}, (start, end))
+    months: dict[str, dict[Asset, pd.DataFrame]] = {}  # by month of the first bar, since a request has a single `asof`
+    for ticker in tickers:
+        cached = read_bars(cache_dir, ticker)
+        if cached.index[0] > sessions[0].close:
+            months.setdefault(f"{cached.index[0]:%Y-%m}", {})[Asset(ticker)] = cached.loc[:, ["traded_close"]]
+    for late in months.values():
+        firsts = [cached.index[0].date() for cached in late.values()]
+        first, last = max(min(firsts) - AROUND_FIRST_BAR, start), min(max(firsts) + AROUND_FIRST_BAR, end)
+        for assets in chunk_assets(late):
+            for asset, around in _download(assets, first, last, min(firsts) - BEFORE_END, client, sessions).items():
+                cached = late[asset]
+                if not _same_stock_before(around, cached):
+                    continue
+                frame = _download([asset], start, end, cached.index[0].date() - BEFORE_END, client, sessions).get(asset)
+                if frame is not None and frame.index[-1] == cached.index[-1]:
+                    batch._store_batch(bars_dir, index, {asset.symbol: frame}, (start, end))
+
+
+def _same_stock_before(around: pd.DataFrame, cached: pd.DataFrame) -> bool:
+    """True when the bars before the first cached one are of the same stock.
+
+    Alpaca can put an earlier stock's bars there, up to the day before: one that no longer traded, or the old shares of a bankruptcy.
+    """
+    before, after = around.loc[around.index < cached.index[0]], around.loc[around.index >= cached.index[0]]
+    if before.empty or after.empty or not after["traded_close"].equals(cached["traded_close"].reindex(after.index)):
+        return False
+    jump = after["close"].iloc[0] / before["close"].iloc[-1]
+    return before["traded_volume"].median() > 0 and 1 / SAME_STOCK_JUMP < jump < SAME_STOCK_JUMP
 
 
 def _is_final(cache_dir: Path, index: dict[str, tuple[date, date]], candidate: Candidate, start: date, days: Sequence[date]) -> bool:
