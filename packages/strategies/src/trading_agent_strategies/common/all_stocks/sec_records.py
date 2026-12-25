@@ -43,6 +43,7 @@ class SecRecords:
         names: dict[str, list[tuple[date, str]]] = defaultdict(list)
         tickers: dict[str, list[tuple[date, str]]] = defaultdict(list)
         users: dict[str, set[str]] = defaultdict(set)
+        filers: dict[str, list[tuple[date, str]]] = defaultdict(list)  # ticker -> (day, company) of the files that show it
         for quarter in pd.period_range(start - _YEAR, end, freq="Q"):
             try:
                 table = edgar.get_filers_table(quarter.year, quarter.quarter)
@@ -52,13 +53,12 @@ class SecRecords:
                 names[cik].append((filed, name))
             for filer in sec.parse_filers(table)[0]:
                 tickers[filer.cik].append((filer.filed, filer.ticker))
+            for filer in sec.parse_filers(table, foreign=True)[0]:  # a foreign ticker finds a company, and is never shown
+                filers[filer.ticker].append((filer.filed, filer.cik))
                 users[filer.ticker].add(filer.cik)
         self._names = {cik: sorted(filed) for cik, filed in names.items()}
         self._tickers = {cik: sorted(row for row in filed if len(users[row[1]]) <= _AGENT_COMPANIES) for cik, filed in tickers.items()}
-        self._filers: dict[str, list[tuple[date, str]]] = defaultdict(list)  # ticker -> (day, company) of the files that show it
-        for cik, marks in self._tickers.items():
-            for filed, ticker in marks:
-                self._filers[ticker].append((filed, cik))
+        self._filers = {ticker: filed for ticker, filed in filers.items() if len(users[ticker]) <= _AGENT_COMPANIES}
         self._today = edgar.tickers_by_cik()
         self._edgar = edgar
 

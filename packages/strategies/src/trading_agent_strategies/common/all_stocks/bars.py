@@ -91,6 +91,9 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
         asof = min((candidate.asof for candidate in group if candidate.asof is not None), default=None)
         for assets in chunk_assets(by_asset):
             frames = _download(assets, start, end, asof, client, sessions)
+            missing = [asset for asset in assets if asset not in frames]
+            if frames and missing:  # Alpaca leaves out a stock asked for beside another one that has its old bars (DOW beside DD)
+                frames |= _download(missing, start, end, asof, client, sessions)
             absent += batch._store_batch(bars_dir, index, {by_asset[asset].key: frames.get(asset, pd.DataFrame()) for asset in assets}, (start, end))
             done += len(assets)
             batch.console.print(f"  Downloaded {done}/{total}")

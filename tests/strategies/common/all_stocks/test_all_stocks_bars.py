@@ -145,6 +145,17 @@ def test_a_crash_while_a_file_is_replaced_does_not_leave_the_older_prices_in_use
     assert set(read_bars(tmp_path, "AAPL")["close"]) == {50.0}
 
 
+def test_a_stock_hidden_by_another_one_of_its_batch_is_asked_for_again(tmp_path: Path) -> None:
+    """Alpaca leaves DOW out of an answer that holds DD, whose old bars it shares."""
+    client = FakeBarsClient(END, [Company("DD", START, END), Company("DOW", START, END)])
+    client.hidden_by = {"DOW": "DD"}
+
+    assert _ensure(tmp_path, client, [Candidate(ticker, None, ticker, None) for ticker in ("DD", "DOW", "NONE")]) == ["NONE"]
+
+    assert len(read_bars(tmp_path, "DOW")) == len(weekdays(START, END))
+    assert client.requested() == [(["DD", "DOW", "NONE"], None), (["DOW", "NONE"], None)]
+
+
 def test_no_bars_is_reported_and_leaves_no_older_file(tmp_path: Path) -> None:
     client = FakeBarsClient(END, [Company("AAPL", START, END)])
     _ensure(tmp_path, client, [AAPL])
