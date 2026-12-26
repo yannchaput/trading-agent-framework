@@ -25,6 +25,7 @@
 
 ## Tools
 
+- **Every tool goes out with an explicit `strict`.** Qwen4 gets argument names wrong when the field is missing, and right with either value; langchain-openai sends `false` from 1.8.11 on, hence the version floor.
 - **`count_characters`** exists because models cannot count. Its gate allows `MAX_COUNTS` per armed stage and then tells the model to submit: without it, researchers re-counted an over-limit note until the step limit and never submitted. `LengthGate` refuses over-long texts for `max_attempts - 1` length refusals, then cuts at the hard cap on a sentence boundary with a WARNING.
 - **`search_news` answers `{"instructions": {...}, "facts": {...}}`**, instructions apart from facts. `instructions.source` carries the titles-only note when every article has the source's `titles_only` marker (GDELT's). `search_news` takes a date alone as a whole day in the clock's timezone; a datetime without an offset is refused. Article payloads are token-capped.
 - **`SubmitRecorder`/`NodeRecorder`** (`submit.py`) are strategy-agnostic: `HandoffError` messages go back to the model, and a node recorder keeps the FIRST valid submission. The strategies' readers live in `packages/strategies/.../common/handoff.py`.
