@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,7 @@ def _load(path: str) -> Any:
 
 sim = _load("bull_bear/book_sim.py")
 rr = _load("replays/release_rank.py")
+agents = _load("replays/release_rank_agents.py")
 
 
 def test_simulate_trades_only_on_the_given_days() -> None:
@@ -160,3 +162,106 @@ def test_needed_releases_cover_new_entries_and_past_ones() -> None:
     assert rr.needed([first, second]) == ["a0", "ad"]
     listed = {"rows": [["V", False]], "debates": {}, "releases": {"V": "av"}}
     assert rr.needed([listed, second]) == ["a0", "ad", "av", "av2"]
+
+
+# --- the agents' tools ---------------------------------------------------------------------------
+
+
+def test_a_rating_must_be_one_of_the_five_labels() -> None:
+    """Any other word goes back to the model."""
+    recorder = agents.ReleaseRecorder()
+    tools = agents.submit_tools(recorder)
+    recorder.expect_rating()
+    assert "poor, weak, mixed, good, excellent" in tools["submit_rating"]("strong buy", "x")["error"]
+    assert tools["submit_rating"]("Good", "Revenue up 20%.") == {"status": "recorded"}
+    assert recorder.submission == {"label": "good", "reason": "Revenue up 20%."}
+
+
+def test_no_cut_is_a_valid_answer() -> None:
+    """The skeptic may find nothing."""
+    recorder = agents.ReleaseRecorder()
+    recorder.expect_cuts()
+    assert agents.submit_tools(recorder)["submit_cuts"]([]) == {"status": "recorded"}
+
+
+def test_two_cuts_of_one_rater_are_refused() -> None:
+    """One cut per rater."""
+    recorder = agents.ReleaseRecorder()
+    recorder.expect_cuts()
+    one = {"rater": "cash", "label": "weak", "quote": "q"}
+    assert "error" in agents.submit_tools(recorder)["submit_cuts"]([one, one])
+
+
+@pytest.mark.parametrize("facts", [[], ["  "]])
+def test_facts_need_at_least_one(facts: list[str]) -> None:
+    """An empty reading is not a reading."""
+    recorder = agents.ReleaseRecorder()
+    recorder.expect_facts()
+    assert "error" in agents.submit_tools(recorder)["submit_facts"](facts)
+
+
+def test_no_prompt_shows_numbers_for_labels_or_what_is_held() -> None:
+    """Agents see words only, and nothing about the book."""
+    text = " ".join(agents.ALL_PROMPTS).lower()
+    assert not any(word in text for word in ("held", "holding", "weight", "1 to 5", "score"))
+
+
+class FakePanelAgents:
+    """Five fake agents: each calls its submit tool once, or says nothing when it is in `silent`."""
+
+    def __init__(self, silent: tuple[str, ...] = ()) -> None:
+        """Agents named in `silent` never submit."""
+        self.silent, self.seen, self.forced = silent, {}, []
+        self.tools: dict[str, Any] = {}
+
+    def create(self, *, name: str, tools: list[Any], **_: Any) -> None:
+        """Remember the agent's submit tool."""
+        self.tools[name] = tools[0]
+
+    def __getitem__(self, name: str) -> Any:
+        """The agent of that name."""
+
+        def run(prompt: str, *, context: dict[str, Any], force_tool: str | None, **_: Any) -> None:
+            self.seen[name] = context
+            if force_tool:
+                self.forced.append(name)
+            if name in self.silent:
+                return
+            tool = self.tools[name]
+            if name == "reader":
+                tool(["Revenue fell 12%."])
+            elif name == "skeptic":
+                tool([])
+            else:
+                tool("mixed", "Balanced.")
+
+        return SimpleNamespace(run=run)
+
+
+def test_raters_see_the_facts_and_never_the_release() -> None:
+    """The panel runs the five agents on their own evidence."""
+    fake = FakePanelAgents()
+    line = agents.Panel(manager=fake, base_url="http://unused").rate("The full release.", "2025-05-01")
+    assert line["ok"] and line["failed_stage"] is None
+    assert line["ratings"] == {"demand": "mixed", "cash": "mixed", "edge": "mixed"}
+    assert "release" not in fake.seen["demand"]
+    assert fake.seen["skeptic"]["release"] == "The full release."
+
+
+def test_a_silent_agent_gets_one_forced_retry_then_fails_the_release() -> None:
+    """No third try, and no later agent runs."""
+    fake = FakePanelAgents(silent=("cash",))
+    line = agents.Panel(manager=fake, base_url="http://unused").rate("The full release.", "2025-05-01")
+    assert (line["ok"], line["failed_stage"]) == (False, "cash")
+    assert fake.forced == ["cash"]
+    assert "edge" not in fake.seen
+
+
+def test_a_ticker_the_rebuilt_list_dropped_is_kept_when_its_bars_are_cached(tmp_path: Path) -> None:
+    """An older run can have debated a stock the current universe no longer lists."""
+    (tmp_path / "bars").mkdir()
+    (tmp_path / "bars" / "INDV.parquet").touch()
+    prices = rr._Prices(SimpleNamespace(cache_dir=tmp_path, listings=[]))
+    assert rr._key(prices, date(2026, 1, 6), "INDV") == "INDV"
+    with pytest.raises(SystemExit, match="NONE"):
+        rr._key(prices, date(2026, 1, 6), "NONE")
