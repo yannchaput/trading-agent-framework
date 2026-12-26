@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
@@ -99,3 +100,63 @@ def test_pick_keeps_a_holding_through_rank_15_only() -> None:
 def test_pick_with_few_scored_stocks() -> None:
     """An unscored stock is never picked, and the book may be short."""
     assert rr.pick({"A": 5}, ["B", "A"], {"B"}) == ["A"]
+
+
+# --- releases and shortlists ---------------------------------------------------------------------
+
+NOON = datetime(2025, 5, 6, 12, 0, tzinfo=ZoneInfo("America/New_York"))  # a Tuesday
+
+
+def payload(*rows: tuple[str, str, str, str]) -> dict[str, Any]:
+    """A submissions payload from (form, items, accession, acceptance time)."""
+    columns = {
+        "form": [r[0] for r in rows],
+        "items": [r[1] for r in rows],
+        "accessionNumber": [r[2] for r in rows],
+        "acceptanceDateTime": [r[3] for r in rows],
+        "filingDate": [r[3][:10] for r in rows],
+        "primaryDocument": ["d.htm" for _ in rows],
+    }
+    return {"filings": {"recent": columns}}
+
+
+def test_a_release_accepted_after_noon_waits_a_week() -> None:
+    """12:30 ET on the review's Tuesday is not visible at 12:00."""
+    filed = payload(("8-K", "2.02,9.01", "new", "2025-05-06T16:30:00.000Z"), ("8-K", "2.02", "old", "2025-02-04T21:05:00.000Z"))
+    assert rr.newest_release([filed], "1", NOON)["accession_number"] == "old"
+    assert rr.newest_release([filed], "1", NOON + timedelta(days=7))["accession_number"] == "new"
+
+
+def test_only_results_filings_count() -> None:
+    """Another 8-K item, or a 10-Q, is not an earnings release."""
+    filed = payload(("8-K", "5.02", "a", "2025-05-01T12:00:00.000Z"), ("10-Q", "", "b", "2025-05-01T12:00:00.000Z"))
+    assert rr.newest_release([filed], "1", NOON) is None
+
+
+def test_an_old_release_does_not_count() -> None:
+    """124 days is too old."""
+    assert rr.newest_release([payload(("8-K", "2.02", "a", "2025-01-02T12:00:00.000Z"))], "1", NOON) is None
+
+
+def test_older_pages_are_read() -> None:
+    """The release can sit on an older submissions page."""
+    older = payload(("8-K", "2.02", "a", "2025-05-01T12:00:00.000Z"))
+    assert rr.newest_release([payload(), older], "1", NOON)["accession_number"] == "a"
+
+
+def test_shortlist_lets_a_volatile_stock_stay_but_not_enter() -> None:
+    """The volatility filter gates new entries only."""
+    rows = [("A", True), ("B", False), ("C", True), ("D", False)]
+    assert rr.shortlist(rows, {"C"}, size=2) == ["B", "C"]
+
+
+def test_needed_releases_cover_new_entries_and_past_ones() -> None:
+    """A volatile stock is scored only if it could be held."""
+    rows = [[f"K{n:02d}", False] for n in range(30)]
+    first = {"rows": rows, "debates": {}, "releases": {"K00": "a0", "V": "av"}}
+    second = {"rows": [["V", True], *rows], "debates": {"run": ["D"]}, "releases": {"V": "av2", "K00": "a0", "D": "ad"}}
+    never = {"rows": [["V", True], *rows], "debates": {}, "releases": {"V": "av"}}
+    assert rr.needed([never]) == []
+    assert rr.needed([first, second]) == ["a0", "ad"]
+    listed = {"rows": [["V", False]], "debates": {}, "releases": {"V": "av"}}
+    assert rr.needed([listed, second]) == ["a0", "ad", "av", "av2"]

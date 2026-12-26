@@ -7,11 +7,28 @@ prepare`, then `run --pilot`, `run` and `score`.
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
+import json
+import math
+import statistics
+from bisect import bisect_left, bisect_right
 from collections.abc import Collection, Mapping, Sequence
+from datetime import date, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.utils.clock import MARKET_TZ
 
 LABELS = ("poor", "weak", "mixed", "good", "excellent")  # worst to best; only code turns them into 1-5
 RATERS = ("demand", "cash", "edge")
 MIN_QUOTE_CHARS = 20  # a shorter quote is found in any release and proves nothing
+MAX_RELEASE_AGE = timedelta(days=120)
+ROWS_KEPT = 60  # ranks written per week: past the top 30, what a holding may still be
+RUNS = ("2026-12-23_004740_backtesting", "2026-12-25_173734_backtesting")
+REVIEWS_EXPECTED = 118
 _PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
@@ -55,3 +72,244 @@ def pick(scores: Mapping[str, float], order: Sequence[str], held: Collection[str
     new = [symbol for symbol in ranked if symbol not in kept][: size - len(kept)]
     chosen = {*kept, *new}
     return [symbol for symbol in ranked if symbol in chosen]
+
+
+def newest_release(payloads: Sequence[dict[str, Any]], cik: str, now: datetime) -> dict[str, Any] | None:
+    """The newest 8-K with an earnings release (item 2.02) public at `now`, None when the newest is older than 120 days."""
+    found = [row for payload in payloads for row in sec.parse_filings(payload, cik=cik, as_of=now, form="8-K", limit=1_000) if "2.02" in row["items"].split(",")]
+    newest = max(found, key=lambda row: row["filing_date"], default=None)
+    return newest if newest and now.date() - date.fromisoformat(newest["filing_date"]) <= MAX_RELEASE_AGE else None
+
+
+def shortlist(rows: Sequence[Sequence[Any]], held: Collection[str], size: int = 30) -> list[str]:
+    """The first `size` of the (key, too volatile to enter) rows, in momentum order; a volatile stock only if held."""
+    return [key for key, volatile in rows if not volatile or key in held][:size]
+
+
+def needed(weeks: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The releases to score: of every stock that could enter a book, and of a volatile one that could still be held."""
+    listed: set[str] = set()
+    accessions: set[str] = set()
+    for week in weeks:
+        entries = set(shortlist(week["rows"], set()))
+        stays = {key for key, _ in week["rows"][:ROWS_KEPT] if key in listed}
+        debated = {key for keys in week["debates"].values() for key in keys}
+        accessions.update(week["releases"][key] for key in entries | stays | debated if key in week["releases"])
+        listed |= entries
+    return sorted(accessions)
+
+
+# --- prepare (reads the built universe, the logged runs and the SEC; no agent) ---------------------
+
+
+def _script(name: str) -> Any:
+    """A sibling replay script as a module."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _main_checkout() -> Path:
+    """The main checkout: the runs, the caches and `docs/` live there, not in a worktree."""
+    return _script("bull_bear_bear_balance").MAIN
+
+
+def _data(name: str) -> Path:
+    return _main_checkout() / "docs/superpowers/replays/data" / name
+
+
+def _universe() -> Any:
+    """The built top-stocks universe, READ ONLY: `ensure_universe_history` may rebuild it under a running backtest."""
+    from trading_agent_strategies.common.all_stocks import build
+
+    main = _main_checkout()
+    path = main / "data/universe" / build.TOP_STOCKS.history_file
+    history = build._load_usable(path, build.TOP_STOCKS)
+    if history is None or not history.covers(date(2024, 9, 1), date(2026, 12, 1)):
+        raise SystemExit(f"{path} is missing or does not cover the replay: not rebuilding it from here")
+    return build._load(history, path, main / "cache" / build.TOP_STOCKS.cache_name)
+
+
+class _Prices:
+    """Each listing's bars over its own life, indexed by session date."""
+
+    def __init__(self, stocks: Any) -> None:
+        self.cache_dir = stocks.cache_dir
+        self.by_key = {listing.key: listing for listing in stocks.listings}
+        self.by_ticker: dict[str, list[Any]] = {}
+        for listing in stocks.listings:
+            self.by_ticker.setdefault(listing.ticker, []).append(listing)
+        self._frames: dict[str, Any] = {}
+
+    def frame(self, key: str) -> Any:
+        """The bars of a listing key; a fund (SPY, SHV) is read under its ticker."""
+        from trading_agent_strategies.common.all_stocks.bars import read_bars
+
+        if key not in self._frames:
+            listing = self.by_key.get(key)
+            frame = read_bars(self.cache_dir, listing.file if listing else key)
+            frame.index = [stamp.date() for stamp in frame.index]
+            self._frames[key] = frame.loc[listing.first_session : listing.last_session] if listing else frame
+        return self._frames[key]
+
+    def owner(self, ticker: str, day: date) -> Any:
+        """The company that had the ticker that day."""
+        from trading_agent_strategies.common.all_stocks.listings import owner_at
+
+        return owner_at(self.by_ticker.get(ticker, []), day)
+
+
+def _ranking(prices: _Prices, history: Any, day: date, previous: date) -> list[tuple[str, bool]]:
+    """bull_bear's momentum ranking for a review on `day`: (listing key, too volatile to enter), best first."""
+    from trading_agent_strategies.common.scoring import rank, score_stock
+    from trading_agent_strategies.common.universe_history import month_universe
+    from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS
+    from trading_agent_strategies.cross_momentum.parameters import CONFIG
+
+    anything = {**CONFIG, "max_volatility": math.inf}
+    rows = []
+    for ticker in month_universe(history, day, exclude=BACKTEST_FUNDS):
+        owner = prices.owner(ticker, day)
+        if owner is None:
+            continue
+        frame = prices.frame(owner.key)
+        end = bisect_left(frame.index, day)
+        if end == 0 or frame.index[end - 1] != previous:
+            continue
+        past = frame.iloc[max(0, end - 300) : end]
+        row = score_stock(
+            owner.key,
+            past["close"].tolist(),
+            past["volume"].tolist(),
+            anything,
+            traded_closes=past["traded_close"].tolist(),
+            traded_volumes=past["traded_volume"].tolist(),
+        )
+        if row is not None:
+            rows.append(row)
+    return [(ranked.row.symbol, ranked.row.volatility > CONFIG["max_volatility"]) for ranked in rank(rows)]
+
+
+def _reviews() -> dict[str, dict[str, Any]]:
+    """{run: {date: review}} of the two bull_bear runs, which must cover the same weeks."""
+    from trading_agent_strategies.bull_bear.batch.agent_scores import scored_reviews
+    from trading_agent_strategies.bull_bear.batch.scores_cli import read_reviews
+
+    runs = {run: {r["date"]: r for r in scored_reviews(read_reviews(_main_checkout() / "logs/bull_bear/backtesting" / run / "reviews.jsonl")[0])} for run in RUNS}
+    first, second = (list(reviews) for reviews in runs.values())
+    if first != second or len(first) != REVIEWS_EXPECTED:
+        raise SystemExit(f"the runs have {len(first)} and {len(second)} reviews, expected the same {REVIEWS_EXPECTED}")
+    return runs
+
+
+def _key(prices: _Prices, day: date, ticker: str) -> str:
+    """The listing key of the company that had the ticker that day."""
+    owner = prices.owner(ticker, day)
+    if owner is None:
+        raise SystemExit(f"{day}: no company had the ticker {ticker}")
+    return owner.key
+
+
+def _weeks(prices: _Prices, history: Any, runs: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per review: the ranking and what each run debated, held and rated, all by listing key."""
+    sessions = list(prices.frame("SPY").index)
+    weeks = []
+    for text in runs[RUNS[0]]:
+        day = date.fromisoformat(text)
+
+        key = partial(_key, prices, day)
+        reviews = {run: runs[run][text] for run in RUNS}
+        weeks.append(
+            {
+                "date": text,
+                "trade_day": sessions[bisect_right(sessions, day)].isoformat(),
+                "rows": _ranking(prices, history, day, sessions[bisect_left(sessions, day) - 1])[:ROWS_KEPT],
+                "debates": {run: [key(entry["symbol"]) for entry in review["debate_set"]] for run, review in reviews.items()},
+                "books": {run: [key(ticker) for ticker in review["book"]] for run, review in reviews.items()},
+                "bull": {run: {key(case["symbol"]): case["conviction"] for case in review.get("bull") or []} for run, review in reviews.items()},
+            }
+        )
+    return weeks
+
+
+def _add_releases(weeks: list[dict[str, Any]], prices: _Prices, stocks: Any) -> list[dict[str, Any]]:
+    """Set each week's {key: accession} and return one record per distinct release, with its text fetched and cached."""
+    from trading_agent_framework.fundamentals.edgar_client import default_client
+    from trading_agent_framework.utils.errors import FundamentalsNotFoundError
+    from trading_agent_strategies.common.all_stocks.sec_records import past_records
+
+    edgar = default_client(_main_checkout())
+    records = past_records(edgar, date(2024, 9, 1), date(2026, 12, 4), stocks)
+    pages: dict[str, list[dict[str, Any]]] = {}
+    releases: dict[str, dict[str, Any]] = {}
+
+    def payloads(cik: str) -> list[dict[str, Any]]:
+        if cik not in pages:
+            try:
+                recent = edgar.get_submissions_payload(cik, as_of=datetime(2026, 12, 24, tzinfo=MARKET_TZ))
+                older = [{"filings": {"recent": edgar.get_submissions_page(name)}} for name in sec.older_pages(recent, date(2024, 5, 1))]
+                pages[cik] = [recent, *older]
+            except FundamentalsNotFoundError:
+                pages[cik] = []
+        return pages[cik]
+
+    for number, week in enumerate(weeks, start=1):
+        day = date.fromisoformat(week["date"])
+        noon = datetime(day.year, day.month, day.day, 12, tzinfo=MARKET_TZ)
+        keys = [key for key, _ in week["rows"]] + [key for debated in week["debates"].values() for key in debated]
+        week["releases"] = {}
+        for key in dict.fromkeys(keys):
+            cik = records.company_id(prices.by_key[key], day)
+            filing = newest_release(payloads(cik), cik, noon) if cik else None
+            if filing is None:
+                continue
+            accession = filing["accession_number"]
+            week["releases"][key] = accession
+            if accession not in releases:
+                text = edgar.get_press_release(cik, accession) or ""  # a failed download raises: rerun, the cache keeps the rest
+                releases[accession] = {"accession": accession, "cik": cik, "accepted_date": filing["filing_date"], "chars": len(text), "text_ok": bool(text)}
+        print(f"  week {number}/{len(weeks)} {week['date']}: {len(releases)} releases so far", flush=True)
+    return [releases[accession] for accession in sorted(releases)]
+
+
+def _summary(weeks: Sequence[Mapping[str, Any]], releases: Sequence[Mapping[str, Any]]) -> None:
+    info = {release["accession"]: release for release in releases}
+    slots = [week["releases"].get(key) for week in weeks for key in shortlist(week["rows"], set())]
+    top = {accession for accession in slots if accession}
+    debated = {week["releases"][key] for week in weeks for keys in week["debates"].values() for key in keys if key in week["releases"]}
+    wanted = needed(weeks)
+    lengths = [info[a]["chars"] for a in wanted if info[a]["text_ok"]]
+    print(f"{len(weeks)} weeks; distinct releases: top 30 {len(top)}, debated {len(debated)}, to score {sum(info[a]['text_ok'] for a in wanted)}")
+    print(f"top-30 slots without a release {slots.count(None) / len(slots):.1%}, releases to score without text {sum(not info[a]['text_ok'] for a in wanted)}")
+    print(f"text length quartiles (chars): {[round(q) for q in statistics.quantiles(lengths, n=4)]}")
+    for run in RUNS:
+        overlap = [len(set(shortlist(week["rows"], set(), 10)) & set(week["debates"][run])) / 10 for week in weeks]
+        print(f"plain top 10 inside what {run} debated: {statistics.mean(overlap):.0%}")
+
+
+def prepare(_args: argparse.Namespace) -> None:
+    """Write the weeks and the releases; safe to run again, the SEC texts are cached."""
+    _script("bull_bear_bear_balance")._load_env()
+    stocks = _universe()
+    prices = _Prices(stocks)
+    weeks = _weeks(prices, stocks.history, _reviews())
+    releases = _add_releases(weeks, prices, stocks)
+    _data("").mkdir(parents=True, exist_ok=True)
+    _data("release_rank_releases.jsonl").write_text("".join(json.dumps(release) + "\n" for release in releases))
+    _data("release_rank_weeks.json").write_text(json.dumps({"sessions_end": prices.frame("SPY").index[-1].isoformat(), "weeks": weeks}))
+    _summary(weeks, releases)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run one command."""
+    parser = argparse.ArgumentParser(description="release_rank ratings replay")
+    commands = parser.add_subparsers(required=True)
+    commands.add_parser("prepare", help="shortlists and releases, no agent").set_defaults(func=prepare)
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
