@@ -36,7 +36,8 @@ RUNS = ("2026-12-23_004740_backtesting", "2026-12-25_173734_backtesting")
 REVIEWS_EXPECTED = 118
 PILOT_SIZE = 20
 WEIGHT, COST = 0.098, 0.001  # per stock of the portfolio; per dollar traded
-MIN_T = 1.0
+MIN_LUCK_BEATEN = 2 / 3  # share of the random books that book 1 must beat
+RULE_HORIZON = 20  # sessions over which the scores must go with higher returns
 MAX_UNSCORED = 0.05
 DRAWS = 1_000
 HORIZONS = (5, 20)
@@ -442,20 +443,20 @@ def average_curve(curves: Sequence[Any]) -> Any:
     return (1 + returns / len(curves)).cumprod()
 
 
-def verdict(book: Any, bull_bear: Any, trade_days: Sequence[date]) -> dict[str, Any]:
-    """The decision rule fixed in the spec for one release_rank book; a tie is a stop."""
-    from trading_agent_strategies.bull_bear.batch.agent_scores import newey_west_t
+def verdict(book: Any, bull_bear: Any, random_returns: Sequence[float], skill: float | None) -> dict[str, Any]:
+    """The decision rule fixed in the spec, for book 1; a tie with bull_bear is a stop.
 
-    marks = sorted({*trade_days, book.index[-1]})
-    gap = book.loc[marks].pct_change().iloc[1:] - bull_bear.loc[marks].pct_change().iloc[1:]
-    t = newey_west_t(gap.tolist(), lags=0)
+    `random_returns` are the total returns of random books from the same shortlist, `skill` the mean weekly rank
+    correlation of the scores with the next returns, None when no week could be measured.
+    """
     sim = _simulator()
     result = {
         "beats_bull_bear": bool(book.iloc[-1] > bull_bear.iloc[-1]),
-        "t": t,
         "drop_ok": bool(sim.max_drawdown(book)[0] >= sim.max_drawdown(bull_bear)[0]),
+        "luck_beaten": sum(value < book.iloc[-1] - 1 for value in random_returns) / len(random_returns),
+        "skill": skill,
     }
-    result["go"] = result["beats_bull_bear"] and t is not None and t >= MIN_T and result["drop_ok"]
+    result["go"] = result["beats_bull_bear"] and result["drop_ok"] and result["luck_beaten"] >= MIN_LUCK_BEATEN and skill is not None and skill > 0
     return result
 
 
@@ -526,10 +527,35 @@ def _row(name: str, equity: Any, sim: Any) -> str:
     return f"| {name} | {equity.iloc[-1] - 1:+.1%} | {equity.iloc[-1] ** (1 / years) - 1:+.1%} | {sim.max_drawdown(equity)[0]:.1%} |"
 
 
-def _correlations(market: _Market, groups: Mapping[str, Any]) -> list[str]:
-    """Mean weekly rank correlation, on each run's debated stocks, of each {(week, key): score} with the forward return."""
+def weekly_ranks(market: Any, keys_of: Any, score_of: Any, horizon: int) -> list[float]:
+    """Per week, the rank correlation of `score_of(week, key)` with the return over `horizon` sessions, on `keys_of(week)`."""
     import pandas as pd
 
+    weekly = []
+    for day, week in market.weeks.items():
+        start = bisect_left(market.sessions, day)
+        if start + horizon >= len(market.sessions):
+            continue
+        exit_day = market.sessions[start + horizon]
+        pairs = []
+        for key in keys_of(week):
+            value, opens = score_of(week, key), market.frames[key]["open"]
+            if value is not None and day in opens.index and exit_day in opens.index:
+                pairs.append((value, opens[exit_day] / opens[day] - 1))
+        if len(pairs) >= MIN_STOCKS:
+            correlation = pd.Series([s for s, _ in pairs]).corr(pd.Series([r for _, r in pairs]), method="spearman")
+            if not math.isnan(correlation):
+                weekly.append(correlation)
+    return weekly
+
+
+def _top30_skill(market: _Market, scores: Mapping[str, float]) -> list[float]:
+    """`weekly_ranks` of {release: score} on every scored stock of the top 30, at the rule's horizon."""
+    return weekly_ranks(market, lambda week: shortlist(week["rows"], set()), lambda week, key: scores.get(week["releases"].get(key)), RULE_HORIZON)
+
+
+def _correlations(market: _Market, groups: Mapping[str, Any]) -> list[str]:
+    """Mean weekly rank correlation, on each run's debated stocks, of each `score_of(week, run, key)` with the forward return."""
     from trading_agent_strategies.bull_bear.batch.agent_scores import newey_west_t
 
     out = ["| Ranking | Run | " + " | ".join(f"{h} sessions (t)" for h in HORIZONS) + " |", "|---|---|" + "---|" * len(HORIZONS)]
@@ -537,21 +563,7 @@ def _correlations(market: _Market, groups: Mapping[str, Any]) -> list[str]:
         for run in RUNS:
             cells = []
             for horizon in HORIZONS:
-                weekly = []
-                for day, week in market.weeks.items():
-                    start = bisect_left(market.sessions, day)
-                    if start + horizon >= len(market.sessions):
-                        continue
-                    exit_day = market.sessions[start + horizon]
-                    pairs = []
-                    for key in week["debates"][run]:
-                        value, opens = score_of(week, run, key), market.frames[key]["open"]
-                        if value is not None and day in opens.index and exit_day in opens.index:
-                            pairs.append((value, opens[exit_day] / opens[day] - 1))
-                    if len(pairs) >= MIN_STOCKS:
-                        correlation = pd.Series([s for s, _ in pairs]).corr(pd.Series([r for _, r in pairs]), method="spearman")
-                        if not math.isnan(correlation):
-                            weekly.append(correlation)
+                weekly = weekly_ranks(market, lambda week, run=run: week["debates"][run], lambda week, key, run=run, of=score_of: of(week, run, key), horizon)
                 t = newey_west_t(weekly, lags=0 if horizon == 5 else 3) if len(weekly) > 2 else None
                 cells.append("-" if not weekly else f"{statistics.mean(weekly):+.3f} ({'-' if t is None else f'{t:+.2f}'}, {len(weekly)} weeks)")
             out.append(f"| {name} | {run[:17]} | " + " | ".join(cells) + " |")
@@ -565,32 +577,38 @@ def _report(market: _Market, releases: Mapping[str, Mapping[str, Any]], results:
     logged = _logged_books(market)
     bull_bear, momentum = average_curve(list(logged.values())), _momentum_book(market)
     books = {"1. release_rank, top 30": _top30_book(market, totals), "2. release_rank, bull_bear's shortlist": _debated_books(market, totals)}
-    verdicts = {name: verdict(equity, bull_bear, list(market.weeks)) for name, equity in books.items()}
-
-    passed = [name for name, result in verdicts.items() if result["go"]]
-    unscored = 1 - len(ok) / len(wanted)
-    if unscored > MAX_UNSCORED:
-        first = f"VOID: {unscored:.1%} of the releases are unscored, more than {MAX_UNSCORED:.0%}"
-    else:
-        first = f"GO: book {passed[0]}" if passed else "STOP: bull_bear stays"
+    book_1 = books["1. release_rank, top 30"]
 
     random_returns = []
     generator = random.Random(0)
     for _ in range(DRAWS):
         draw = {accession: generator.random() for accession in totals}
         random_returns.append(float(_top30_book(market, draw).iloc[-1]) - 1)
-    book_1 = float(books["1. release_rank, top 30"].iloc[-1]) - 1
+    weekly = _top30_skill(market, totals)
+    result = verdict(book_1, bull_bear, random_returns, statistics.mean(weekly) if weekly else None)
+
+    unscored = 1 - len(ok) / len(wanted)
+    if unscored > MAX_UNSCORED:
+        first = f"VOID: {unscored:.1%} of the releases are unscored, more than {MAX_UNSCORED:.0%}"
+    else:
+        first = "GO: book 1 earns the 2020-21 replay" if result["go"] else "STOP: bull_bear stays"
 
     out = [first, "", f"# release_rank replay ({date.today()}), prompts {next(iter(ok.values()))['prompt_version']}", ""]
-    out += ["## The rule", "", "| Book | Beats bull_bear | t (>= 1) | Fall not deeper | Go |", "|---|---|---|---|---|"]
-    for name, result in verdicts.items():
-        t = "-" if result["t"] is None else f"{result['t']:+.2f}"
-        out.append(f"| {name} | {result['beats_bull_bear']} | {t} | {result['drop_ok']} | {result['go']} |")
+    skill = "-" if result["skill"] is None else f"{result['skill']:+.3f} over {len(weekly)} weeks"
+    out += [
+        "## The rule (book 1)",
+        "",
+        "| Condition | Result | Met |",
+        "|---|---|---|",
+        f"| 1. Returns more than bull_bear | {book_1.iloc[-1] - 1:+.1%} against {bull_bear.iloc[-1] - 1:+.1%} | {result['beats_bull_bear']} |",
+        f"| 1. Largest fall not deeper | {market.sim.max_drawdown(book_1)[0]:.1%} against {market.sim.max_drawdown(bull_bear)[0]:.1%} | {result['drop_ok']} |",
+        f"| 2. Beats 2 random books in 3 | beats {result['luck_beaten']:.1%} | {result['luck_beaten'] >= MIN_LUCK_BEATEN} |",
+        f"| 3. Higher scores earn more over {RULE_HORIZON} sessions | {skill} | {result['skill'] is not None and result['skill'] > 0} |",
+    ]
     everything = {**books, "3. bull_bear (mean of the runs)": bull_bear, "4. momentum top 10": momentum, "1 without the skeptic": _top30_book(market, unskeptical)}
     out += ["", "## Books", "", "| Book | Return | CAGR | Largest fall |", "|---|---|---|---|"]
     out += [_row(name, equity, market.sim) for name, equity in everything.items()]
-    below = sum(value < book_1 for value in random_returns) / DRAWS
-    out += ["", f"Random scores, {DRAWS} draws: median {statistics.median(random_returns):+.1%}; book 1 beats {below:.0%} of them."]
+    out += ["", f"Random scores, {DRAWS} draws: median {statistics.median(random_returns):+.1%}."]
 
     half = list(market.weeks)[len(market.weeks) // 2]
     out += ["", f"## By half (split at {half})", "", "| Book | First half | Second half |", "|---|---|---|"]

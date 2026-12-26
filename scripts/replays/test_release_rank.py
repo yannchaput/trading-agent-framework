@@ -323,22 +323,48 @@ def curve(*weekly: float) -> pd.Series:
     return pd.Series(values, index=DAYS)
 
 
+LUCK = [0.0, 0.1, 0.2]  # what random books returned
+
+
 def test_a_tie_is_a_stop() -> None:
     """Identical curves never go on."""
     same = curve(0.01, -0.01)
-    assert rr.verdict(same, same, WEEKS)["go"] is False
+    assert rr.verdict(same, same, LUCK, 0.05)["go"] is False
 
 
-def test_a_steady_lead_goes_on() -> None:
-    """Ahead of bull_bear, significantly, without a deeper fall."""
-    result = rr.verdict(curve(0.03, 0.015), curve(0.01, 0.0), WEEKS)
-    assert result["go"] is True and result["t"] >= 1
+def test_a_book_that_meets_all_three_goes_on() -> None:
+    """Ahead of bull_bear without a deeper fall, ahead of two random books in three, labels pointing the right way."""
+    book = curve(0.03, 0.015)  # +14%
+    result = rr.verdict(book, curve(0.01, 0.0), LUCK, 0.01)
+    assert result["go"] is True and result["luck_beaten"] == pytest.approx(2 / 3)
 
 
 def test_a_deeper_fall_stops() -> None:
     """A larger return does not excuse a deeper drawdown."""
-    result = rr.verdict(curve(0.20, -0.05, 0.20), curve(0.01, -0.01), WEEKS)
+    result = rr.verdict(curve(0.20, -0.05, 0.20), curve(0.01, -0.01), LUCK, 0.05)
     assert result["beats_bull_bear"] and not result["drop_ok"] and not result["go"]
+
+
+def test_a_book_that_luck_matches_stops() -> None:
+    """Beating bull_bear is not enough when random picks do as well."""
+    result = rr.verdict(curve(0.03, 0.015), curve(0.01, 0.0), [0.0, 0.2, 0.3], 0.05)
+    assert result["beats_bull_bear"] and result["drop_ok"] and not result["go"]
+
+
+@pytest.mark.parametrize("skill", [None, 0.0, -0.02])
+def test_labels_that_do_not_rank_the_stocks_stop(skill: float | None) -> None:
+    """The scores must go with higher returns over all the scored stocks."""
+    assert rr.verdict(curve(0.03, 0.015), curve(0.01, 0.0), LUCK, skill)["go"] is False
+
+
+def test_weekly_ranks_compare_scores_with_the_next_returns() -> None:
+    """+1 when the higher score earns more every week; a week without a full horizon is left out."""
+    names = ["A", "B", "C", "D", "E"]
+    frames = {name: pd.DataFrame({"open": [100 * (1 + n / 1000) ** day for day in range(len(DAYS))]}, index=DAYS) for n, name in enumerate(names)}
+    market = SimpleNamespace(sessions=DAYS, frames=frames, weeks={day: {} for day in WEEKS})
+    assert rr.weekly_ranks(market, lambda week: names, lambda week, key: names.index(key), 20) == pytest.approx([1.0, 1.0])
+    assert rr.weekly_ranks(market, lambda week: names, lambda week, key: -names.index(key), 20) == pytest.approx([-1.0, -1.0])
+    assert rr.weekly_ranks(market, lambda week: names, lambda week, key: None, 20) == []
 
 
 def test_average_curve() -> None:
