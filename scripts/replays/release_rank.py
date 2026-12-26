@@ -207,9 +207,13 @@ def _reviews() -> dict[str, dict[str, Any]]:
 def _key(prices: _Prices, day: date, ticker: str) -> str:
     """The listing key of the company that had the ticker that day."""
     owner = prices.owner(ticker, day)
-    if owner is None:
-        raise SystemExit(f"{day}: no company had the ticker {ticker}")
-    return owner.key
+    if owner is not None:
+        return owner.key
+    # An older run can have debated a stock that a later rebuild of the universe dropped: its cached prices still serve.
+    if (prices.cache_dir / "bars" / f"{ticker}.parquet").exists():
+        print(f"  {day}: {ticker} is no longer listed in the universe, kept on its cached prices")
+        return ticker
+    raise SystemExit(f"{day}: no company had the ticker {ticker}")
 
 
 def _weeks(prices: _Prices, history: Any, runs: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -237,13 +241,21 @@ def _weeks(prices: _Prices, history: Any, runs: Mapping[str, Mapping[str, Any]])
 def _add_releases(weeks: list[dict[str, Any]], prices: _Prices, stocks: Any) -> list[dict[str, Any]]:
     """Set each week's {key: accession} and return one record per distinct release, with its text fetched and cached."""
     from trading_agent_framework.fundamentals.edgar_client import default_client
-    from trading_agent_framework.utils.errors import FundamentalsNotFoundError
+    from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
     from trading_agent_strategies.common.all_stocks.sec_records import past_records
 
     edgar = default_client(_main_checkout())
     records = past_records(edgar, date(2024, 9, 1), date(2026, 12, 4), stocks)
     pages: dict[str, list[dict[str, Any]]] = {}
     releases: dict[str, dict[str, Any]] = {}
+
+    def company(key: str, day: date) -> str | None:
+        if key in prices.by_key:
+            return records.company_id(prices.by_key[key], day)
+        try:
+            return edgar.ticker_to_cik(key)  # dropped from the universe: today's id is the only one
+        except FundamentalsError:
+            return None
 
     def payloads(cik: str) -> list[dict[str, Any]]:
         if cik not in pages:
@@ -261,7 +273,7 @@ def _add_releases(weeks: list[dict[str, Any]], prices: _Prices, stocks: Any) -> 
         keys = [key for key, _ in week["rows"]] + [key for debated in week["debates"].values() for key in debated]
         week["releases"] = {}
         for key in dict.fromkeys(keys):
-            cik = records.company_id(prices.by_key[key], day)
+            cik = company(key, day)
             filing = newest_release(payloads(cik), cik, noon) if cik else None
             if filing is None:
                 continue
