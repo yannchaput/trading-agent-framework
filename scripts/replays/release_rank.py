@@ -13,6 +13,7 @@ import json
 import math
 import statistics
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -29,6 +30,8 @@ MAX_RELEASE_AGE = timedelta(days=120)
 ROWS_KEPT = 60  # ranks written per week: past the top 30, what a holding may still be
 RUNS = ("2026-12-23_004740_backtesting", "2026-12-25_173734_backtesting")
 REVIEWS_EXPECTED = 118
+PILOT_SIZE = 20
+ONE_LABEL_LIMIT = 0.70  # a rater giving one label more often than this cannot rank
 _PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
 
 
@@ -314,11 +317,98 @@ def prepare(_args: argparse.Namespace) -> None:
     _summary(weeks, releases)
 
 
+# --- run (the agents, GPU) -------------------------------------------------------------------------
+
+
+def todo(wanted: Sequence[str], done: Sequence[Mapping[str, Any]], version: str) -> list[str]:
+    """The releases without a result under this prompt version; a failed one is not tried again."""
+    scored = {line["accession"] for line in done if line["prompt_version"] == version}
+    return [accession for accession in wanted if accession not in scored]
+
+
+def pilot_sample(wanted: Sequence[str], size: int = PILOT_SIZE) -> list[str]:
+    """`size` of `wanted`, evenly spaced from the first to the last; `wanted` is in date order."""
+    if len(wanted) <= size:
+        return list(wanted)
+    return [wanted[round(n * (len(wanted) - 1) / (size - 1))] for n in range(size)]
+
+
+def label_shares(lines: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, float]]:
+    """Per rater, the share of each label over the scored releases, before the skeptic."""
+    ratings = [line["ratings"] for line in lines if line["ok"]]
+    return {rater: {label: n / len(ratings) for label, n in Counter(r[rater] for r in ratings).items()} for rater in RATERS} if ratings else {}
+
+
+def _lines(name: str) -> list[dict[str, Any]]:
+    """The lines of a data file, none when it does not exist yet."""
+    path = _data(name)
+    return [json.loads(row) for row in path.read_text().splitlines() if row.strip()] if path.is_file() else []
+
+
+def _saved() -> tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]:
+    """What `prepare` wrote, and the releases to score (those with a text), oldest first."""
+    path = _data("release_rank_weeks.json")
+    if not path.is_file():
+        raise SystemExit(f"{path} is missing: run `prepare` first")
+    data = json.loads(path.read_text())
+    releases = {release["accession"]: release for release in _lines("release_rank_releases.jsonl")}
+    wanted = [accession for accession in needed(data["weeks"]) if releases[accession]["text_ok"]]
+    return data, releases, sorted(wanted, key=lambda accession: (releases[accession]["accepted_date"], accession))
+
+
+def run(args: argparse.Namespace) -> None:
+    """Score every release not yet in the results file; `--pilot` scores a sample and prints its labels and timing."""
+    server = _script("bull_bear_bear_balance")
+    server._load_env()
+    from trading_agent_framework.fundamentals.edgar_client import default_client
+
+    agents = _script("release_rank_agents")
+    _, releases, wanted = _saved()
+    sample = pilot_sample(wanted) if args.pilot else wanted
+    done = _lines("release_rank_results.jsonl")
+    pending = todo(sample, done, agents.PROMPT_VERSION)[: args.limit]
+    print(f"prompts {agents.PROMPT_VERSION}: {len(pending)} releases to score, {len(sample) - len(pending)} of {len(sample)} done or left out")
+    edgar = default_client(_main_checkout())
+    panel = agents.Panel()
+    for number, accession in enumerate(pending, start=1):
+        release = releases[accession]
+        if not server._server_up(panel.base_url):
+            raise SystemExit(f"the LLM server at {panel.base_url} does not answer: stopped before {accession}")
+        text = edgar.get_press_release(release["cik"], accession) or ""
+        try:
+            line = panel.rate(text, release["accepted_date"])
+        except agents.server.ServerDown as exc:
+            raise SystemExit(f"the LLM server went down during {accession}: nothing recorded ({exc})") from exc
+        labels, refused = after_skeptic(line["ratings"], line["cuts"], text[: agents.MAX_RELEASE_CHARS]) if line["ok"] else ({}, 0)
+        line |= {"accession": accession, "prompt_version": agents.PROMPT_VERSION, "labels": labels, "refused_cuts": refused}
+        line["finished"] = datetime.now(MARKET_TZ).isoformat(timespec="seconds")
+        with _data("release_rank_results.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(line) + "\n")
+        print(f"  {number}/{len(pending)} {accession} ok={line['ok']} failed={line['failed_stage']} {line['seconds']}s {labels}", flush=True)
+    if args.pilot:
+        _pilot_report(agents.PROMPT_VERSION, sample, len(wanted))
+
+
+def _pilot_report(version: str, sample: Sequence[str], wanted: int) -> None:
+    lines = [line for line in _lines("release_rank_results.jsonl") if line["prompt_version"] == version and line["accession"] in set(sample)]
+    for rater, shares in label_shares(lines).items():
+        print(f"{rater}: " + ", ".join(f"{label} {shares[label]:.0%}" for label in LABELS if label in shares))
+        if max(shares.values()) > ONE_LABEL_LIMIT:
+            print(f"  WARNING: {rater} gives one label more than {ONE_LABEL_LIMIT:.0%} of the time: fix the prompt before the full run")
+    if lines:
+        mean = statistics.mean(line["seconds"] for line in lines)
+        print(f"{sum(not line['ok'] for line in lines)} of {len(lines)} failed; {mean:.0f}s a release, about {mean * wanted / 3600:.1f} hours for all {wanted}")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     """Run one command."""
     parser = argparse.ArgumentParser(description="release_rank ratings replay")
     commands = parser.add_subparsers(required=True)
     commands.add_parser("prepare", help="shortlists and releases, no agent").set_defaults(func=prepare)
+    scoring = commands.add_parser("run", help="score the releases with the agents (GPU)")
+    scoring.add_argument("--pilot", action="store_true", help=f"only {PILOT_SIZE} releases, spread over the window")
+    scoring.add_argument("--limit", type=int, help="stop after this many new releases")
+    scoring.set_defaults(func=run)
     args = parser.parse_args(argv)
     args.func(args)
 

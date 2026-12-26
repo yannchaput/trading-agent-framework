@@ -265,3 +265,32 @@ def test_a_ticker_the_rebuilt_list_dropped_is_kept_when_its_bars_are_cached(tmp_
     assert rr._key(prices, date(2026, 1, 6), "INDV") == "INDV"
     with pytest.raises(SystemExit, match="NONE"):
         rr._key(prices, date(2026, 1, 6), "NONE")
+
+
+# --- the run -------------------------------------------------------------------------------------
+
+
+def test_todo_skips_what_this_prompt_version_already_scored() -> None:
+    """Failed releases count as done; another version does not."""
+    done = [
+        {"accession": "a", "prompt_version": "v1", "ok": True},
+        {"accession": "b", "prompt_version": "v1", "ok": False},
+        {"accession": "c", "prompt_version": "v0", "ok": True},
+    ]
+    assert rr.todo(["a", "b", "c", "d"], done, "v1") == ["c", "d"]
+
+
+def test_pilot_sample_spreads_over_the_dates() -> None:
+    """Twenty distinct releases from first to last, or all of them when there are fewer."""
+    many = [f"r{n:03d}" for n in range(100)]
+    chosen = rr.pilot_sample(many)
+    assert len(set(chosen)) == 20
+    assert (chosen[0], chosen[-1]) == ("r000", "r099")
+    assert rr.pilot_sample(many[:5]) == many[:5]
+
+
+def test_label_shares_ignore_failed_releases() -> None:
+    """Shares per rater, before the skeptic."""
+    lines = [{"ok": True, "ratings": dict.fromkeys(rr.RATERS, label)} for label in ("good", "good", "mixed", "poor")]
+    lines.append({"ok": False, "ratings": {"demand": "weak"}})
+    assert rr.label_shares(lines)["demand"] == {"good": 0.5, "mixed": 0.25, "poor": 0.25}
