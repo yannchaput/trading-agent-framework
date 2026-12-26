@@ -419,3 +419,10 @@ def test_the_version_covers_what_the_model_sees() -> None:
     assert str(agents.MAX_RELEASE_CHARS) in agents.VERSIONED
     assert "An empty list lowers none." in agents.VERSIONED
     assert "<release>" in agents.VERSIONED
+
+
+def test_data_and_report_live_beside_the_script() -> None:
+    """They are committed on the script's own branch; only the runs and caches stay in the main checkout."""
+    root = Path(__file__).resolve().parents[2]
+    assert rr._data("weeks.json") == root / "docs/superpowers/replays/data/weeks.json"
+    assert root / "docs/superpowers/replays/2026-12-26-release-rank.md" == rr.REPORT

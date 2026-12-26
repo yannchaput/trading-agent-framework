@@ -36,6 +36,8 @@ RUNS = ("2026-12-23_004740_backtesting", "2026-12-25_173734_backtesting")
 REVIEWS_EXPECTED = 118
 PILOT_SIZE = 20
 WEIGHT, COST = 0.098, 0.001  # per stock of the portfolio; per dollar traded
+REPLAYS = Path(__file__).resolve().parents[2] / "docs/superpowers/replays"  # of this checkout: committed with the script
+REPORT = REPLAYS / "2026-12-26-release-rank.md"
 MIN_LUCK_BEATEN = 2 / 3  # share of the random books that book 1 must beat
 RULE_HORIZON = 20  # sessions over which the scores must go with higher returns
 MAX_UNSCORED = 0.05
@@ -143,12 +145,12 @@ def _script(name: str) -> Any:
 
 
 def _main_checkout() -> Path:
-    """The main checkout: the runs, the caches and `docs/` live there, not in a worktree."""
+    """The main checkout: the runs and the caches live there, not in a worktree."""
     return _script("bull_bear_bear_balance").MAIN
 
 
 def _data(name: str) -> Path:
-    return _main_checkout() / "docs/superpowers/replays/data" / name
+    return REPLAYS / "data" / name
 
 
 def _universe() -> Any:
@@ -665,10 +667,9 @@ def score(_args: argparse.Namespace) -> None:
     if missing := [accession for accession in wanted if accession not in results]:
         raise SystemExit(f"{len(missing)} releases have no result under prompts {agents.PROMPT_VERSION}: run `run` first")
     out = _report(_Market(data), releases, results, wanted)
-    report = _main_checkout() / "docs/superpowers/replays/2026-12-26-release-rank.md"
-    report.write_text("\n".join(out) + "\n")
+    REPORT.write_text("\n".join(out) + "\n")
     print("\n".join(out))
-    print(f"\nwritten to {report}")
+    print(f"\nwritten to {REPORT}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
