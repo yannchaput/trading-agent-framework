@@ -41,10 +41,10 @@ No tools except submit, no news, no prices. Agents never see a number for a labe
 | Label | Demand and guidance | Cash and financing | Competitive edge |
 |---|---|---|---|
 | poor | demand falling, or guidance cut | cash need in sight, or heavy dilution or debt | losing customers, share or pricing |
-| weak | slowing, or guidance soft | burning cash, or debt rising | under pressure |
+| weak | slowing, or guidance soft | burning cash, or debt rising | margins, pricing or retention slipping |
 | mixed | good and bad balance out, or not stated | the same | the same |
-| good | growing, guidance kept or raised slightly | funds itself, sound balance sheet | clear strengths in the figures |
-| excellent | speeding up, guidance clearly raised | strong and rising cash generation | widening lead shown by the figures |
+| good | growing, guidance kept or raised slightly | funds itself, sound balance sheet | margins, pricing, retention or share improving |
+| excellent | speeding up, guidance clearly raised | strong and rising cash generation | several of these clearly improving together |
 
 **Score** = sum of the three labels after the skeptic (3-15). Ties go to the better momentum rank.
 
@@ -100,6 +100,13 @@ If the scores rank stocks better than the bull but the books fail, approach C be
   which helps the comparison, but absolute returns prove nothing.
 - Weights are reset every week, and cooldowns and trade bands are not simulated, for bull_bear's book either.
 - The window is one period, already studied many times.
+- **Wrong or empty documents:** about 25 of the 792 releases (3%) are not a full earnings release (an appointment, a date
+  announcement, a link to a shareholder letter). Left as they are: they mostly get "mixed", so they rarely enter the book, but
+  they can hide an older, real release.
+
+**Prompts frozen on 2026-12-27** after two pilots on the same 20 releases, version `964dfab3adf2`, before any return was
+computed. After the first, the edge rater looks at margins, pricing, retention and share (it gave "good" to 85%), and the
+skeptic's quote must fit the topic and change the whole picture (it had cut a label in 14 of 20 releases).
 
 ## Left to the builder
 

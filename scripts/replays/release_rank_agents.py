@@ -55,8 +55,13 @@ _SCALES = {
     ),
     "edge": (
         "competitive edge",
-        ("losing customers, share or pricing", "under pressure", "clear strengths in the figures", "widening lead shown by the figures"),
+        ("losing customers, share or pricing", "margins, pricing or retention slipping", "margins, pricing, retention or share improving", "several of these clearly improving together"),
     ),
+}
+_HINTS = {  # without it, the edge label repeats the demand one
+    "edge": """
+Look at gross margin, pricing, customer retention and market share against a year earlier. Growth in revenue, guidance and cash
+are judged by others: fast growth alone is not an edge, and growth with flat margins and nothing on customers is mixed.""",
 }
 
 
@@ -69,7 +74,7 @@ Choose the label that best describes the balance of the facts:
 - mixed: good and bad balance out, or the facts do not say
 - good: {good}
 - excellent: {excellent}
-Judge only {topic}, and only from the facts given. Weigh them as a whole: one bad or good line does not decide.
+Judge only {topic}, and only from the facts given. Weigh them as a whole: one bad or good line does not decide.{_HINTS.get(rater, "")}
 Submit the label and one sentence of reason with submit_rating, once. {_SUBMIT} {_ENGLISH}"""
 
 
@@ -77,8 +82,10 @@ SKEPTIC_SYSTEM = f"""You check three labels given to a company's earnings releas
 worst to best: poor, weak, mixed, good, excellent. Look in the release for what the labels miss: a fall, a cut, a one-off gain,
 a dilution, a soft outlook. You may lower a label or leave it; you can never raise one.
 For each label you lower, give the rater (demand, cash or edge), the new label and a quote copied exactly from the release, a
-whole clause or sentence, that shows why. Do not reword the quote. When nothing in the release clearly contradicts a label,
-leave it: submit an empty list. Submit with submit_cuts, once. {_SUBMIT} {_ENGLISH}"""
+whole clause or sentence, that shows why. Do not reword the quote. The quote must be about the topic of the label it lowers
+(cash: cash flow, debt, dilution; edge: margins, pricing, customers), and weigh enough to change the picture of the whole company.
+A small segment, a routine caution or a single weaker line beside strong figures does not. Most labels are usually right: when
+nothing clearly outweighs a label, leave it, and submit an empty list if that holds for all three. Submit with submit_cuts, once. {_SUBMIT} {_ENGLISH}"""
 
 SYSTEMS = {"reader": READER_SYSTEM, **{rater: _rater_system(rater) for rater in rr.RATERS}, "skeptic": SKEPTIC_SYSTEM}
 TOOLS = {"reader": "submit_facts", **dict.fromkeys(rr.RATERS, "submit_rating"), "skeptic": "submit_cuts"}
