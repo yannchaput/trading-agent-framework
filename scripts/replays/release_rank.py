@@ -11,7 +11,9 @@ import argparse
 import importlib.util
 import json
 import math
+import os
 import random
+import re
 import statistics
 from bisect import bisect_left, bisect_right
 from collections import Counter
@@ -26,9 +28,10 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 
 LABELS = ("poor", "weak", "mixed", "good", "excellent")  # worst to best; only code turns them into 1-5
 RATERS = ("demand", "cash", "edge")
+MAX_FAULTS = 3  # faults in a row that stop a run: the server, not the releases
 MIN_QUOTE_CHARS = 20  # a shorter quote is found in any release and proves nothing
 MAX_RELEASE_AGE = timedelta(days=120)
-ROWS_KEPT = 60  # ranks written per week: past the top 30, what a holding may still be
+ROWS_KEPT = 60  # ranks written per week at least; more while fewer than 30 of them may enter a book
 RUNS = ("2026-12-23_004740_backtesting", "2026-12-25_173734_backtesting")
 REVIEWS_EXPECTED = 118
 PILOT_SIZE = 20
@@ -41,20 +44,25 @@ MIN_STOCKS = 5  # fewer stocks in a week say nothing about a ranking
 FRESH_DAYS = 45
 LOGGED_RETURNS = dict(zip(RUNS, (0.816, 1.302), strict=True))  # the real backtests, to 2026-12-04
 ONE_LABEL_LIMIT = 0.70  # a rater giving one label more often than this cannot rank
-_PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
+_PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-")})
+_UNSEEN = str.maketrans(dict.fromkeys("\u00ad\u200b\u200c\u200d\u2060\ufeff"))  # soft hyphen and zero-width characters
 
 
 # --- the rules (pure) ----------------------------------------------------------------------------
 
 
+def clean(text: str) -> str:
+    """The text without invisible characters, and every odd space a plain one; line breaks stay."""
+    return re.sub(r"[^\S\n]+", " ", text.translate(_UNSEEN))
+
+
 def _plain(text: str) -> str:
-    return " ".join(text.translate(_PLAIN).casefold().split())
+    return "".join(clean(text).translate(_PLAIN).casefold().split())  # no spaces at all: stripped HTML leaves "Inc ." and "$ 3.1"
 
 
 def quote_found(quote: str, release: str) -> bool:
     """Whether the release says the quote, whatever its spacing, case, curly quotes and dashes."""
-    plain = _plain(quote)
-    return len(plain) >= MIN_QUOTE_CHARS and plain in _plain(release)
+    return len(" ".join(clean(quote).split())) >= MIN_QUOTE_CHARS and _plain(quote) in _plain(release)
 
 
 def after_skeptic(ratings: Mapping[str, str], cuts: Sequence[Mapping[str, str]], release: str) -> tuple[dict[str, str], int]:
@@ -93,6 +101,16 @@ def newest_release(payloads: Sequence[dict[str, Any]], cik: str, now: datetime) 
     return newest if newest and now.date() - date.fromisoformat(newest["filing_date"]) <= MAX_RELEASE_AGE else None
 
 
+def kept_rows(rows: Sequence[tuple[str, bool]], size: int = 30) -> list[tuple[str, bool]]:
+    """The head of the ranking written for a week: at least `ROWS_KEPT` rows, and `size` stocks that may enter."""
+    enter = 0
+    for index, (_, volatile) in enumerate(rows):
+        enter += not volatile
+        if enter >= size and index + 1 >= ROWS_KEPT:
+            return list(rows[: index + 1])
+    return list(rows)
+
+
 def shortlist(rows: Sequence[Sequence[Any]], held: Collection[str], size: int = 30) -> list[str]:
     """The first `size` of the (key, too volatile to enter) rows, in momentum order; a volatile stock only if held."""
     return [key for key, volatile in rows if not volatile or key in held][:size]
@@ -104,7 +122,7 @@ def needed(weeks: Sequence[Mapping[str, Any]]) -> list[str]:
     accessions: set[str] = set()
     for week in weeks:
         entries = set(shortlist(week["rows"], set()))
-        stays = {key for key, _ in week["rows"][:ROWS_KEPT] if key in listed}
+        stays = {key for key, _ in week["rows"] if key in listed}
         debated = {key for keys in week["debates"].values() for key in keys}
         accessions.update(week["releases"][key] for key in entries | stays | debated if key in week["releases"])
         listed |= entries
@@ -241,7 +259,7 @@ def _weeks(prices: _Prices, history: Any, runs: Mapping[str, Mapping[str, Any]])
             {
                 "date": text,
                 "trade_day": sessions[bisect_right(sessions, day)].isoformat(),
-                "rows": _ranking(prices, history, day, sessions[bisect_left(sessions, day) - 1])[:ROWS_KEPT],
+                "rows": kept_rows(_ranking(prices, history, day, sessions[bisect_left(sessions, day) - 1])),
                 "debates": {run: [key(entry["symbol"]) for entry in review["debate_set"]] for run, review in reviews.items()},
                 "books": {run: [key(ticker) for ticker in review["book"]] for run, review in reviews.items()},
                 "bull": {run: {key(case["symbol"]): case["conviction"] for case in review.get("bull") or []} for run, review in reviews.items()},
@@ -330,8 +348,9 @@ def prepare(_args: argparse.Namespace) -> None:
 
 
 def todo(wanted: Sequence[str], done: Sequence[Mapping[str, Any]], version: str) -> list[str]:
-    """The releases without a result under this prompt version; a failed one is not tried again."""
-    scored = {line["accession"] for line in done if line["prompt_version"] == version}
+    """The releases without a result under this prompt version; a failed one is not tried again, unless it was a fault."""
+    last = {line["accession"]: line for line in done if line["prompt_version"] == version}
+    scored = {accession for accession, line in last.items() if not line.get("fault")}
     return [accession for accession in wanted if accession not in scored]
 
 
@@ -379,6 +398,7 @@ def run(args: argparse.Namespace) -> None:
     print(f"prompts {agents.PROMPT_VERSION}: {len(pending)} releases to score, {len(sample) - len(pending)} of {len(sample)} done or left out")
     edgar = default_client(_main_checkout())
     panel = agents.Panel()
+    faults = 0
     for number, accession in enumerate(pending, start=1):
         release = releases[accession]
         if not server._server_up(panel.base_url):
@@ -388,18 +408,22 @@ def run(args: argparse.Namespace) -> None:
             line = panel.rate(text, release["accepted_date"])
         except agents.server.ServerDown as exc:
             raise SystemExit(f"the LLM server went down during {accession}: nothing recorded ({exc})") from exc
-        labels, refused = after_skeptic(line["ratings"], line["cuts"], text[: agents.MAX_RELEASE_CHARS]) if line["ok"] else ({}, 0)
-        line |= {"accession": accession, "prompt_version": agents.PROMPT_VERSION, "labels": labels, "refused_cuts": refused}
+        labels, refused = after_skeptic(line["ratings"], line["cuts"], clean(text)[: agents.MAX_RELEASE_CHARS]) if line["ok"] else ({}, 0)
+        line |= {"accession": accession, "prompt_version": agents.PROMPT_VERSION, "model": os.environ.get("LLM_MODEL"), "labels": labels, "refused_cuts": refused}
         line["finished"] = datetime.now(MARKET_TZ).isoformat(timespec="seconds")
         with _data("release_rank_results.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(line) + "\n")
         print(f"  {number}/{len(pending)} {accession} ok={line['ok']} failed={line['failed_stage']} {line['seconds']}s {labels}", flush=True)
+        faults = faults + 1 if line["fault"] else 0
+        if faults >= MAX_FAULTS:
+            raise SystemExit(f"{faults} faults in a row, last: {line['error']}: stopped; fix the server and run again, they are tried again")
     if args.pilot:
         _pilot_report(agents.PROMPT_VERSION, sample, len(wanted))
 
 
 def _pilot_report(version: str, sample: Sequence[str], wanted: int) -> None:
-    lines = [line for line in _lines("release_rank_results.jsonl") if line["prompt_version"] == version and line["accession"] in set(sample)]
+    latest = {line["accession"]: line for line in _lines("release_rank_results.jsonl") if line["prompt_version"] == version}
+    lines = [latest[accession] for accession in sample if accession in latest]
     for rater, shares in label_shares(lines).items():
         print(f"{rater}: " + ", ".join(f"{label} {shares[label]:.0%}" for label in LABELS if label in shares))
         if max(shares.values()) > ONE_LABEL_LIMIT:
@@ -619,7 +643,9 @@ def score(_args: argparse.Namespace) -> None:
     agents = _script("release_rank_agents")
     data, releases, wanted = _saved()
     results = {line["accession"]: line for line in _lines("release_rank_results.jsonl") if line["prompt_version"] == agents.PROMPT_VERSION}
-    if missing := todo(wanted, list(results.values()), agents.PROMPT_VERSION):
+    if len(models := {line["model"] for line in results.values()}) > 1:
+        raise SystemExit(f"the results mix the models {sorted(map(str, models))}: one replay is one model")
+    if missing := [accession for accession in wanted if accession not in results]:
         raise SystemExit(f"{len(missing)} releases have no result under prompts {agents.PROMPT_VERSION}: run `run` first")
     out = _report(_Market(data), releases, results, wanted)
     report = _main_checkout() / "docs/superpowers/replays/2026-12-26-release-rank.md"

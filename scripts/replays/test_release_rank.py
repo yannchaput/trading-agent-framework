@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
+from trading_agent_framework.utils.errors import AgentError
+
 _SCRIPTS = Path(__file__).resolve().parents[1]
 
 
@@ -60,6 +62,10 @@ def cut(rater: str, label: str, quote: str = "We lowered our full-year outlook")
         ("Revenue fell 12% to $3.1 billion", True),
         ("we lowered our full-year outlook, the company's second cut", True),
         ("Revenue fell 21% to $3.1 billion", False),
+        ("We lowered our full\u2011year outlook", True),  # other dashes
+        ("We lowered our full\u2212year outlook", True),
+        ("We low\u200bered our full-year outlook", True),  # zero width
+        ("Revenue fell 12% to $ 3.1 billion .", True),  # spacing the HTML stripper leaves
         ("Revenue", False),  # under 20 characters proves nothing
         ("", False),
     ],
@@ -209,10 +215,12 @@ def test_no_prompt_shows_numbers_for_labels_or_what_is_held() -> None:
 class FakePanelAgents:
     """Five fake agents: each calls its submit tool once, or says nothing when it is in `silent`."""
 
-    def __init__(self, silent: tuple[str, ...] = ()) -> None:
-        """Agents named in `silent` never submit."""
+    def __init__(self, silent: tuple[str, ...] = (), broken: tuple[str, ...] = ()) -> None:
+        """Agents named in `silent` never submit, those in `broken` raise."""
+        self.broken = broken
         self.silent, self.seen, self.forced = silent, {}, []
         self.tools: dict[str, Any] = {}
+        self.prompts: dict[str, str] = {}
 
     def create(self, *, name: str, tools: list[Any], **_: Any) -> None:
         """Remember the agent's submit tool."""
@@ -223,8 +231,11 @@ class FakePanelAgents:
 
         def run(prompt: str, *, context: dict[str, Any], force_tool: str | None, **_: Any) -> None:
             self.seen[name] = context
+            self.prompts[name] = prompt
             if force_tool:
                 self.forced.append(name)
+            if name in self.broken:
+                raise AgentError("boom")
             if name in self.silent:
                 return
             tool = self.tools[name]
@@ -244,8 +255,8 @@ def test_raters_see_the_facts_and_never_the_release() -> None:
     line = agents.Panel(manager=fake, base_url="http://unused").rate("The full release.", "2025-05-01")
     assert line["ok"] and line["failed_stage"] is None
     assert line["ratings"] == {"demand": "mixed", "cash": "mixed", "edge": "mixed"}
-    assert "release" not in fake.seen["demand"]
-    assert fake.seen["skeptic"]["release"] == "The full release."
+    assert "The full release." not in fake.prompts["demand"] + str(fake.seen["demand"])
+    assert "The full release." in fake.prompts["skeptic"]
 
 
 def test_a_silent_agent_gets_one_forced_retry_then_fails_the_release() -> None:
@@ -341,3 +352,50 @@ def test_average_curve() -> None:
     one = curve(0.03, -0.02)
     assert list(rr.average_curve([one])) == pytest.approx(list(one))
     assert list(rr.average_curve([curve(0.1), curve(-0.1)])) == pytest.approx([1.0] * len(DAYS))
+
+
+# --- what the review found -----------------------------------------------------------------------
+
+
+def test_rows_reach_thirty_stocks_that_can_enter() -> None:
+    """A hot market does not leave the shortlist short."""
+    rows = [(f"V{n:02d}", True) for n in range(70)] + [(f"K{n:02d}", False) for n in range(40)]
+    kept = rr.kept_rows(rows)
+    assert len(rr.shortlist(kept, set())) == 30
+    assert len(kept) == 100
+    calm = [(f"K{n:02d}", False) for n in range(90)]
+    assert len(rr.kept_rows(calm)) == 60
+
+
+def test_the_agents_read_the_release_as_plain_text() -> None:
+    """Line breaks and odd spaces reach the model as characters it can copy."""
+    fake = FakePanelAgents()
+    agents.Panel(manager=fake, base_url="http://unused").rate("Sales decline by\xa010% in\nthe second\u200b quarter.", "2025-05-01")
+    assert "Sales decline by 10% in\nthe second quarter." in fake.prompts["reader"]
+
+
+def test_an_agent_that_errors_is_a_fault_to_retry() -> None:
+    """A server that answers but cannot generate does not mark the release as read."""
+    fake = FakePanelAgents(broken=("reader",))
+    agents.server._server_up, up = (lambda _: True), agents.server._server_up
+    try:
+        line = agents.Panel(manager=fake, base_url="http://unused").rate("The full release.", "2025-05-01")
+    finally:
+        agents.server._server_up = up
+    assert line["fault"] is True and "boom" in line["error"]
+    silent = agents.Panel(manager=FakePanelAgents(silent=("reader",)), base_url="http://unused").rate("The full release.", "2025-05-01")
+    assert silent["fault"] is False
+
+
+def test_todo_tries_a_fault_again() -> None:
+    """The last line of a release decides."""
+    faulty = {"accession": "a", "prompt_version": "v1", "ok": False, "fault": True}
+    assert rr.todo(["a"], [faulty], "v1") == ["a"]
+    assert rr.todo(["a"], [faulty, {**faulty, "ok": True, "fault": False}], "v1") == []
+
+
+def test_the_version_covers_what_the_model_sees() -> None:
+    """A changed limit or tool description is a new version."""
+    assert str(agents.MAX_RELEASE_CHARS) in agents.VERSIONED
+    assert "An empty list lowers none." in agents.VERSIONED
+    assert "<release>" in agents.VERSIONED

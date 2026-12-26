@@ -83,13 +83,13 @@ leave it: submit an empty list. Submit with submit_cuts, once. {_SUBMIT} {_ENGLI
 SYSTEMS = {"reader": READER_SYSTEM, **{rater: _rater_system(rater) for rater in rr.RATERS}, "skeptic": SKEPTIC_SYSTEM}
 TOOLS = {"reader": "submit_facts", **dict.fromkeys(rr.RATERS, "submit_rating"), "skeptic": "submit_cuts"}
 TASKS = {
-    "reader": "Read the release in the context and submit its facts.",
+    "reader": "Read the release below and submit its facts.",
     **dict.fromkeys(rr.RATERS, "Label the company from the facts in the context."),
-    "skeptic": "Check the labels in the context against the release.",
+    "skeptic": "Check the labels in the context against the release below.",
 }
+RELEASE_BLOCK = "{task}\n\n<release>\n{release}\n</release>"  # in the prompt: in the context dict it would arrive escaped
 RETRY = "Your previous run ended without a valid {tool} call. The last problem was: {error}\nYour task was: {task}\nCall {tool} now, once, with a valid argument, then stop."
 ALL_PROMPTS = (*SYSTEMS.values(), *TASKS.values(), RETRY)
-PROMPT_VERSION = hashlib.sha256("\n".join(ALL_PROMPTS).encode()).hexdigest()[:12]
 
 
 # --- the submit tools ----------------------------------------------------------------------------
@@ -169,6 +169,11 @@ def submit_tools(recorder: ReleaseRecorder) -> dict[str, Callable[..., dict[str,
     return {"submit_facts": submit_facts, "submit_rating": submit_rating, "submit_cuts": submit_cuts}
 
 
+_TOOL_DOCS = tuple(str(tool.__doc__) for tool in submit_tools(ReleaseRecorder()).values())
+VERSIONED = "\n".join((*ALL_PROMPTS, *_TOOL_DOCS, RELEASE_BLOCK, f"facts {MAX_FACTS}, text {MAX_TEXT}, release {MAX_RELEASE_CHARS}"))
+PROMPT_VERSION = hashlib.sha256(VERSIONED.encode()).hexdigest()[:12]  # all the model sees: a result of another version is not reused
+
+
 # --- one release through the five agents ---------------------------------------------------------
 
 
@@ -204,23 +209,29 @@ class Panel:
                 thinking_token_budget=self.params.thinking_token_budget,
             )
 
-    def _stage(self, name: str, context: dict[str, Any]) -> Any:
-        """One run of `name`, then one with its submit tool forced; its submission, or None."""
+    def _stage(self, name: str, context: dict[str, Any], release: str | None = None) -> Any:
+        """One run of `name`, then one with its submit tool forced; its submission, or None.
+
+        `self.fault` then says whether the last run raised: a server or client fault, not an answer of the model.
+        """
         from trading_agent_framework.utils.errors import AgentError, AgentLoopError
 
         {"reader": self.recorder.expect_facts, "skeptic": self.recorder.expect_cuts}.get(name, self.recorder.expect_rating)()
-        tool, task = TOOLS[name], TASKS[name]
+        tool, task = TOOLS[name], TASKS[name] if release is None else RELEASE_BLOCK.format(task=TASKS[name], release=release)
+        self.fault = None
         run_id, prompt, force = uuid.uuid4().hex, task, None
         for _ in range(2):
             self.recorder.last_error, error = None, ""
             try:
                 self.manager[name].run(prompt, context=context, run_id=run_id, force_tool=force, max_steps=self.params.max_agent_steps)
             except AgentLoopError:
+                self.fault = None
                 return None
             except AgentError as exc:
                 if not server._server_up(self.base_url):
                     raise server.ServerDown(str(exc)) from exc
                 error = str(exc)
+            self.fault = error or None
             if self.recorder.submitted:
                 return self.recorder.submission
             error = self.recorder.last_error or error or f"the agent ended without calling {tool}"
@@ -229,10 +240,11 @@ class Panel:
 
     def rate(self, release: str, filed: str) -> dict[str, Any]:
         """One release through the five agents; `failed_stage` names the one that gave no valid submission."""
-        line: dict[str, Any] = {"ok": False, "failed_stage": None, "facts": [], "ratings": {}, "reasons": {}, "cuts": []}
-        text, started = release[:MAX_RELEASE_CHARS], time.monotonic()
+        line: dict[str, Any] = {"ok": False, "fault": False, "error": None, "failed_stage": None, "facts": [], "ratings": {}, "reasons": {}, "cuts": []}
+        text, started = rr.clean(release)[:MAX_RELEASE_CHARS], time.monotonic()
+        self.fault = None
         try:
-            facts = self._stage("reader", {"filed": filed, "release": text})
+            facts = self._stage("reader", {"filed": filed}, text)
             if facts is None:
                 line["failed_stage"] = "reader"
                 return line
@@ -243,11 +255,13 @@ class Panel:
                     line["failed_stage"] = rater
                     return line
                 line["ratings"][rater], line["reasons"][rater] = rating["label"], rating["reason"]
-            cuts = self._stage("skeptic", {"filed": filed, "release": text, "facts": facts, "labels": line["ratings"]})
+            cuts = self._stage("skeptic", {"filed": filed, "facts": facts, "labels": line["ratings"]}, text)
             if cuts is None:
                 line["failed_stage"] = "skeptic"
                 return line
             line["cuts"], line["ok"] = cuts, True
             return line
         finally:
+            if not line["ok"] and self.fault:
+                line["fault"], line["error"] = True, self.fault[:500]
             line["seconds"] = round(time.monotonic() - started, 1)
