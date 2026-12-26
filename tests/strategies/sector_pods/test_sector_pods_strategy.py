@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
+from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, name_of_tool
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
@@ -102,7 +102,7 @@ def test_each_pod_gets_its_own_news_and_macro_tools(tmp_path: Path) -> None:
 
     by_name = {created["name"]: created for created in agents.created}
     assert list(by_name) == [*(pod.key for pod in PODS), "risk_manager", "portfolio_manager"] and len(by_name) == 7
-    tools = {name: {tool.__name__: tool for tool in created["tools"]} for name, created in by_name.items()}
+    tools = {name: {name_of_tool(tool): tool for tool in created["tools"]} for name, created in by_name.items()}
     for tool_name in ("search_news", "get_fred_series"):
         objects = [tools[pod.key][tool_name] for pod in PODS]
         assert all(a is not b for i, a in enumerate(objects) for b in objects[i + 1 :])
@@ -125,7 +125,7 @@ def test_every_submit_tool_refuses_an_over_long_text_through_its_own_gate(tmp_pa
     for node in (*review._pods.values(), review._risk_manager, review._portfolio_manager):
         node.recorder.arm({})
 
-    tools = {created["name"]: {tool.__name__: tool for tool in created["tools"]} for created in agents.created}  # the latest agent of a name wins
+    tools = {created["name"]: {name_of_tool(tool): tool for tool in created["tools"]} for created in agents.created}  # the latest agent of a name wins
     params = strategy.settings
     refusal = tools["risk_manager"]["submit_risk_review"](objections=[], summary="x" * (params.summary_max_chars + 1))
     assert refusal["error"].startswith(f"too long: summary has {params.summary_max_chars + 1} characters (limit {params.summary_max_chars}).")

@@ -12,7 +12,7 @@ from typing import Any, cast
 import pandas as pd
 import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
-from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, weekday_sessions
+from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, name_of_tool, weekday_sessions
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.results import AgentRunResult
@@ -76,7 +76,7 @@ class _Manager:
         self.scripts = {"researcher": _research, "bull": _bull, "bear": _bear, "judge": _judge}
 
     def create(self, *, name: str, system_prompt: str, tools: list[Callable[..., Any]], **_: Any) -> _Handle:
-        self.handles[name] = _Handle({tool.__name__: tool for tool in tools}, self.scripts[name])
+        self.handles[name] = _Handle({name_of_tool(tool): tool for tool in tools}, self.scripts[name])
         return self.handles[name]
 
     def __getitem__(self, name: str) -> _Handle:
