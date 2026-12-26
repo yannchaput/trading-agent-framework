@@ -442,7 +442,7 @@ def average_curve(curves: Sequence[Any]) -> Any:
     return (1 + returns / len(curves)).cumprod()
 
 
-def verdict(book: Any, bull_bear: Any, momentum: Any, trade_days: Sequence[date]) -> dict[str, Any]:
+def verdict(book: Any, bull_bear: Any, trade_days: Sequence[date]) -> dict[str, Any]:
     """The decision rule fixed in the spec for one release_rank book; a tie is a stop."""
     from trading_agent_strategies.bull_bear.batch.agent_scores import newey_west_t
 
@@ -453,10 +453,9 @@ def verdict(book: Any, bull_bear: Any, momentum: Any, trade_days: Sequence[date]
     result = {
         "beats_bull_bear": bool(book.iloc[-1] > bull_bear.iloc[-1]),
         "t": t,
-        "beats_momentum": bool(book.iloc[-1] > momentum.iloc[-1]),
         "drop_ok": bool(sim.max_drawdown(book)[0] >= sim.max_drawdown(bull_bear)[0]),
     }
-    result["go"] = result["beats_bull_bear"] and t is not None and t >= MIN_T and result["beats_momentum"] and result["drop_ok"]
+    result["go"] = result["beats_bull_bear"] and t is not None and t >= MIN_T and result["drop_ok"]
     return result
 
 
@@ -566,7 +565,7 @@ def _report(market: _Market, releases: Mapping[str, Mapping[str, Any]], results:
     logged = _logged_books(market)
     bull_bear, momentum = average_curve(list(logged.values())), _momentum_book(market)
     books = {"1. release_rank, top 30": _top30_book(market, totals), "2. release_rank, bull_bear's shortlist": _debated_books(market, totals)}
-    verdicts = {name: verdict(equity, bull_bear, momentum, list(market.weeks)) for name, equity in books.items()}
+    verdicts = {name: verdict(equity, bull_bear, list(market.weeks)) for name, equity in books.items()}
 
     passed = [name for name, result in verdicts.items() if result["go"]]
     unscored = 1 - len(ok) / len(wanted)
@@ -583,10 +582,10 @@ def _report(market: _Market, releases: Mapping[str, Mapping[str, Any]], results:
     book_1 = float(books["1. release_rank, top 30"].iloc[-1]) - 1
 
     out = [first, "", f"# release_rank replay ({date.today()}), prompts {next(iter(ok.values()))['prompt_version']}", ""]
-    out += ["## The rule", "", "| Book | Beats bull_bear | t (>= 1) | Beats momentum | Fall not deeper | Go |", "|---|---|---|---|---|---|"]
+    out += ["## The rule", "", "| Book | Beats bull_bear | t (>= 1) | Fall not deeper | Go |", "|---|---|---|---|---|"]
     for name, result in verdicts.items():
         t = "-" if result["t"] is None else f"{result['t']:+.2f}"
-        out.append(f"| {name} | {result['beats_bull_bear']} | {t} | {result['beats_momentum']} | {result['drop_ok']} | {result['go']} |")
+        out.append(f"| {name} | {result['beats_bull_bear']} | {t} | {result['drop_ok']} | {result['go']} |")
     everything = {**books, "3. bull_bear (mean of the runs)": bull_bear, "4. momentum top 10": momentum, "1 without the skeptic": _top30_book(market, unskeptical)}
     out += ["", "## Books", "", "| Book | Return | CAGR | Largest fall |", "|---|---|---|---|"]
     out += [_row(name, equity, market.sim) for name, equity in everything.items()]

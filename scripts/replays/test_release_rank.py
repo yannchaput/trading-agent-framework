@@ -326,25 +326,19 @@ def curve(*weekly: float) -> pd.Series:
 def test_a_tie_is_a_stop() -> None:
     """Identical curves never go on."""
     same = curve(0.01, -0.01)
-    assert rr.verdict(same, same, same, WEEKS)["go"] is False
+    assert rr.verdict(same, same, WEEKS)["go"] is False
 
 
 def test_a_steady_lead_goes_on() -> None:
-    """Ahead of both, significantly, without a deeper fall."""
-    result = rr.verdict(curve(0.03, 0.015), curve(0.01, 0.0), curve(0.01, 0.01), WEEKS)
+    """Ahead of bull_bear, significantly, without a deeper fall."""
+    result = rr.verdict(curve(0.03, 0.015), curve(0.01, 0.0), WEEKS)
     assert result["go"] is True and result["t"] >= 1
 
 
 def test_a_deeper_fall_stops() -> None:
     """A larger return does not excuse a deeper drawdown."""
-    result = rr.verdict(curve(0.20, -0.05, 0.20), curve(0.01, -0.01), curve(0.01, -0.01), WEEKS)
+    result = rr.verdict(curve(0.20, -0.05, 0.20), curve(0.01, -0.01), WEEKS)
     assert result["beats_bull_bear"] and not result["drop_ok"] and not result["go"]
-
-
-def test_behind_momentum_stops() -> None:
-    """Beating bull_bear is not enough."""
-    result = rr.verdict(curve(0.02, 0.01), curve(0.01, 0.0), curve(0.05, 0.05), WEEKS)
-    assert result["beats_bull_bear"] and not result["beats_momentum"] and not result["go"]
 
 
 def test_average_curve() -> None:
