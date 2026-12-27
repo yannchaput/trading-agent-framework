@@ -13,7 +13,7 @@ import numpy as np
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.fundamentals.edgar_client import read_earnings_events
+from trading_agent_framework.fundamentals.edgar_client import read_earnings_events, read_filings
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
 from trading_agent_strategies.common.sessions import bar_dates, completed_bars
@@ -30,7 +30,6 @@ _REPORTS = frozenset({"8-K", "10-Q", "10-K", "6-K", "20-F", "40-F"})  # what a c
 _RELEASE_CHARS = 8_000
 _MAX_FORM4 = 40  # filings read per stock: a large company files several a day
 _MAX_TRADES = 20
-_MAX_FILINGS = 1_000
 
 
 class Sources:
@@ -138,15 +137,6 @@ def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
     }
 
 
-def _insider_filings(edgar: SecEdgarClient, cik: str, since: date, now: datetime) -> list[dict[str, Any]]:
-    """The company's insider filings (form 4) since `since` and public at `now`, newest first."""
-    recent = edgar.get_submissions_payload(cik, as_of=now)
-    older = [{"filings": {"recent": edgar.get_submissions_page(name)}} for name in sec.older_pages(recent, since)]
-    rows = [row for payload in (recent, *older) for row in sec.parse_filings(payload, cik=cik, as_of=now, form="4", limit=_MAX_FILINGS)]
-    unique = {row["accession_number"]: row for row in rows}  # a filing can be on two pages
-    return [row for row in unique.values() if date.fromisoformat(row["filing_date"]) >= since]
-
-
 def _newest_results(edgar: SecEdgarClient, symbol: str, cik: str, now: datetime) -> sec.EarningsEvent | None:
     """The company's newest earnings release public at `now`."""
     events = read_earnings_events(edgar, symbol, cik, as_of=now, since=market_day(now) - timedelta(days=365))
@@ -246,7 +236,7 @@ def diamond_tools(
         unreadable = 0
         try:
             cik = cik_of(symbol)
-            filings = _insider_filings(edgar, cik, since, now)
+            filings = [row for row in read_filings(edgar, cik, as_of=now, since=since, form="4") if date.fromisoformat(row["filing_date"]) >= since]
             for row in filings[:_MAX_FORM4]:
                 filed = date.fromisoformat(row["filing_date"])
                 text = edgar.get_filing_text(cik, row["accession_number"], sec.raw_form4_document(row["primary_document"]))

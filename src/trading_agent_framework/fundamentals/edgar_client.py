@@ -12,9 +12,12 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -284,6 +287,22 @@ class SecEdgarClient:
         """Text of a filing's primary document."""
         url = sec.filing_url(cik, accession_number, primary_document)
         return self.get_text(url, ("filings", cik, accession_number, primary_document))
+
+
+def read_filings(client: SecEdgarClient, cik: str, *, as_of: datetime, since: date, form: str | None = None) -> Iterator[dict[str, Any]]:
+    """A company's filings public at `as_of`, newest first (see `sec.parse_filings`), optionally of one `form`.
+
+    The SEC's recent list is the one of today: for a past `as_of`, the filings of the time are on the older pages. They
+    are read back to `since`, each only when the caller asks for more rows. A row older than `since` can be returned.
+    """
+    recent = client.get_submissions_payload(cik, as_of=as_of)
+    older = ({"filings": {"recent": client.get_submissions_page(name)}} for name in sec.older_pages(recent, since))
+    seen: set[str] = set()  # a filing can be on two pages
+    for payload in chain([recent], older):
+        for row in sec.parse_filings(payload, cik=cik, as_of=as_of, form=form, limit=sys.maxsize):
+            if row["accession_number"] not in seen:
+                seen.add(row["accession_number"])
+                yield row
 
 
 def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of: datetime, since: date) -> list[sec.EarningsEvent]:

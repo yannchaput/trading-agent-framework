@@ -1,10 +1,12 @@
 """Plain typed SEC fundamentals tools for a LangChain agent, gated on the strategy clock."""
 
 from collections.abc import Callable
+from datetime import timedelta
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.fundamentals import sec
-from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client
+from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client, read_filings
 from trading_agent_framework.utils.errors import FundamentalsError
 
 if TYPE_CHECKING:
@@ -12,6 +14,7 @@ if TYPE_CHECKING:
 
 MIN_FILINGS_LIMIT = 1
 MAX_FILINGS_LIMIT = 25
+FILINGS_LOOKBACK = timedelta(days=365)  # the SEC's own recent list holds at least a year
 
 
 def fundamentals_tools(
@@ -68,10 +71,9 @@ def fundamentals_tools(
         as_of = strategy.clock.now()
         try:
             cik = find_cik(symbol)
-            submissions = edgar.get_submissions_payload(cik, as_of=as_of)
+            rows = list(islice(read_filings(edgar, cik, as_of=as_of, since=as_of.date() - FILINGS_LOOKBACK, form=form), clamped_limit))
         except FundamentalsError as exc:
             return {"error": str(exc)}
-        rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, form=form, limit=clamped_limit)
         filings = [{k: v for k, v in row.items() if k not in ("primary_document", "items")} for row in rows]
         return {"symbol": symbol.upper(), "as_of": as_of.isoformat(), "filings": filings}
 
@@ -80,8 +82,7 @@ def fundamentals_tools(
         as_of = strategy.clock.now()
         try:
             cik = find_cik(symbol)
-            submissions = edgar.get_submissions_payload(cik, as_of=as_of)
-            rows = sec.parse_filings(submissions, cik=cik, as_of=as_of, limit=1000)
+            rows = read_filings(edgar, cik, as_of=as_of, since=as_of.date() - FILINGS_LOOKBACK)
             match = next((row for row in rows if row["accession_number"] == accession_number), None)
             if match is None:
                 return {"error": f"unknown accession_number {accession_number!r}"}
