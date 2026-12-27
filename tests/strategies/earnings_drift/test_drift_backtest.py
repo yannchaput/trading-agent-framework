@@ -19,8 +19,8 @@ from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
-from trading_agent_strategies.earnings_drift.events import EarningsEvent
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 
 ALL = weekday_sessions(date(2026, 7, 20), 36)
@@ -87,7 +87,7 @@ def _run(tmp_path: Path, settings: DriftParams) -> tuple[EarningsDriftStrategy, 
     news = FakeNewsProvider(
         {"AAA": [{"headline": "AAA Q3 EPS $1.52 Beats $1.20 Estimate, Sales $1.1B Beat $1B Estimate", "created_at": (RELEASE + timedelta(minutes=1)).isoformat(), "symbols": ["AAA"]}]}
     )
-    events = StaticEvents([EarningsEvent("AAA", RELEASE, "acc-AAA", "aaa.htm")])
+    events = StaticEvents([EarningsEvent("AAA", RELEASE, "acc-AAA", RELEASE.date().isoformat())])
     strategy = _NoSlippage(
         FakeBroker(FakeClock(WINDOW[0].open - timedelta(hours=1)), strategy_name="earnings_drift"),
         mode=TradingMode.BACKTESTING,

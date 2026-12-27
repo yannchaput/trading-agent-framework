@@ -17,6 +17,8 @@ class _FakeEdgarClient:
     def __init__(self) -> None:
         self.company_facts: dict[str, object] = {"facts": {"us-gaap": {}}}
         self.submissions: dict[str, object] = {"filings": {"recent": {}}}
+        self.pages: dict[str, dict[str, list[str]]] = {}
+        self.pages_read: list[str] = []
         self.filing_text = "<p>Annual report text</p>"
         self.raises: FundamentalsError | None = None
         self.ciks: list[str] = []  # the company of every payload and document read
@@ -36,6 +38,10 @@ class _FakeEdgarClient:
         self.ciks.append(cik)
         self.freshness_args.append(("submissions", as_of, max_age_days))
         return self.submissions
+
+    def get_submissions_page(self, name: str) -> dict[str, list[str]]:
+        self.pages_read.append(name)
+        return self.pages[name]
 
     def get_filing_text(self, cik: str, accession_number: str, primary_document: str) -> str:
         return self.filing_text
@@ -161,6 +167,35 @@ def test_get_filings_omits_primary_document_from_the_returned_rows() -> None:
     [filing] = result["filings"]
     assert "primary_document" not in filing
     assert filing["accession_number"] == "0000320193-26-000001"
+
+
+def _filed(*rows: tuple[str, str]) -> dict[str, list[str]]:
+    """The SEC's columns for 8-Ks given as (accession number, day), accepted at noon UTC."""
+    return {
+        "form": ["8-K"] * len(rows),
+        "accessionNumber": [accession for accession, _ in rows],
+        "filingDate": [day for _, day in rows],
+        "acceptanceDateTime": [f"{day}T12:00:00Z" for _, day in rows],
+        "primaryDocument": ["a.htm"] * len(rows),
+    }
+
+
+def test_filings_the_sec_moved_to_an_older_page_are_listed_and_can_be_read() -> None:
+    client = _FakeEdgarClient()  # the clock is 2026-09-14
+    files = [{"name": "one.json", "filingTo": "2026-09-20"}, {"name": "two.json", "filingTo": "2026-03-01"}, {"name": "too-old.json", "filingTo": "2025-01-01"}]
+    client.submissions = {"filings": {"recent": _filed(("later", "2027-01-05"), ("both", "2026-09-10")), "files": files}}
+    client.pages = {"one.json": _filed(("tomorrow", "2026-09-15"), ("both", "2026-09-10"), ("summer", "2026-07-01")), "two.json": _filed(("winter", "2026-02-01"))}
+    tools = _tools(client)
+
+    def listed(limit: int) -> list[str]:
+        return [filing["accession_number"] for filing in tools["get_filings"]("AAPL", limit=limit)["filings"]]  # type: ignore
+
+    assert listed(2) == ["both", "summer"]
+    assert client.pages_read == ["one.json"]  # enough found: the next page is not downloaded
+    assert listed(10) == ["both", "summer", "winter"]
+    assert tools["get_filing_document"]("AAPL", "winter")["text"] == "Annual report text"  # type: ignore
+    assert "error" in tools["get_filing_document"]("AAPL", "tomorrow")  # type: ignore
+    assert "too-old.json" not in client.pages_read
 
 
 def test_get_filing_document_strips_html_and_truncates() -> None:

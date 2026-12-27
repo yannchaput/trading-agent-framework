@@ -424,7 +424,42 @@ def test_default_client_caches_under_the_project_root(monkeypatch: pytest.Monkey
         assert client.user_agent == "TestApp test@example.com"
 
 
-def test_get_submissions_page_hits_the_older_page_url_and_is_cached_for_good(tmp_path: Path) -> None:
+def test_an_older_page_the_sec_added_filings_to_is_fetched_again_once(tmp_path: Path) -> None:
+    """The recent list says how many filings the page holds; a page downloaded after the list is never asked for again."""
+    page, listed = "CIK0000320193-submissions-001.json", 2
+    fetched: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        name = request.url.path.rsplit("/", 1)[-1]
+        fetched.append(name)
+        if name == page:
+            return httpx.Response(200, json={"accessionNumber": ["b", "a"]})
+        return httpx.Response(200, json={"filings": {"recent": {}, "files": [{"name": page, "filingCount": listed}]}})
+
+    client = _client(tmp_path, handler)
+    client.get_submissions_payload("0000320193")
+    cached = tmp_path / "submissions" / page
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).timestamp()
+
+    cached.write_text(json.dumps({"accessionNumber": ["b", "a"]}))
+    os.utime(cached, (yesterday, yesterday))
+    client.get_submissions_page(page)
+    assert page not in fetched  # an old copy with the right number of filings is kept
+
+    cached.write_text(json.dumps({"accessionNumber": ["a"]}))
+    os.utime(cached, (yesterday, yesterday))
+    assert client.get_submissions_page(page)["accessionNumber"] == ["b", "a"]
+    assert fetched.count(page) == 1
+
+    listed = 3  # the SEC's count can be wrong: the page just downloaded is not fetched at every call
+    later = (datetime.now(UTC) - timedelta(hours=1)).timestamp()
+    (tmp_path / "submissions" / "CIK0000320193.json").write_text(json.dumps({"filings": {"files": [{"name": page, "filingCount": listed}]}}))
+    os.utime(tmp_path / "submissions" / "CIK0000320193.json", (later, later))
+    client.get_submissions_page(page)
+    assert fetched.count(page) == 1
+
+
+def test_get_submissions_page_hits_the_older_page_url_and_is_cached(tmp_path: Path) -> None:
     seen_urls = []
 
     def handler(request: httpx.Request) -> httpx.Response:

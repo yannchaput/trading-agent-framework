@@ -17,7 +17,6 @@ from dataclasses import asdict, replace
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError
 from trading_agent_strategies.common.daily_bars import DailyBars, DataUnavailable
 from trading_agent_strategies.common.momentum_ranking import rank_universe
@@ -25,6 +24,7 @@ from trading_agent_strategies.common.pipeline import ReviewPipeline, RunOutcome,
 from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.releases import Release
 from trading_agent_strategies.release_rank.scoring import build_book, total
@@ -91,8 +91,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
 
     def completed_today(self) -> bool:
         """Whether today's review already completed, so a restart does not run it again."""
-        today = self._strategy.clock.now().astimezone(MARKET_TZ).date()
-        return self._state.load().last_completed == today.isoformat()
+        return self._state.load().last_completed == market_day(self._strategy.clock.now()).isoformat()
 
     def _build_graph(self) -> Any:
         from langgraph.graph import START, StateGraph

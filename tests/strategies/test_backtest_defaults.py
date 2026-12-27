@@ -23,6 +23,7 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import DAILY_WARMUP_FLOOR, Strategy
 from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
+from trading_agent_strategies.common.all_stocks import backtest as all_stocks_backtest
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
@@ -53,10 +54,10 @@ def _broker(name: str) -> FakeBroker:
 def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strategy:
     mode = TradingMode.BACKTESTING
     if name in ("bull_bear", "cross_momentum"):
-        monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
+        monkeypatch.setattr(all_stocks_backtest, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: None)
-        monkeypatch.setattr(agent_bull_bear, "past_records", lambda *args: None)  # no SEC table is read
+        monkeypatch.setattr(all_stocks_backtest, "past_records", lambda *args: None)  # no SEC table is read
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),
         "bull_bear": lambda: BullBearStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, bars_source=object(), sector_of=lambda s: "Tech", fundamentals_of=lambda s, d: {}),

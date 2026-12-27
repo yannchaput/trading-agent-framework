@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from trading_agent_strategies.earnings_drift.events import EarningsEvent
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.earnings_drift.reaction import ReactionFeatures
 from trading_agent_strategies.earnings_drift.surprise import PickedSurprise, Surprise

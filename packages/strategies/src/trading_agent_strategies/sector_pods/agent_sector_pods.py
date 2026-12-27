@@ -8,7 +8,6 @@ from __future__ import annotations
 import calendar
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.agents import ToolBudget
@@ -18,20 +17,21 @@ from trading_agent_framework.agents.tools import only
 from trading_agent_framework.agents.tools.macro import macro_tools
 from trading_agent_framework.agents.tools.news import news_tools
 from trading_agent_framework.agents.tools.text import LengthGate, text_tools
-from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.memory.tools import memory_tools
 from trading_agent_framework.utils.errors import BacktestError, BrokerError, ConfigurationError, FatalStrategyError
-from trading_agent_strategies.common.daily_bars import DailyBars, GateBars, YahooBars
+from trading_agent_strategies.common.daily_bars import daily_bars
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.sessions import parse_rebalance_time
-from trading_agent_strategies.sector_pods.graph import SectorPodsReview, market_date, pm_reads, pod_reads, risk_reads
+from trading_agent_strategies.common.universe_history import market_day
+from trading_agent_strategies.sector_pods.graph import SectorPodsReview, pm_reads, pod_reads, risk_reads
 from trading_agent_strategies.sector_pods.handoff import (
     PM_SUBMIT,
     POD_SUBMIT,
@@ -101,8 +101,6 @@ class SectorPodsStrategy(OrderLoggingStrategy):
             "max_output_tokens": self.settings.max_output_tokens,
         }
         self.iteration_start_time = parse_rebalance_time(self.settings.rebalance_time)
-        if bars_source is None and self.trading_mode is not TradingMode.BACKTESTING:
-            bars_source = YahooDailyBars()
         self._bars_source = bars_source
         self._fred_client_factory = fred_client_factory
         self._store: StateStore | None = None
@@ -199,7 +197,7 @@ class SectorPodsStrategy(OrderLoggingStrategy):
             params=params,
             store=store,
             rebalancer=Rebalancer(self, params),
-            bars=self._daily_bars(),
+            bars=daily_bars(self, self._bars_source, retry_delays=self.settings.yahoo_retry_delays, min_coverage=self.settings.min_yahoo_coverage),
             log=RunLog(self.run_file("reviews.jsonl"), what="review log"),
             pods=pods,
             risk_manager=risk,
@@ -210,7 +208,7 @@ class SectorPodsStrategy(OrderLoggingStrategy):
         """The weekly review. A backtest aborts when too many reviews in a row were abandoned (a dead LLM or data source)."""
         if self._review is None or self._store is None:
             raise FatalStrategyError("SectorPodsStrategy.on_trading_iteration ran before initialize() built the review")
-        today = market_date(self)
+        today = market_day(self.clock.now())
         self.log_info(f"Today is a {today.strftime('%A')} and the rebalance day is {calendar.day_name[self.settings.rebalance_weekday]}")
         if today.weekday() != self.settings.rebalance_weekday:
             self.log_info("Not a rebalance day — skipping.")
@@ -229,22 +227,6 @@ class SectorPodsStrategy(OrderLoggingStrategy):
             self._store.save(dataclasses.replace(saved, abandoned_streak=streak))
         if abandoned and self.is_backtesting and streak >= self.settings.max_consecutive_abandoned:
             raise FatalStrategyError(f"{streak} reviews abandoned in a row, aborting the backtest (see the log for the stage and the error)")
-
-    def _warn(self, message: str) -> None:
-        self.log_warning(message)
-
-    def _daily_bars(self) -> DailyBars:
-        today = partial(market_date, self)
-        if self._bars_source is None:
-            return GateBars(lambda symbol, length: self.get_historical_prices(symbol, length, "day"), today=today, warn=self._warn)
-        return YahooBars(
-            self._bars_source,
-            today=today,
-            sleep=self.sleep,
-            warn=self._warn,
-            retry_delays=self.settings.yahoo_retry_delays,
-            min_coverage=self.settings.min_yahoo_coverage,
-        )
 
     def run_backtesting(self, **overrides: Any) -> BacktestResult:
         """Backtest on the framework's Yahoo daily bars, the 27 ETFs plus SHV and SPY preloaded."""

@@ -14,10 +14,10 @@ from tests.fakes import FakeClock, FakeNewsProvider, FrameDataSource, et, weekda
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_strategies.earnings_drift import scanner as scanner_module
 from trading_agent_strategies.earnings_drift.event_source import LoadReport
-from trading_agent_strategies.earnings_drift.events import EarningsEvent
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.earnings_drift.scanner import Scanner
 
@@ -67,7 +67,7 @@ class StaticEvents:
 
 
 def _event(symbol: str, accepted_at: datetime) -> EarningsEvent:
-    return EarningsEvent(symbol, accepted_at, f"acc-{symbol}", f"{symbol}.htm")
+    return EarningsEvent(symbol, accepted_at, f"acc-{symbol}", accepted_at.date().isoformat())
 
 
 def _headline(symbol: str, text: str, when: datetime) -> dict[str, object]:

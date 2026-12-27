@@ -13,6 +13,7 @@ import numpy as np
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.fundamentals.edgar_client import read_earnings_events, read_filings
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
 from trading_agent_strategies.common.sessions import bar_dates, completed_bars
@@ -29,7 +30,6 @@ _REPORTS = frozenset({"8-K", "10-Q", "10-K", "6-K", "20-F", "40-F"})  # what a c
 _RELEASE_CHARS = 8_000
 _MAX_FORM4 = 40  # filings read per stock: a large company files several a day
 _MAX_TRADES = 20
-_MAX_FILINGS = 1_000
 
 
 class Sources:
@@ -137,24 +137,19 @@ def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
     }
 
 
-def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[dict[str, Any]]:
-    """The company's filings of one form public at `now`, newest first."""
-    # shortcut: only the last 1,000 filings or one year; read the older pages if a company files more than that.
-    return sec.parse_filings(edgar.get_submissions_payload(cik, as_of=now), cik=cik, as_of=now, form=form, limit=_MAX_FILINGS)
+def _newest_results(edgar: SecEdgarClient, symbol: str, cik: str, now: datetime) -> sec.EarningsEvent | None:
+    """The company's newest earnings release public at `now`."""
+    events = read_earnings_events(edgar, symbol, cik, as_of=now, since=market_day(now) - timedelta(days=365))
+    return next((event for event in reversed(events) if event.accepted_at <= now), None)
 
 
-def _newest_results(edgar: SecEdgarClient, cik: str, now: datetime) -> dict[str, Any] | None:
-    """The company's newest 8-K with an earnings release (item 2.02) public at `now`."""
-    return next((row for row in _filings(edgar, cik, "8-K", now) if "2.02" in row["items"].split(",")), None)
-
-
-def results_day(edgar: SecEdgarClient, cik: str, since: date, now: datetime) -> date | None:
+def results_day(edgar: SecEdgarClient, symbol: str, cik: str, since: date, now: datetime) -> date | None:
     """Day of the company's newest results if they were filed after `since`; most foreign companies never file this form.
 
     A 10-Q does not count: it often follows the results before `since` by a day.
     """
-    filing = _newest_results(edgar, cik, now)
-    day = date.fromisoformat(filing["filing_date"]) if filing else None
+    release = _newest_results(edgar, symbol, cik, now)
+    day = date.fromisoformat(release.filing_date) if release else None
     return day if day and day > since else None
 
 
@@ -222,16 +217,16 @@ def diamond_tools(
         symbol = symbol.strip().upper()
         try:
             cik = cik_of(symbol)
-            filing = _newest_results(edgar, cik, strategy.clock.now())
-            if filing is None:
+            release = _newest_results(edgar, symbol, cik, strategy.clock.now())
+            if release is None:
                 return {"error": f"no earnings release filed by {symbol}; try get_filings (foreign companies use form 6-K)"}
-            text = edgar.get_press_release(cik, filing["accession_number"])
+            text = edgar.get_press_release(cik, release.accession_number)
         except FundamentalsError as exc:
             return {"error": str(exc)}
         if text is None:
-            return {"error": f"the 8-K {filing['accession_number']} of {filing['filing_date']} has no press release attached"}
-        sources.add(symbol, filing["accession_number"], date.fromisoformat(filing["filing_date"]))
-        return {"symbol": symbol, "accession_number": filing["accession_number"], "filing_date": filing["filing_date"], "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
+            return {"error": f"the 8-K {release.accession_number} of {release.filing_date} has no press release attached"}
+        sources.add(symbol, release.accession_number, date.fromisoformat(release.filing_date))
+        return {"symbol": symbol, "accession_number": release.accession_number, "filing_date": release.filing_date, "text": text[:_RELEASE_CHARS], "truncated": len(text) > _RELEASE_CHARS}
 
     def get_insider_trades(symbol: str) -> dict[str, Any]:
         """List the recent open-market purchases and sales of a company's own shares by its officers and directors."""
@@ -241,7 +236,7 @@ def diamond_tools(
         unreadable = 0
         try:
             cik = cik_of(symbol)
-            filings = [row for row in _filings(edgar, cik, "4", now) if date.fromisoformat(row["filing_date"]) >= since]
+            filings = [row for row in read_filings(edgar, cik, as_of=now, since=since, form="4") if date.fromisoformat(row["filing_date"]) >= since]
             for row in filings[:_MAX_FORM4]:
                 filed = date.fromisoformat(row["filing_date"])
                 text = edgar.get_filing_text(cik, row["accession_number"], sec.raw_form4_document(row["primary_document"]))

@@ -12,9 +12,12 @@ import json
 import logging
 import os
 import re
+import sys
 import time
 import zipfile
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -273,8 +276,25 @@ class SecEdgarClient:
         return self.get_json(_submissions_url(cik), ("submissions", f"CIK{cik}.json"), as_of=as_of, max_age_days=max_age_days)
 
     def get_submissions_page(self, name: str) -> dict[str, Any]:
-        """An older submissions page (`filings.files[].name`): it never changes, so it is cached for good."""
-        return self.get_json(f"{SEC_DATA_BASE_URL}/submissions/{name}", ("submissions", name))
+        """An older submissions page (`filings.files[].name`), cached until the SEC adds filings to it.
+
+        The SEC moves filings from the recent list to the older pages as new ones come in. Without the new copy, those
+        filings are on neither.
+        """
+        url, cache_key = f"{SEC_DATA_BASE_URL}/submissions/{name}", ("submissions", name)
+        if self._page_has_changed(name):
+            return self.get_json(url, cache_key, as_of=datetime.now(UTC), max_age_days=0)  # fetched again, whatever its age
+        return self.get_json(url, cache_key)
+
+    def _page_has_changed(self, name: str) -> bool:
+        """Whether the company's recent list, downloaded after the cached page, gives the page another number of filings."""
+        page_path = self._cache_path("submissions", name)
+        list_path = self._cache_path("submissions", f"{name.split('-')[0]}.json")
+        if not page_path.exists() or not list_path.exists() or page_path.stat().st_mtime >= list_path.stat().st_mtime:
+            return False
+        page, listed = self._read_cached_json(page_path) or {}, self._read_cached_json(list_path) or {}
+        counts = {entry["name"]: entry.get("filingCount") for entry in listed.get("filings", {}).get("files", [])}
+        return counts.get(name) not in (None, len(page.get("accessionNumber", [])))
 
     def fetch_submissions_payload(self, cik: str) -> dict[str, Any]:
         """Uncached, for a caller that needs one field of it."""
@@ -284,6 +304,33 @@ class SecEdgarClient:
         """Text of a filing's primary document."""
         url = sec.filing_url(cik, accession_number, primary_document)
         return self.get_text(url, ("filings", cik, accession_number, primary_document))
+
+
+def read_filings(client: SecEdgarClient, cik: str, *, as_of: datetime, since: date, form: str | None = None) -> Iterator[dict[str, Any]]:
+    """A company's filings public at `as_of`, newest first (see `sec.parse_filings`), optionally of one `form`.
+
+    The SEC's recent list is the one of today: for a past `as_of`, the filings of the time are on the older pages. They
+    are read back to `since`, each only when the caller asks for more rows. A row older than `since` can be returned.
+    """
+    recent = client.get_submissions_payload(cik, as_of=as_of)
+    older = ({"filings": {"recent": client.get_submissions_page(name)}} for name in sec.older_pages(recent, since))
+    seen: set[str] = set()  # a filing can be on two pages
+    for payload in chain([recent], older):
+        for row in sec.parse_filings(payload, cik=cik, as_of=as_of, form=form, limit=sys.maxsize):
+            if row["accession_number"] not in seen:
+                seen.add(row["accession_number"])
+                yield row
+
+
+def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of: datetime, since: date) -> list[sec.EarningsEvent]:
+    """A company's earnings releases, oldest first; the older pages are read back to `since`.
+
+    `max_age_days=0`, so a release of this morning is never missed. As with `sec.earnings_events`, the caller drops
+    the releases accepted after its clock.
+    """
+    recent = client.get_submissions_payload(cik, as_of=as_of, max_age_days=0)
+    pages = [client.get_submissions_page(name) for name in sec.older_pages(recent, since)]
+    return sec.earnings_events(symbol, [recent, *pages])
 
 
 def default_client(project_root: Path) -> SecEdgarClient:

@@ -10,15 +10,19 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import pandas as pd
 
 from trading_agent_framework.backtesting.data.yahoo import traded_series
-from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, UnusableBatch, fetch_usable_batch
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, UnusableBatch, YahooDailyBars, fetch_usable_batch
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_strategies.common.sessions import completed_bars
+from trading_agent_strategies.common.universe_history import market_day
+
+if TYPE_CHECKING:
+    from trading_agent_framework.core import Strategy
 
 HISTORY_BARS = 300  # completed sessions scored: cross_momentum's own window
 
@@ -189,3 +193,24 @@ class GateBars:
             if series is not None:
                 result[symbol] = series
         return result
+
+
+def daily_bars(strategy: Strategy, source: BarsSource | None, *, retry_delays: Sequence[float], min_coverage: float) -> DailyBars:
+    """The daily bars of a weekly review: the backtest's own prices in a backtest, one Yahoo batch in paper and live.
+
+    Args:
+        strategy: Gives the mode, the clock and the prices of a backtest.
+        source: Stands in for Yahoo in paper and live (tests); a backtest ignores it.
+        retry_delays: Seconds before each new attempt at an unusable Yahoo batch.
+        min_coverage: Share of the universe a Yahoo batch must cover.
+    """
+
+    def warn(message: str) -> None:
+        strategy.log_warning(message)
+
+    def today() -> date:
+        return market_day(strategy.clock.now())
+
+    if strategy.is_backtesting:
+        return GateBars(lambda symbol, length: strategy.get_historical_prices(symbol, length, "day"), today=today, warn=warn)
+    return YahooBars(source or YahooDailyBars(), today=today, sleep=strategy.sleep, warn=warn, retry_delays=retry_delays, min_coverage=min_coverage)

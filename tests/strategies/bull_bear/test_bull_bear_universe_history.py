@@ -27,6 +27,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError, UniverseHistoryError
 from trading_agent_strategies.bull_bear import agent_bull_bear
 from trading_agent_strategies.bull_bear.agent_bull_bear import BullBearStrategy
+from trading_agent_strategies.common.all_stocks import backtest as all_stocks_backtest
 from trading_agent_strategies.common.all_stocks import sec_records
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
@@ -154,7 +155,7 @@ class Recorder:
 
 def _recorder(monkeypatch: pytest.MonkeyPatch, error: Exception | None = None) -> Recorder:
     recorder = Recorder(error)
-    monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", recorder.ensure)
+    monkeypatch.setattr(all_stocks_backtest, "ensure_universe_history", recorder.ensure)
     monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: _Edgar())
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: recorder.run(self, **kwargs))
     monkeypatch.setattr(sec_records, "read_renames", lambda *args: {})

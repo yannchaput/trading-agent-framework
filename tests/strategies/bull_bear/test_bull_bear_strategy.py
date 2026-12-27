@@ -12,10 +12,11 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_framework.utils.strategy_factory import available_strategies
-from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
+from trading_agent_strategies.bull_bear import BullBearStrategy
 from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals
 from trading_agent_strategies.bull_bear.parameters import BullBearParams
 from trading_agent_strategies.bull_bear.state import BullBearState, StateStore
+from trading_agent_strategies.common.all_stocks import backtest as all_stocks_backtest
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.pipeline import RunOutcome
@@ -335,9 +336,9 @@ def _history_of(*symbols: str) -> UniverseHistory:
 
 def test_run_backtesting_passes_the_class_window_the_cached_prices_and_the_preloads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(agent_bull_bear, "ensure_universe_history", lambda start, end: AllStocks(_history_of("AAA", "BBB", "CCC", "SHV"), [], tmp_path, {}))
+    monkeypatch.setattr(all_stocks_backtest, "ensure_universe_history", lambda start, end: AllStocks(_history_of("AAA", "BBB", "CCC", "SHV"), [], tmp_path, {}))
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: captured.update(kwargs))
-    monkeypatch.setattr(agent_bull_bear, "past_records", lambda *args: None)  # no SEC table is read
+    monkeypatch.setattr(all_stocks_backtest, "past_records", lambda *args: None)  # no SEC table is read
     strategy, _ = _strategy(tmp_path, mode=TradingMode.BACKTESTING)
 
     strategy.run_backtesting()
