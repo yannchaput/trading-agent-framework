@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from trading_agent_framework.agents.results import AgentRunResult
 from trading_agent_framework.utils.errors import AgentError
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
@@ -74,6 +76,22 @@ def test_no_skeptic_cut_leaves_the_labels() -> None:
     result = _score(ScriptedAgents(skeptic=([],)))
 
     assert result is not None and result["labels"] == {"demand": "good", "cash": "good", "edge": "mixed"}
+
+
+def test_the_log_says_in_words_that_the_skeptic_lowered_no_label(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO"):
+        _score(ScriptedAgents(skeptic=([],)))
+
+    assert "[skeptic] The skeptical agent lowered no label" in caplog.text
+    assert "submitted: []" not in caplog.text
+
+
+def test_the_log_shows_the_cuts_of_the_skeptic(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("INFO"):
+        _score(ScriptedAgents())
+
+    assert "[skeptic] submitted: [{'rater': 'cash', 'label': 'weak'" in caplog.text
+    assert "lowered no label" not in caplog.text
 
 
 def test_a_failed_reader_stops_the_release_before_the_raters() -> None:

@@ -97,7 +97,8 @@ class ReleaseGraph:
         self._params = params
         self._reader = self._node("reader", facts_tool, check_facts, _reader_sees, _write_facts)
         self._raters: dict[str, Any] = {rater: self._node(rater, rating_tool, check_rating, _rater_sees, _write_rating(rater)) for rater in RATERS}
-        self._skeptic = self._node("skeptic", cuts_tool, check_cuts, _skeptic_sees, _write_cuts)
+        skeptic = self._node("skeptic", cuts_tool, check_cuts, _skeptic_sees, _write_cuts)
+        self._skeptic = replace(skeptic, empty_message="The skeptical agent lowered no label")
         self._graph = self._build_graph()
 
     def score(self, text: str, filed: str) -> dict[str, Any] | None:
