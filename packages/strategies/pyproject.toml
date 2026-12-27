@@ -22,6 +22,7 @@ fallout_defensive_swing_leveraged = "trading_agent_strategies.builders:build_fal
 insider_trades = "trading_agent_strategies.builders:build_insider_trades"
 news_binary = "trading_agent_strategies.builders:build_news_binary"
 ray_dalio = "trading_agent_strategies.builders:build_ray_dalio"
+release_rank = "trading_agent_strategies.builders:build_release_rank"
 sector_pods = "trading_agent_strategies.builders:build_sector_pods"
 vwap_pullback_continuation = "trading_agent_strategies.builders:build_vwap_pullback_continuation"
 

@@ -84,7 +84,7 @@ Groups never fall back to each other; with one Alpaca key pair, repeat it in eac
 
 `FRED_API_KEY` is needed only if a strategy wires in `agents.tools.macro_tools` (FRED macro series). Get a free key at <https://fred.stlouisfed.org/docs/api/api_key.html>.
 
-`SEC_EDGAR_USER_AGENT` is needed if a strategy wires in `agents.tools.fundamentals_tools` (SEC company facts/filings) or uses the fundamentals quality screen (`bill_ackman`) or the researcher's SEC tools (`bull_bear`) or the `insider_trades` strategy (Form 4 filings). SEC's fair-access policy requires a real identity string on every request: `"<app or project name> <contact email>"`.
+`SEC_EDGAR_USER_AGENT` is needed if a strategy wires in `agents.tools.fundamentals_tools` (SEC company facts/filings) or uses the fundamentals quality screen (`bill_ackman`) or the researcher's SEC tools (`bull_bear`), or reads earnings releases (`release_rank`), or the `insider_trades` strategy (Form 4 filings). SEC's fair-access policy requires a real identity string on every request: `"<app or project name> <contact email>"`.
 
 `CONGRESS_USER_AGENT` is needed by the `congress_trades` strategy (House Clerk financial disclosures). Same format: `"<app or project name> <contact email>"`.
 
@@ -396,7 +396,7 @@ The **cross momentum universe** batch is used by several strategies to feed them
 Run `uv run batch-universe` to retrieve an extended list of US shares and filter them based on market cap, vol, etc.
 The strategy will rely on those symbols as input.
 
-Backtests of `cross_momentum` and `bull_bear` do not use that file: they trade the top 1,200 as it stood on each month, **with the companies delisted since** (ranked by traded dollar volume over the 63 sessions before the month, $10 and $20M screens, common stocks only, data before each month only). A backtest builds or extends that history by itself before it starts, in `data/universe/us_stock_universe_history.json`, and reads its daily prices from `cache/universe_history/` without downloading them again. To build it by hand:
+Backtests of `cross_momentum`, `bull_bear` and `release_rank` do not use that file: they trade the top 1,200 as it stood on each month, **with the companies delisted since** (ranked by traded dollar volume over the 63 sessions before the month, $10 and $20M screens, common stocks only, data before each month only). A backtest builds or extends that history by itself before it starts, in `data/universe/us_stock_universe_history.json`, and reads its daily prices from `cache/universe_history/` without downloading them again. To build it by hand:
 
 ```bash
 uv run --env-file env/.env.<strategy>.paper batch-universe --history --start YYYY-MM [--end YYYY-MM]
@@ -459,6 +459,29 @@ No agent is told which stocks are held. An agent that does not submit a valid an
 - **Universe.** Paper and live need `uv run batch-universe` first, or the strategy refuses to start. Backtests build their own point-in-time history, delisted companies included (see Cross momentum universe batch); the first build is long, and a failing build stops the backtest.
 - **Backtest fidelity.** Fact sheets show the ticker and company name of the simulated day. Sectors are still yfinance's as of today (the SEC industry code for companies delisted since), a known look-ahead on a label.
 - **News off.** Setting `BullBearParams.research_news` to False makes the researcher work from the SEC statements alone (no command-line switch).
+
+### 📈 `release_rank` — Five agents rating the earnings releases of the strongest momentum stocks
+
+| Field | Value |
+| --- | --- |
+| **File** | `strategies/release_rank/agent_release_rank.py` (`ReleaseRankStrategy`) |
+| **Model** | from `LLM_MODEL` in the env file (one model for the five agents) |
+| **Agents** | `reader`, the raters `demand`, `cash` and `edge`, and `skeptic`; each only has its submit tool, none can place an order |
+| **Asset universe** | the `cross_momentum` universe file (backtests: the monthly point-in-time history), cut to the 30 strongest stocks by cross_momentum's score, plus SHV |
+| **Agent frequency** | once a week, Tuesday 12:00 ET, on the releases nobody has scored yet |
+| **Trading modes** | backtest, paper, live |
+| **Benchmark** | SPY |
+| **Env file** | `env/.env.release_rank.<mode>`: `LLM_*`, `SEC_EDGAR_USER_AGENT`, `ALPACA_DATA_*`, plus the broker keys in paper/live. No news key is needed |
+
+One review runs each week:
+
+1. **Shortlist (code).** The 30 strongest momentum stocks, and the newest earnings release of each (8-K item 2.02, at most 120 days old). A stock without one, often a foreign company, is left out.
+2. **Reader.** Turns the release into dated facts, without an opinion.
+3. **Three raters, in parallel.** Each gives one label from the facts, poor to excellent: demand and guidance, cash and financing, competitive edge.
+4. **Skeptic.** Reads the release against the labels. It can only lower one, with a quote that code finds in the release.
+5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties; a holding stays until its score ranks below 15 or it leaves the shortlist. The rest is parked in SHV.
+
+**Running it.** `uv run agent release_rank backtesting` covers two years by default. Each release is scored once and saved in `cache/release_rank/scores.jsonl`: a first two-year run scores about 800 releases (3 to 4 hours on a local GPU), a later one almost none. Two runs on the same window therefore pick the same stocks; delete the file to have the agents score everything again.
 
 ### 📈 `diamonds_in_the_rough` — A researcher and a trader looking for fallen US stocks that are turning around
 
