@@ -21,6 +21,8 @@ from pathlib import Path
 from trading_agent_framework.config.env import TradingMode, find_project_root
 
 PACKAGE_LOGGER_NAME = "trading_agent_framework"
+# The strategies are a separate package, so their module loggers are not children of ours.
+_LOGGER_NAMES = (PACKAGE_LOGGER_NAME, "trading_agent_strategies")
 
 ANSI_RESET = "\x1b[0m"
 ANSI_GREY = "\x1b[90m"
@@ -58,7 +60,7 @@ def setup_strategy_logging(
     level: int = logging.INFO,
     started_at: datetime | None = None,
 ) -> Path:
-    """Send the package's logs to the console and a fresh run log file; return its path.
+    """Send the framework's and the strategies' logs to the console and a fresh run log file; return its path.
 
     Idempotent: a second call replaces the handlers installed by the first.
     """
@@ -69,7 +71,6 @@ def setup_strategy_logging(
     log_file = log_dir / LOG_FILE_NAMES[mode]
 
     reset_strategy_logging()
-    package_logger = logging.getLogger(PACKAGE_LOGGER_NAME)
     formatter = LumibotStyleFormatter()
     handlers: list[logging.Handler] = [
         logging.FileHandler(log_file, mode="w", encoding="utf-8"),
@@ -78,10 +79,13 @@ def setup_strategy_logging(
     for handler in handlers:
         handler.setLevel(level)
         handler.setFormatter(formatter)
-        package_logger.addHandler(handler)
         _installed_handlers.append(handler)
-    package_logger.setLevel(level)
-    package_logger.propagate = False
+    for name in _LOGGER_NAMES:
+        package_logger = logging.getLogger(name)
+        for handler in handlers:
+            package_logger.addHandler(handler)
+        package_logger.setLevel(level)
+        package_logger.propagate = False
 
     for name in _NOISY_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
@@ -90,13 +94,15 @@ def setup_strategy_logging(
 
 def reset_strategy_logging() -> None:
     """Remove and close the handlers installed by `setup_strategy_logging`."""
-    package_logger = logging.getLogger(PACKAGE_LOGGER_NAME)
+    for name in _LOGGER_NAMES:
+        package_logger = logging.getLogger(name)
+        for handler in _installed_handlers:
+            package_logger.removeHandler(handler)
+        package_logger.setLevel(logging.NOTSET)
+        package_logger.propagate = True
     for handler in _installed_handlers:
-        package_logger.removeHandler(handler)
         handler.close()
     _installed_handlers.clear()
-    package_logger.setLevel(logging.NOTSET)
-    package_logger.propagate = True
 
 
 class ColorLogger:
