@@ -24,7 +24,6 @@ docs/superpowers/specs/2026-11-24-bull-bear-langgraph-design.md.
 
 from __future__ import annotations
 
-import math
 import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -46,13 +45,13 @@ from trading_agent_strategies.bull_bear.sizing import equal_weights
 from trading_agent_strategies.bull_bear.state import BullBearState, StateStore
 from trading_agent_strategies.common.cooldowns import advance_cooldowns
 from trading_agent_strategies.common.daily_bars import DailyBars, DataUnavailable
+from trading_agent_strategies.common.momentum_ranking import rank_universe
 from trading_agent_strategies.common.pipeline import AgentLike as CommonAgentLike
 from trading_agent_strategies.common.pipeline import RunOutcome, StageAbandoned
 from trading_agent_strategies.common.portfolio import target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
-from trading_agent_strategies.common.scoring import MomentumRow, RankedRow, rank, score_stock
-from trading_agent_strategies.common.sessions import stopped_trading
+from trading_agent_strategies.common.scoring import RankedRow
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -157,8 +156,6 @@ class BullBearReview:
         self._symbol_of = symbol_of  # the way back, in rank order: refilled by every review, and read by the researcher's tools
         self._fundamentals_of = fundamentals_of  # (symbol, the strategy clock's now) -> the SEC fields of the fact sheet
         self._momentum = momentum  # cross_momentum's CONFIG: the score weights, the skip and the filters
-        # max_volatility gates new entries only: holdings are scored with a copy that lifts it (CONFIG itself is never changed)
-        self._holding_momentum = {**momentum, "max_volatility": math.inf}
         # What an abandonment needs once a node has raised; reset by `run` at the start of every review.
         self._record: dict[str, Any] = {}  # the reviews.jsonl line being filled in
         self._stage = "setup"  # "setup" until the rebalancer starts, then "execution": what a broker failure is attributed to
@@ -409,33 +406,11 @@ class BullBearReview:
     # --- helpers -----------------------------------------------------------------------------------
 
     def _rank(self, now: datetime, holdings: Sequence[str]) -> list[RankedRow]:
-        """Score the universe (the bars come from `self._bars`) and rank it; a holding keeps every filter but max_volatility."""
-        universe = list(self._universe_on(now.date()))
+        """The universe ranked by momentum; unusable bars abandon the review."""
         try:
-            series = self._bars.load(universe, holdings)
+            return rank_universe(self._strategy, self._bars, self._universe_on(now.date()), holdings, self._momentum)
         except DataUnavailable as exc:
             raise StageAbandoned("data", str(exc)) from exc
-        held_now = set(holdings)
-        stopped: set[str] = set()
-        if self._strategy.is_backtesting:
-            stopped = stopped_trading({symbol: daily.last_session for symbol, daily in series.items() if daily.last_session is not None}, held_now)
-        max_volatility = self._momentum["max_volatility"]
-        rows: list[MomentumRow] = []
-        for symbol in universe:
-            if symbol not in series or symbol in stopped:
-                continue
-            daily = series[symbol]
-            closes, volumes = daily.closes, daily.volumes
-            held = symbol in held_now
-            # A holding: every filter but max_volatility. A volatility spike after a crash must not force it out
-            # near its low; at or below the cap this is the very row the full filters would give. A possible new
-            # entry: cross_momentum's filters in full, max_volatility included.
-            row = score_stock(symbol, closes, volumes, self._holding_momentum if held else self._momentum, traded_closes=daily.traded_closes, traded_volumes=daily.traded_volumes)
-            if held and row is not None and row.volatility > max_volatility:
-                self._strategy.log_info(f"[bull_bear] {symbol} is held at a volatility of {row.volatility:.0%}, above max_volatility ({max_volatility:.0%}): kept in the ranking")
-            if row is not None:
-                rows.append(row)
-        return rank(rows)
 
     def _run_stage(
         self,

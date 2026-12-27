@@ -11,13 +11,14 @@ import shutil
 import sys
 import zipfile
 from bisect import bisect_left
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
 from typing import cast
 
 import pandas as pd
 import requests
+from book_sim import SLEEVE, max_drawdown, rebalance_days, simulate
 
 from trading_agent_framework.backtesting.data.yahoo import extract_ticker_frame, parse_yahoo_frame, yfinance_download
 from trading_agent_strategies.common.batch_us_stock_universe import download_batch, ensure_universe_history
@@ -28,7 +29,6 @@ from trading_agent_strategies.cross_momentum.parameters import CONFIG
 START, END = date(2005, 1, 1), date(2026, 11, 24)
 HISTORY_START = date(2003, 10, 1)  # momentum needs a year of closes before 2005
 CACHE = Path("cache/stress_2005")
-SLEEVE = "SHV"
 TOP_N = 10
 WEIGHTS = (0.098, 0.084, 0.070)  # the first decides the verdict; the others are report-only
 LIMIT = -0.40
@@ -41,70 +41,6 @@ WINDOWS = {
     "2022": (date(2022, 1, 1), date(2022, 12, 31)),
 }
 FRENCH_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/10_Portfolios_Prior_12_2_Daily_CSV.zip"
-
-
-def rebalance_days(sessions: list[date]) -> list[date]:
-    """Per ISO week, the first session on a Tuesday or later."""
-    weeks: dict[tuple[int, int], date] = {}
-    for day in sorted(sessions):
-        if day.weekday() >= 1:
-            weeks.setdefault(day.isocalendar()[:2], day)
-    return list(weeks.values())
-
-
-def simulate(
-    prices: dict[str, pd.DataFrame],
-    sessions: list[date],
-    picks: Callable[[date, set[str]], list[str]],
-    weight: float,
-    cost: float = 0.0005,
-) -> pd.Series:
-    """Equity at each session close, from 1.0.
-
-    On a rebalance day every holding is valued at that open (else its last close) and reset to `weight` per pick; the
-    rest goes to SHV when it has an open, else stays cash at 0%. `cost` is charged on every dollar traded. A pick
-    with no open that day is left out.
-
-    shortcut: a holding whose prices stop keeps its last close until the next rebalance, where it is sold at it.
-    """
-    opens = {symbol: frame["open"].to_dict() for symbol, frame in prices.items()}
-    closes = {symbol: frame["close"].to_dict() for symbol, frame in prices.items()}
-    rebalances = set(rebalance_days(sessions))
-    cash, shares, last = 1.0, {}, {}
-    equity = []
-    for day in sessions:
-        if day in rebalances:
-            held = {symbol for symbol in shares if symbol != SLEEVE}
-            wanted = [s for s in picks(day, held) if day in opens.get(s, {})]
-            at_open = {s: opens[s][day] if day in opens[s] else last[s] for s in {*shares, *wanted}}
-            if day in opens.get(SLEEVE, {}):
-                at_open[SLEEVE] = opens[SLEEVE][day]
-            old = {s: n * at_open[s] for s, n in shares.items()}
-            value = cash + sum(old.values())
-            new = {s: weight * value for s in wanted}
-            rest = value - sum(new.values())
-            if SLEEVE in at_open:
-                new[SLEEVE] = rest
-            fees = cost * sum(abs(new.get(s, 0.0) - old.get(s, 0.0)) for s in {*new, *old})
-            if SLEEVE in new:
-                new[SLEEVE] -= fees
-                cash = 0.0
-            else:
-                cash = rest - fees
-            shares = {s: dollars / at_open[s] for s, dollars in new.items()}
-            last.update({s: at_open[s] for s in shares})
-        for symbol in shares:
-            if day in closes[symbol]:
-                last[symbol] = closes[symbol][day]
-        equity.append(cash + sum(n * last[s] for s, n in shares.items()))
-    return pd.Series(equity, index=sessions)
-
-
-def max_drawdown(equity: pd.Series) -> tuple[float, date, date]:
-    """(worst fall as a negative fraction, its peak date, its trough date)."""
-    falls = equity / equity.cummax() - 1
-    trough = falls.idxmin()
-    return float(falls.min()), equity.loc[:trough].idxmax(), trough
 
 
 def eligible(day: date, held: set[str], listed: list[str], frames: dict[str, pd.DataFrame], sessions: list[date], history: int = CLOSES) -> Iterator[tuple[str, MomentumRow, pd.DataFrame]]:

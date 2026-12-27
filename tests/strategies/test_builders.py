@@ -18,6 +18,7 @@ from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
+from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
 
@@ -48,6 +49,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "insider_trades",
         "news_binary",
         "ray_dalio",
+        "release_rank",
         "sector_pods",
         "vwap_pullback_continuation",
     }
@@ -196,6 +198,16 @@ def test_backtest_mode_builds_bull_bear_without_the_universe_file(monkeypatch: p
     assert isinstance(strategy, BullBearStrategy)
     assert strategy.is_backtesting
     assert strategy.universe == []  # filled from the history by run_backtesting
+
+
+def test_release_rank_reads_the_universe_file_in_paper_but_never_in_a_backtest(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)), strategy_name="release_rank", is_paper=True)
+    _set_universe(monkeypatch, ["AAA", "BBB"])
+    paper = build_strategy("release_rank", broker, TradingMode.PAPER)
+    backtest = build_strategy("release_rank", _broker("release_rank"), TradingMode.BACKTESTING)
+
+    assert isinstance(paper, ReleaseRankStrategy) and paper.universe == ["AAA", "BBB"]
+    assert isinstance(backtest, ReleaseRankStrategy) and backtest.universe == []
 
 
 def test_paper_mode_still_gives_bull_bear_the_universe_file(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

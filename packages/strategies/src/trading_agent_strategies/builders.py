@@ -26,6 +26,7 @@ from trading_agent_strategies.fallout_defensive_swing_leveraged import FalloutDe
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
+from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.sector_pods import SectorPodsStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
@@ -71,6 +72,11 @@ def build_bill_ackman(broker: Broker, mode: TradingMode, parameters: Mapping[str
 def build_bull_bear(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
     """Build the bull/bear strategy over the point-in-time universe."""
     return _build_with_universe(BullBearStrategy, broker, mode, point_in_time=True, parameters=parameters)
+
+
+def build_release_rank(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the release-rank strategy over the point-in-time universe."""
+    return _build_with_universe(ReleaseRankStrategy, broker, mode, point_in_time=True, parameters=parameters)
 
 
 def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
