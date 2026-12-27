@@ -61,6 +61,12 @@ if TYPE_CHECKING:
 PREVIOUS_VERDICT_MAX_AGE = timedelta(days=91)
 
 
+def _without_expired_verdicts(state: BullBearState, today: date) -> BullBearState:
+    """The state without the verdicts older than `PREVIOUS_VERDICT_MAX_AGE`: every save of a review starts from it, so the file stays small."""
+    oldest = (today - PREVIOUS_VERDICT_MAX_AGE).isoformat()
+    return replace(state, verdicts={symbol: verdict for symbol, verdict in state.verdicts.items() if verdict["date"] >= oldest})
+
+
 class AgentLike(CommonAgentLike, Protocol):
     """The slice of an agent handle bull_bear uses."""
 
@@ -105,7 +111,7 @@ class ReviewState(TypedDict):
     """
 
     now: datetime  # the review time, market timezone
-    saved: BullBearState  # the state loaded at the start of the review
+    saved: BullBearState  # the state loaded at the start of the review, without its expired verdicts
     debate: DebateSet  # rank: the candidates and the forced exits
     sheets: dict[str, dict[str, Any]]  # fact_sheets: symbol -> fact sheet row
     notes: dict[str, str]  # research: symbol -> note (UNAVAILABLE_NOTE where its run failed)
@@ -204,8 +210,8 @@ class BullBearReview:
 
         An exception that is not an abandonment (a `ConfigurationError` from an agent) propagates with the state untouched.
         """
-        state = self._state.load()
         now = self._now()
+        state = _without_expired_verdicts(self._state.load(), now.date())
         self._record = {"date": now.date().isoformat(), "run_id": self._strategy.run_id, "abandoned": False}
         self._stage, self._pending = "setup", None
         try:
@@ -328,11 +334,10 @@ class BullBearReview:
         return {"bear": bear}
 
     def _judge_node(self, state: ReviewState) -> dict[str, Any]:
-        """The judge: in or out on every candidate, on merit (no agent is told which stocks are held), from its own previous verdict on a stock when it gave a recent one."""
+        """The judge: in or out on every candidate, on merit (no agent is told which stocks are held), from its own previous verdict on a stock when the state still has one."""
         params, symbols, saved = self._params, state["debate"].symbols, state["saved"]
         sheets, notes, bull, bear = state["sheets"], state["notes"], state["bull"], state["bear"]
-        oldest = (state["now"].date() - PREVIOUS_VERDICT_MAX_AGE).isoformat()
-        previous = {symbol: saved.verdicts[symbol] for symbol in symbols if symbol in saved.verdicts and saved.verdicts[symbol]["date"] >= oldest}
+        previous = {symbol: saved.verdicts[symbol] for symbol in symbols if symbol in saved.verdicts}
         before = {ticker: previous[symbol]["verdict"] for ticker, symbol in self._symbol_of.items() if symbol in previous}
         self._recorder.expect_verdicts(list(self._symbol_of), max_in=params.max_book_size, previous=before)
         context = {

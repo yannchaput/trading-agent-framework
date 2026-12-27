@@ -1155,6 +1155,21 @@ def test_a_verdict_older_than_a_quarter_is_not_shown_and_needs_no_what_changed(t
     assert [verdict["previous_verdict"] for verdict in line["verdicts"][:2]] == [None, "in"]
 
 
+@pytest.mark.parametrize("completed", [True, False])
+def test_each_save_deletes_the_verdicts_older_than_a_quarter(tmp_path: Path, completed: bool) -> None:
+    """Also those of stocks outside today's review, and also when the review is abandoned."""
+    expired = {"verdict": "out", "reason": "lawsuit", "date": "2026-07-06", "strength": "weak"}
+    recent = {**expired, "date": "2026-07-07"}
+    h = _harness(tmp_path, state=BullBearState(verdicts={"GONE": expired, "KEPT": recent}))
+    if not completed:
+        h.agents["judge"].script = does_nothing
+
+    assert h.run().completed is completed
+
+    stored = h.store.load().verdicts
+    assert "GONE" not in stored and stored["KEPT"] == recent
+
+
 def test_the_judge_sees_its_previous_strength(tmp_path: Path) -> None:
     earlier = {
         "S00": {"verdict": "in", "reason": "x", "date": "2026-09-29", "strength": "strong"},
