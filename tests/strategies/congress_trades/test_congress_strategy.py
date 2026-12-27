@@ -160,12 +160,12 @@ def test_no_llm_model_configured_refuses_to_start(tmp_path: Path) -> None:
 
 def test_a_backtest_starts_with_no_saved_state_and_paper_keeps_it(tmp_path: Path) -> None:
     for mode, kept in ((TradingMode.BACKTESTING, False), (TradingMode.PAPER, True)):
-        StateStore(tmp_path / "data" / f"congress_trades_state_{mode.value}.json").save(CongressState(processed=["10075701"]))
+        StateStore(tmp_path / "data" / "congress_trades" / f"congress_trades_state_{mode.value}.json").save(CongressState(processed=["10075701"]))
         strategy, _ = _strategy(tmp_path, mode)
 
         strategy.initialize()
 
-        assert (tmp_path / "data" / f"congress_trades_state_{mode.value}.json").exists() is kept
+        assert (tmp_path / "data" / "congress_trades" / f"congress_trades_state_{mode.value}.json").exists() is kept
 
 
 # --- the daily check -------------------------------------------------------------------------------------

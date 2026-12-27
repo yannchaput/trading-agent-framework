@@ -99,3 +99,10 @@ def test_a_malformed_rebalance_time_fails_at_initialize(tmp_path, value):
 
     with pytest.raises(ConfigurationError, match="rebalance_time"):
         strategy.initialize()
+
+
+def test_the_state_files_live_in_the_strategy_folder():
+    strategy = _strategy()
+    folder = strategy.project_root / "data" / "cross_momentum"
+    assert strategy.vars.breadth_file_path == folder / "cross_momentum_breadth_backtesting.json"
+    assert strategy.vars.history_file_path == folder / "cross_momentum_ptf_history_backtesting.json"

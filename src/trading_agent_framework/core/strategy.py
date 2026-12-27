@@ -710,9 +710,10 @@ class Strategy:
             return None
         return self.project_root / "logs" / self.name / self.trading_mode.value / self.run_id / name
 
-    def state_file(self, name: str | None = None) -> Path:
-        """`data/<name or strategy>_state_<mode>.json`: the strategy's persisted state, one file per mode."""
-        return self.project_root / "data" / f"{name or self.name}_state_{self.trading_mode.value}.json"
+    def state_file(self, name: str | None = None, kind: str = "state") -> Path:
+        """`data/<name>/<name>_<kind>_<mode>.json` (`name` defaults to the strategy's): the persisted state, one file per kind and mode."""
+        name = name or self.name
+        return self.project_root / "data" / name / f"{name}_{kind}_{self.trading_mode.value}.json"
 
     def run_paper_trading(self) -> None:
         """Run against the paper broker account."""

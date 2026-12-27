@@ -2,7 +2,7 @@
 
 ## Architecture
 
-- Registered as `"earnings_drift"` (agent) and `"earnings_drift_baseline"` (`DriftParams(agent_enabled=False)`; env file `env/.env.earnings_drift_baseline.<mode>`, else `env/.env`). The cycle runs in `after_market_closes`, not on a tick. `event_source.py` is the only SEC code, `desk.py` the only order code, `book.py` the state (`strategy.state_file()` = `data/<strategy name>_state_<mode>.json`, so the agent and the baseline never share one).
+- Registered as `"earnings_drift"` (agent) and `"earnings_drift_baseline"` (`DriftParams(agent_enabled=False)`; env file `env/.env.earnings_drift_baseline.<mode>`, else `env/.env`). The cycle runs in `after_market_closes`, not on a tick. `event_source.py` is the only SEC code, `desk.py` the only order code, `book.py` the state (`strategy.state_file()` = `data/<strategy name>/<strategy name>_state_<mode>.json`, so the agent and the baseline never share one).
 
 ## Decisions
 

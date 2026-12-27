@@ -42,7 +42,7 @@ def test_a_trade_round_trips_through_json() -> None:
 
 
 def test_state_round_trips_and_is_versioned(tmp_path: Path) -> None:
-    path = tmp_path / "data" / "earnings_drift_state_paper.json"
+    path = tmp_path / "data" / "earnings_drift" / "earnings_drift_state_paper.json"
     store = StateStore(path)
     state = DriftState(trades={"AAA": _trade()}, agent_failure_streak=2, hollow_scan_streak=1, traded_symbols={"AAA", "BBB"})
     store.save(state)

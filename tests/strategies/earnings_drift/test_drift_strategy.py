@@ -267,7 +267,7 @@ def test_the_agent_and_the_baseline_keep_separate_state_files(tmp_path: Path) ->
     assert baseline._state.traded_symbols == set()  # the agent's state is not the baseline's
     baseline._state.traded_symbols.add("BBB")
     baseline.desk.save()
-    assert (tmp_path / "data" / "earnings_drift_state_paper.json").exists() and (tmp_path / "data" / "earnings_drift_baseline_state_paper.json").exists()
+    assert (tmp_path / "data" / "earnings_drift" / "earnings_drift_state_paper.json").exists() and (tmp_path / "data" / "earnings_drift_baseline" / "earnings_drift_baseline_state_paper.json").exists()
     again, _ = _strategy(tmp_path, mode=TradingMode.PAPER)
     assert again._state.traded_symbols == {"AAA"}  # the baseline's save did not overwrite it
 

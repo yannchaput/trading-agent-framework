@@ -180,7 +180,7 @@ def _runs(tmp_path: Path) -> list[dict[str, Any]]:
 
 
 def _state(tmp_path: Path) -> dict[str, Any]:
-    return json.loads((tmp_path / "data" / "insider_trades_state_backtesting.json").read_text(encoding="utf-8"))
+    return json.loads((tmp_path / "data" / "insider_trades" / "insider_trades_state_backtesting.json").read_text(encoding="utf-8"))
 
 
 def _day(session_index: int) -> str:

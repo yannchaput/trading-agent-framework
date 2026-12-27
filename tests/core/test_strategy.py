@@ -327,8 +327,9 @@ def test_run_file_path(tmp_path: Path) -> None:
 
 def test_state_file_default_and_named(tmp_path: Path) -> None:
     strategy = Strategy(_broker(strategy_name="momo"), mode=TradingMode.PAPER, project_root=tmp_path)
-    assert strategy.state_file() == tmp_path / "data" / "momo_state_paper.json"
-    assert strategy.state_file("momo_baseline") == tmp_path / "data" / "momo_baseline_state_paper.json"
+    assert strategy.state_file() == tmp_path / "data" / "momo" / "momo_state_paper.json"
+    assert strategy.state_file(kind="breadth") == tmp_path / "data" / "momo" / "momo_breadth_paper.json"
+    assert strategy.state_file("momo_baseline") == tmp_path / "data" / "momo_baseline" / "momo_baseline_state_paper.json"
 
 
 # --- run_backtesting resolution ------------------------------------------------------

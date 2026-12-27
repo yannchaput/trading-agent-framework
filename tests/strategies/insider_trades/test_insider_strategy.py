@@ -179,12 +179,12 @@ def test_no_llm_model_configured_refuses_to_start(tmp_path: Path) -> None:
 
 def test_a_backtest_starts_with_no_saved_state_and_paper_keeps_it(tmp_path: Path) -> None:
     for mode, kept in ((TradingMode.BACKTESTING, False), (TradingMode.PAPER, True)):
-        StateStore(tmp_path / "data" / f"insider_trades_state_{mode.value}.json").save(InsiderState(processed=["0000000000-26-000001"]))
+        StateStore(tmp_path / "data" / "insider_trades" / f"insider_trades_state_{mode.value}.json").save(InsiderState(processed=["0000000000-26-000001"]))
         strategy, _ = _strategy(tmp_path, mode)
 
         strategy.initialize()
 
-        assert (tmp_path / "data" / f"insider_trades_state_{mode.value}.json").exists() is kept
+        assert (tmp_path / "data" / "insider_trades" / f"insider_trades_state_{mode.value}.json").exists() is kept
 
 
 # --- the daily check -------------------------------------------------------------------------------------

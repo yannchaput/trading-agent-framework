@@ -374,7 +374,7 @@ def test_the_baskets_are_saved_in_the_data_folder(tmp_path: Path, monkeypatch: p
 
     _session(strategy, 15)
 
-    saved = json.loads((tmp_path / "data" / "ray_dalio_state_paper.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "data" / "ray_dalio" / "ray_dalio_state_paper.json").read_text(encoding="utf-8"))
     assert saved == {"version": 1, "baskets": {"2026-09-15": _BASKET}, "traded_on": "2026-09-15"}
 
 

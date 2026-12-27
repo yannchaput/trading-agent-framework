@@ -26,7 +26,6 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -213,11 +212,11 @@ class CrossMomentumStrategy(Strategy):
         # (like the equity history) so a crash or restart keeps the hysteresis; None means no history yet.
         self.vars.breadth = None
         self.vars.breadth_step = None
-        self.vars.breadth_file_path = Path(f"data/cross_momentum_breadth_{self.trading_mode.value}.json")
+        self.vars.breadth_file_path = self.state_file("cross_momentum", "breadth")
 
         # Track actual portfolio equity for realized-vol computation
         self.vars.equity_history = []
-        self.vars.history_file_path = Path(f"data/cross_momentum_ptf_history_{self.trading_mode.value}.json")
+        self.vars.history_file_path = self.state_file("cross_momentum", "ptf_history")
 
         # Rate limiter for Alpaca market-data calls (universe filtering bursts
         # past Alpaca's ~200 req/min limit; see support/alpaca_support.py).
