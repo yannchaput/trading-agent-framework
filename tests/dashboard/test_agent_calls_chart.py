@@ -46,6 +46,13 @@ def test_hovering_a_call_names_its_agent() -> None:
     assert list(fig.data[0].text) == ["trader", "trader", "researcher"]
 
 
+def test_calls_are_webgl_points_so_a_long_run_does_not_freeze_the_browser() -> None:
+    fig = agent_calls_chart(_calls())
+
+    # One SVG bar and label per call froze the page on a 10-year run (51,723 calls).
+    assert [(trace.type, trace.mode) for trace in fig.data] == [("scattergl", "markers")] * 2
+
+
 def test_no_calls_gives_the_dashboards_usual_empty_chart() -> None:
     fig = agent_calls_chart(_calls().iloc[0:0])
 
