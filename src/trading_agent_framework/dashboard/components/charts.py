@@ -1160,13 +1160,14 @@ def agent_calls_chart(calls: pd.DataFrame, title: str = "Agent calls") -> go.Fig
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08, subplot_titles=("Latency per call", "Total tokens per call"))
     hover = calls["agent"].tolist()
+    # WebGL points, not bars: a 10-year run makes 50,000+ calls, and one SVG bar per call freezes the browser tab.
     fig.add_trace(
-        go.Bar(x=calls["ts"], y=calls["latency_ms"] / 1000, text=hover, name="Latency (s)", marker_color="#0891b2"),
+        go.Scattergl(x=calls["ts"], y=calls["latency_ms"] / 1000, mode="markers", text=hover, name="Latency (s)", marker=dict(color="#0891b2", size=4)),
         row=1,
         col=1,
     )
     fig.add_trace(
-        go.Bar(x=calls["ts"], y=calls["total_tokens"], text=hover, name="Total tokens", marker_color="#6366f1"),
+        go.Scattergl(x=calls["ts"], y=calls["total_tokens"], mode="markers", text=hover, name="Total tokens", marker=dict(color="#6366f1", size=4)),
         row=2,
         col=1,
     )
@@ -1177,8 +1178,8 @@ def agent_calls_chart(calls: pd.DataFrame, title: str = "Agent calls") -> go.Fig
         hovermode="x unified",
         margin=dict(l=40, r=20, t=60, b=40),
     )
-    fig.update_yaxes(title_text="seconds", row=1, col=1)
-    fig.update_yaxes(title_text="tokens", row=2, col=1)
+    fig.update_yaxes(title_text="seconds", rangemode="tozero", row=1, col=1)
+    fig.update_yaxes(title_text="tokens", rangemode="tozero", row=2, col=1)
     return fig
 
 
