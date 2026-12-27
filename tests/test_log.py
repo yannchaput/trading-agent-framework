@@ -19,6 +19,7 @@ from trading_agent_framework.utils.log import (
     reset_strategy_logging,
     setup_strategy_logging,
 )
+from trading_agent_strategies.common import run_log
 
 _STARTED = datetime(2026, 9, 10, 14, 30, 5)
 
@@ -109,6 +110,14 @@ def test_debug_is_dropped_at_info_level(tmp_path: Path) -> None:
     assert "shown" in content
 
 
+def test_strategies_package_logs_reach_the_run_file_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    log_file = _setup(tmp_path)
+    # the name a strategies module gets from `logging.getLogger(__name__)`
+    logging.getLogger(run_log.__name__).warning("stale data")
+    assert log_file.read_text(encoding="utf-8").count("stale data") == 1
+    assert capsys.readouterr().out.count("stale data") == 1
+
+
 def test_setup_is_idempotent_and_closes_previous_file(tmp_path: Path) -> None:
     first = _setup(tmp_path)
     second = setup_strategy_logging("momentum", TradingMode.PAPER, project_root=tmp_path, started_at=datetime(2026, 9, 10, 15))
@@ -119,19 +128,25 @@ def test_setup_is_idempotent_and_closes_previous_file(tmp_path: Path) -> None:
     assert "only in second" in second.read_text(encoding="utf-8")
 
 
-def test_setup_isolates_package_logger_and_quiets_noisy_libraries(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["trading_agent_framework", "trading_agent_strategies"])
+def test_setup_isolates_package_loggers(tmp_path: Path, name: str) -> None:
     _setup(tmp_path)
-    assert logging.getLogger(PACKAGE_LOGGER_NAME).propagate is False
+    assert logging.getLogger(name).propagate is False
+
+
+def test_setup_quiets_noisy_libraries(tmp_path: Path) -> None:
+    _setup(tmp_path)
     assert logging.getLogger("urllib3").level == logging.WARNING
     assert logging.getLogger("websockets").level == logging.WARNING
     assert logging.getLogger("httpx").level == logging.WARNING
     assert logging.getLogger("httpx2").level == logging.WARNING
 
 
-def test_reset_restores_default_logger_state(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["trading_agent_framework", "trading_agent_strategies"])
+def test_reset_restores_default_logger_state(tmp_path: Path, name: str) -> None:
     _setup(tmp_path)
     reset_strategy_logging()
-    package_logger = logging.getLogger(PACKAGE_LOGGER_NAME)
+    package_logger = logging.getLogger(name)
     assert package_logger.propagate is True
     assert package_logger.handlers == []
     assert package_logger.level == logging.NOTSET
