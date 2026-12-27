@@ -227,6 +227,12 @@ def test_a_window_wider_than_31_days_is_cut_to_the_31_days_before_end(tmp_path: 
     assert _headlines(articles) == ["Wall Street four days ago"]
 
 
+def test_the_provider_says_from_when_it_really_searches(tmp_path: Path) -> None:
+    provider, end = _provider(tmp_path), datetime(2024, 3, 5, 12, tzinfo=UTC)
+    assert provider.searched_from(datetime(2023, 3, 5, tzinfo=UTC), end) == datetime(2024, 2, 3, 12, tzinfo=UTC)
+    assert provider.searched_from(datetime(2024, 3, 1, tzinfo=UTC), end) == datetime(2024, 3, 1, tzinfo=UTC)
+
+
 def test_a_day_file_without_columns_reads_as_an_empty_day(tmp_path: Path) -> None:
     # The cache holds 636-byte day files with no columns at all (2025-06-15..07-01): they must not break the search.
     _day(tmp_path / "gkg", "2025-06-14", [_row("20250614120000", "Wall Street rallies (NASDAQ:AAPL)")])

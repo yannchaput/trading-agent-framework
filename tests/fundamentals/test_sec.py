@@ -699,3 +699,114 @@ def test_the_press_release_is_the_first_exhibit_99_without_its_tags() -> None:
 
 def test_a_submission_without_exhibit_99_has_no_press_release() -> None:
     assert sec.press_release(_submission(("8-K", "cover"))) is None
+
+
+# --- figures that must belong together: the margin's period, the whole revenue, the debt held in notes ----------------
+
+
+def _annual_flow(val: object, start: str, end: str) -> dict[str, object]:
+    return _flow(val, start, end, "2026-02-17", "10-K", "k1")
+
+
+def test_a_10k_with_quarterly_revenue_only_compares_the_year_with_the_year() -> None:
+    """NVDA's 10-K of 2017: revenue of the quarter and of the year, operating income of the year alone (a margin of 89%)."""
+    quarter, year, year_before = ("2025-10-01", "2025-12-31"), ("2025-01-01", "2025-12-31"), ("2024-01-01", "2024-12-31")
+    gaap = {
+        **_facts("Revenues", _annual_flow(2_173, *quarter), _annual_flow(6_910, *year), _annual_flow(5_010, *year_before)),
+        **_facts("OperatingIncomeLoss", _annual_flow(1_934, *year), _annual_flow(747, *year_before)),
+    }
+
+    values = sec.income_statement({"facts": {"us-gaap": gaap}}, as_of=datetime(2026, 3, 1, tzinfo=UTC))
+
+    assert (values["revenue"]["value"], values["revenue"]["start"]) == (6_910, "2025-01-01")
+    assert values["revenue"]["prior_year"]["value"] == 5_010
+    assert (values["operating_income"]["value"], values["operating_income"]["prior_year"]["value"]) == (1_934, 747)
+
+
+def test_a_10k_with_quarterly_operating_income_only_compares_the_year_with_the_year() -> None:
+    gaap = {
+        **_facts("Revenues", _annual_flow(4_272, "2025-01-01", "2025-12-31")),
+        **_facts("OperatingIncomeLoss", _annual_flow(-3, "2025-10-01", "2025-12-31"), _annual_flow(-372, "2025-01-01", "2025-12-31")),
+    }
+
+    values = sec.income_statement({"facts": {"us-gaap": gaap}}, as_of=datetime(2026, 3, 1, tzinfo=UTC))
+
+    assert values["operating_income"]["value"] == -372
+
+
+def test_the_whole_income_statement_moves_to_the_period_of_the_revenue() -> None:
+    quarter, year = ("2025-10-01", "2025-12-31"), ("2025-01-01", "2025-12-31")
+    gaap = {
+        **_facts("Revenues", _annual_flow(2_173, *quarter), _annual_flow(6_910, *year)),
+        **_facts("OperatingIncomeLoss", _annual_flow(1_934, *year)),
+        **_facts("NetIncomeLoss", _annual_flow(655, *quarter), _annual_flow(1_666, *year)),
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [_annual_flow(0.99, *quarter), _annual_flow(2.57, *year)]}},
+    }
+
+    values = sec.income_statement({"facts": {"us-gaap": gaap}}, as_of=datetime(2026, 3, 1, tzinfo=UTC))
+
+    assert (values["net_income"]["value"], values["eps_diluted"]["value"]) == (1_666, 2.57)
+
+
+def test_revenue_keeps_its_latest_period_when_no_operating_income_covers_the_same_one() -> None:
+    """The prior year's pair in the same filing is no substitute for this year's revenue."""
+    gaap = {
+        **_facts("Revenues", _annual_flow(2_173, "2025-10-01", "2025-12-31"), _annual_flow(5_010, "2024-01-01", "2024-12-31")),
+        **_facts("OperatingIncomeLoss", _annual_flow(1_934, "2025-01-01", "2025-12-31"), _annual_flow(747, "2024-01-01", "2024-12-31")),
+    }
+
+    values = sec.income_statement({"facts": {"us-gaap": gaap}}, as_of=datetime(2026, 3, 1, tzinfo=UTC))
+
+    assert values["revenue"]["value"] == 2_173
+
+
+def test_revenue_is_the_whole_top_line_when_the_customer_contract_tag_is_a_part_of_it() -> None:
+    """Oscar Health, an insurer: customer contracts are $15M of its $5.9B of revenue. The prior year comes from the same tag."""
+    now, before = ("2025-01-01", "2025-12-31"), ("2024-01-01", "2024-12-31")
+    gaap = {
+        **_facts("RevenueFromContractWithCustomerExcludingAssessedTax", _annual_flow(15, *now), _annual_flow(9_999, *before)),
+        **_facts("Revenues", _annual_flow(5_863, *now), _annual_flow(3_964, *before)),
+    }
+
+    values = sec.income_statement({"facts": {"us-gaap": gaap}}, as_of=datetime(2026, 3, 1, tzinfo=UTC))
+
+    assert (values["revenue"]["value"], values["revenue"]["prior_year"]["value"]) == (5_863, 3_964)
+
+
+def test_debt_held_in_convertible_notes_is_read_with_its_year_before() -> None:
+    """Okta, MongoDB, Twilio: no long-term debt tag at all, so the agents wrote "no debt"."""
+    before = {"end": "2025-03-31", "filed": "2025-05-01", "accn": "q0"}
+    gaap = {
+        "Assets": _usd(_q(9_000)),
+        "ConvertibleLongTermNotesPayable": _usd(_q(900), _q(700, **before)),
+        "ConvertibleNotesPayableCurrent": _usd(_q(50)),
+    }
+
+    debt = sec.balance_sheet({"facts": {"us-gaap": gaap}}, as_of=_AS_OF)["debt"]
+
+    assert debt == {"value": 950, "unit": "USD", "filed": "2026-05-01", "end": "2026-03-31", "prior_year": {"value": 700, "end": "2025-03-31"}}
+
+
+def test_two_names_for_the_same_notes_are_never_added_up() -> None:
+    gaap = {"Assets": _usd(_q(582)), "SeniorNotes": _usd(_q(250)), "SeniorLongTermNotes": _usd(_q(245)), "LongTermLineOfCredit": _usd(_q(26))}
+
+    assert sec.balance_sheet({"facts": {"us-gaap": gaap}}, as_of=_AS_OF)["debt"]["value"] == 250
+
+
+def test_a_long_term_debt_tag_stays_ahead_of_the_notes() -> None:
+    gaap = {"Assets": _usd(_q(9_000)), "LongTermDebt": _usd(_q(900)), "SeniorNotes": _usd(_q(1_000))}
+
+    assert sec.balance_sheet({"facts": {"us-gaap": gaap}}, as_of=_AS_OF)["debt"]["value"] == 900
+
+
+def test_an_unused_credit_line_is_not_a_debt_of_zero() -> None:
+    gaap = {"Assets": _usd(_q(9_000)), "LongTermLineOfCredit": _usd(_q(0))}
+
+    assert "debt" not in sec.balance_sheet({"facts": {"us-gaap": gaap}}, as_of=_AS_OF)
+
+
+def test_the_screens_debt_sources_do_not_read_the_notes() -> None:
+    """bill_ackman's stored records are built from `total_debt_sources`: adding a source there needs a new SCHEMA_VERSION."""
+    gaap = {"SeniorNotes": _usd({"val": 900, "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K"})}
+
+    assert not any(sec.total_debt_sources(gaap, _ANNUAL))

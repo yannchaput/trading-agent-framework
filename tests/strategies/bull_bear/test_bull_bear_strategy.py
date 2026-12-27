@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et
+from tests.fakes import FakeBroker, FakeClock, FakeNewsProvider, et, name_of_tool
 
 from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
@@ -72,7 +72,7 @@ def _strategy(tmp_path: Path, mode: TradingMode = TradingMode.PAPER, now: dateti
 
 
 def _tool_names(created: dict[str, Any]) -> set[str]:
-    return {tool.__name__ for tool in created["tools"]}
+    return {name_of_tool(tool) for tool in created["tools"]}
 
 
 def test_without_an_injected_source_the_strategy_reads_sec(tmp_path: Path) -> None:
@@ -351,7 +351,7 @@ def test_the_researchers_search_news_is_pinned_to_the_stock_whose_note_is_expect
     strategy, agents = _strategy(tmp_path, settings=BullBearParams(research_news=True))
     strategy.initialize()
     researcher = next(created for created in agents.created if created["name"] == "researcher")
-    search = next(tool for tool in researcher["tools"] if tool.__name__ == "search_news")
+    search = next(tool for tool in researcher["tools"] if name_of_tool(tool) == "search_news")
     recorder = strategy.review._recorder  # type: ignore[union-attr]
     recorder.expect_note("GGAL")
 
@@ -367,6 +367,6 @@ def test_every_count_tool_stops_counting_after_two_counts_in_an_armed_stage(tmp_
     recorder = strategy.review._recorder
     for created in agents.created:
         recorder.expect_note("AAPL")  # arming resets the stage's gate, and with it the counts
-        count = next(tool for tool in created["tools"] if tool.__name__ == "count_characters")
-        assert [count(texts=["abc"]) for _ in range(2)] == [{"counts": [3]}] * 2
-        assert "call submit_note now" in count(texts=["abc"])["error"]
+        count = next(tool for tool in created["tools"] if name_of_tool(tool) == "count_characters")
+        assert [count.invoke({"texts": ["abc"]}) for _ in range(2)] == [{"counts": [3]}] * 2
+        assert "call submit_note now" in count.invoke({"texts": ["abc"]})["error"]

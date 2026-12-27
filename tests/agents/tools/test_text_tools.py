@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from trading_agent_framework.agents.tools.text import LengthGate, TextLimit, count_step, review_texts, text_tools, trim_text
 
@@ -45,26 +46,41 @@ def test_a_text_with_no_space_is_cut_hard_with_an_ellipsis() -> None:
 
 def test_count_characters_returns_stripped_lengths_in_order() -> None:
     (count,) = text_tools()
-    assert count.__name__ == "count_characters"
-    assert count(texts=["  abc ", "", "x" * 401]) == {"counts": [3, 0, 401]}
+    assert count.name == "count_characters"
+    assert count.invoke({"texts": ["  abc ", "", "x" * 401]}) == {"counts": [3, 0, 401]}
+
+
+def test_the_count_tool_tells_the_model_its_argument_name_types_and_meaning() -> None:
+    (count,) = text_tools()
+    schema = convert_to_openai_tool(count)["function"]["parameters"]
+    assert schema["required"] == ["texts"]
+    assert {option["type"] for option in schema["properties"]["texts"]["anyOf"]} == {"array", "string"}
+    assert schema["properties"]["texts"]["description"]
+
+
+def test_the_count_tool_takes_a_single_text_and_a_list_sent_as_a_json_string() -> None:
+    (count,) = text_tools()
+    assert count.invoke({"texts": "  abc "}) == {"counts": [3]}
+    assert count.invoke({"texts": '["ab", "abcd"]'}) == {"counts": [2, 4]}
+    assert count.invoke({"texts": "[1] a source"}) == {"counts": [12]}
 
 
 def test_past_two_counts_in_a_run_the_count_tool_says_submit_now_until_the_gate_is_reset() -> None:
     # the 2026-11-16 backtest: researchers re-counted a 707-character note against 500 until the step limit
     gate = _gate()
     (count,) = text_tools(lambda: gate)
-    assert count(texts=["abc"]) == {"counts": [3]}
-    assert count(texts=["ab"]) == {"counts": [2]}
+    assert count.invoke({"texts": ["abc"]}) == {"counts": [3]}
+    assert count.invoke({"texts": ["ab"]}) == {"counts": [2]}
     stop = {"error": "you have counted twice: call submit_x now with your texts; it tells you if one is still too long"}
-    assert count(texts=["a"]) == stop
-    assert count(texts=["a"]) == stop
+    assert count.invoke({"texts": ["a"]}) == stop
+    assert count.invoke({"texts": ["a"]}) == stop
     gate.reset()
-    assert count(texts=["a"]) == {"counts": [1]}
+    assert count.invoke({"texts": ["a"]}) == {"counts": [1]}
 
 
 def test_with_no_armed_gate_the_count_tool_never_stops_counting() -> None:
     (count,) = text_tools(lambda: None)
-    assert [count(texts=["a"]) for _ in range(4)] == [{"counts": [1]}] * 4
+    assert [count.invoke({"texts": ["a"]}) for _ in range(4)] == [{"counts": [1]}] * 4
 
 
 # --- LengthGate ---------------------------------------------------------------------------------

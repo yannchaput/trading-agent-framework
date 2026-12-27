@@ -67,6 +67,11 @@ from trading_agent_framework.utils.errors import BrokerError
 _NOW = datetime(2024, 1, 1, tzinfo=UTC)
 
 
+def name_of_tool(tool: Any) -> str:
+    """The name an agent knows a tool by: a `BaseTool`'s `name`, a plain function's `__name__`."""
+    return getattr(tool, "name", None) or tool.__name__
+
+
 def make_alpaca_order(**overrides: object) -> alpaca_models.Order:
     """Build a real `alpaca.trading.models.Order` with sensible defaults for
     every required field, merged with `**overrides`.

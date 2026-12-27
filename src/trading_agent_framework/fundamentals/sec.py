@@ -28,6 +28,8 @@ INCOME_STATEMENT_TAGS: dict[str, list[str]] = {
     "eps_diluted": ["EarningsPerShareDiluted"],
 }
 
+_GROSS_REVENUE_TAG = "RevenueFromContractWithCustomerIncludingAssessedTax"
+
 BALANCE_SHEET_TAGS: dict[str, list[str]] = {
     "assets": ["Assets"],
     "current_assets": ["AssetsCurrent"],
@@ -89,6 +91,28 @@ SUMMED_DEBT_TAGS: tuple[tuple[str, str], ...] = (
     ("LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent"),
 )
 COMBINED_DEBT_TAG = "DebtLongtermAndShorttermCombinedAmount"
+# Debt held in notes, loans or a credit line, for the agent tools when a balance sheet has none of the tags above (Okta,
+# MongoDB, Twilio, DexCom: convertible notes only). Not in `total_debt_sources`, which bill_ackman's stored records depend
+# on. Several names can stand for one debt, so the largest is taken, never the sum: a filer with two kinds shows the larger.
+# (noncurrent or total tag, current tag to add or "").
+NOTE_DEBT_TAGS: tuple[tuple[str, str], ...] = (
+    ("ConvertibleDebt", ""),
+    ("ConvertibleNotesPayable", ""),
+    ("ConvertibleDebtNoncurrent", "ConvertibleDebtCurrent"),
+    ("ConvertibleLongTermNotesPayable", "ConvertibleNotesPayableCurrent"),
+    ("ConvertibleDebtCurrent", ""),
+    ("ConvertibleNotesPayableCurrent", ""),
+    ("SeniorNotes", ""),
+    ("SeniorLongTermNotes", ""),
+    ("NotesPayable", ""),
+    ("LongTermNotesPayable", "NotesPayableCurrent"),
+    ("LongTermLoansPayable", ""),
+    ("LineOfCredit", ""),
+    ("LongTermLineOfCredit", ""),
+    ("SecuredDebt", ""),
+    ("UnsecuredDebt", ""),
+    ("DebtCurrent", ""),
+)
 
 # Cash flow: the screen reads annual reports, the agent tools quarterly ones too.
 CASH_FLOW_TAGS: dict[str, list[str]] = {
@@ -366,6 +390,11 @@ def statement_values(
     adds filers of 20-F / 40-F reports: both taxonomies' candidates compete and the most recently filed wins, so a
     filer that changed framework reads from its current one. None reads `us-gaap` only.
     """
+    return _anchored_values(_statement_candidates(payload, tag_map, as_of=as_of, ifrs_tag_map=ifrs_tag_map))
+
+
+def _statement_candidates(payload: dict[str, Any], tag_map: dict[str, list[str]], *, as_of: datetime, ifrs_tag_map: dict[str, list[str]] | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Every field's facts known at `as_of`, best first, from both taxonomies (see `statement_values`)."""
     taxonomies = payload.get("facts", {})
     gaap = taxonomies.get("us-gaap", {})
     ifrs = taxonomies.get("ifrs-full", {}) if ifrs_tag_map is not None else {}
@@ -379,39 +408,94 @@ def statement_values(
             candidates = sorted([*candidates, *ifrs_candidates], key=lambda row: _candidate_sort_key(row, every_tag), reverse=True)
         if candidates:
             field_candidates[field] = candidates
+    return field_candidates
+
+
+def _anchored_values(field_candidates: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    """Each field's best candidate of the anchor's filing or period; a field without one is omitted."""
     anchor = _statement_anchor(field_candidates)
     if anchor is None:
         return {}
     values: dict[str, dict[str, Any]] = {}
     for field, candidates in field_candidates.items():
-        for candidate in candidates:
-            if _same_statement_period(candidate, anchor):
-                value = {"value": candidate["value"], "unit": candidate["unit"], "filed": candidate["filed"], "form": candidate["form"], **_period(candidate)}
-                prior = _prior_year(candidates, candidate)
-                if prior is not None:
-                    value["prior_year"] = prior
-                values[field] = value
-                break
+        chosen = next((candidate for candidate in candidates if _same_statement_period(candidate, anchor)), None)
+        if chosen is not None:
+            values[field] = _statement_value(chosen, _prior_year(candidates, chosen))
     return values
 
 
-def _known_debt(gaap: dict[str, Any], as_of: datetime, unit: str, end_matches: Callable[[str], bool]) -> dict[str, Any] | None:
-    """The newest-filed total-debt row in `unit` known at `as_of` whose end satisfies `end_matches`, from the most preferred source with one."""
-    for rows in total_debt_sources(gaap, STATEMENT_FORMS, unit=unit):
+def _statement_value(chosen: dict[str, Any], prior: dict[str, Any] | None) -> dict[str, Any]:
+    """A chosen candidate as a statement value, with its prior year when there is one."""
+    value = {"value": chosen["value"], "unit": chosen["unit"], "filed": chosen["filed"], "form": chosen["form"], **_period(chosen)}
+    return value if prior is None else {**value, "prior_year": prior}
+
+
+def _on_the_revenue_period(field_candidates: dict[str, list[dict[str, Any]]], values: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The income statement's fields over one period, that of the revenue, with the whole revenue.
+
+    One filing holds several periods. A 10-K can give the revenue of the last quarter but the operating income of the year
+    only, so the revenue moves to the latest period both have, and the other fields follow it. A field without a figure
+    for that period is left out of the answer and keeps its own.
+    Several tags can cover that period, one of them a part of the revenue (an insurer's customer contracts): the largest
+    wins, as in bill_ackman's screen, except the gross-of-tax tag, used only alone.
+    """
+    revenue = values.get("revenue")
+    if revenue is None:
+        return {}
+
+    def at_the_same_end(field: str) -> list[dict[str, Any]]:
+        rows = field_candidates.get(field, [])
+        return [row for row in rows if row["end"] == revenue["end"] and row["unit"].split("/")[0] == revenue["unit"]]  # EPS is in USD/shares
+
+    filed_now = [row for row in at_the_same_end("revenue") if row["filed"] == revenue["filed"]]
+    operating_starts = {row["start"] for row in at_the_same_end("operating_income")}
+    start = next((row["start"] for row in filed_now if row["start"] in operating_starts), revenue.get("start"))  # best first: the latest start
+    rows = [row for row in filed_now if row["start"] == start]
+    whole = max([row for row in rows if row["tag"] != _GROSS_REVENUE_TAG] or rows, key=lambda row: row["value"] or 0)
+    same_tag = [row for row in field_candidates["revenue"] if row["tag"] == whole["tag"]]
+    aligned = {"revenue": _statement_value(whole, _prior_year([*same_tag, *field_candidates["revenue"]], whole))}
+    for field in [name for name in INCOME_STATEMENT_TAGS if name != "revenue"]:
+        chosen = next((row for row in at_the_same_end(field) if row["start"] == start), None)
+        if chosen is not None:
+            aligned[field] = _statement_value(chosen, _prior_year(field_candidates[field], chosen))
+    return aligned
+
+
+def _known_debt(sources: list[list[dict[str, Any]]], as_of: datetime, end_matches: Callable[[str], bool]) -> dict[str, Any] | None:
+    """The newest-filed row known at `as_of` whose end satisfies `end_matches`, from the first of `sources` with one."""
+    for rows in sources:
         known = [row for row in rows if end_matches(row["end"]) and known_at(row["filed"], as_of)]
         if known:
             return max(known, key=lambda row: row["filed"])
     return None
 
 
+def _largest_note_debt(gaap: dict[str, Any], *, end: str, as_of: datetime, unit: str) -> list[dict[str, Any]]:
+    """The rows of the `NOTE_DEBT_TAGS` source with the largest debt at `end`; empty when none is above zero.
+
+    A zero is no answer: an unused credit line does not say that the company has no debt.
+    """
+
+    def debt(rows: list[dict[str, Any]]) -> float:
+        row = _known_debt([rows], as_of, lambda row_end: row_end == end)
+        return row["value"] if row else 0
+
+    largest = max((_summed_debt(gaap, tag, current, STATEMENT_FORMS, unit) for tag, current in NOTE_DEBT_TAGS), key=debt)
+    return largest if debt(largest) > 0 else []
+
+
 def total_debt(gaap: dict[str, Any], *, end: str, as_of: datetime, unit: str = "USD") -> dict[str, Any] | None:
     """Total debt in `unit` at the balance-sheet date `end`, with the figure a year earlier when reported; None without one."""
     target = parse_dt(end)
-    row = _known_debt(gaap, as_of, unit, lambda row_end: row_end == end)
+    sources = total_debt_sources(gaap, STATEMENT_FORMS, unit=unit)
+    row = _known_debt(sources, as_of, lambda row_end: row_end == end)
+    if row is None:
+        sources = [_largest_note_debt(gaap, end=end, as_of=as_of, unit=unit)]
+        row = _known_debt(sources, as_of, lambda row_end: row_end == end)
     if row is None or target is None:
         return None
     value: dict[str, Any] = {"value": row["value"], "unit": unit, "filed": row["filed"], "end": row["end"]}
-    prior = _known_debt(gaap, as_of, unit, lambda row_end: (other := parse_dt(row_end)) is not None and _a_year_before(target, other))
+    prior = _known_debt(sources, as_of, lambda row_end: (other := parse_dt(row_end)) is not None and _a_year_before(target, other))
     if prior is not None:
         value["prior_year"] = {"value": prior["value"], "end": prior["end"]}
     return value
@@ -444,7 +528,9 @@ def free_cash_flow(values: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
 
 def income_statement(payload: dict[str, Any], *, as_of: datetime) -> dict[str, dict[str, Any]]:
     """The income statement and cash flow as of `as_of`, with `free_cash_flow` when both cash-flow figures cover one period."""
-    values = statement_values(payload, {**INCOME_STATEMENT_TAGS, **CASH_FLOW_TAGS}, as_of=as_of, ifrs_tag_map={**IFRS_INCOME_STATEMENT_TAGS, **IFRS_CASH_FLOW_TAGS})
+    candidates = _statement_candidates(payload, {**INCOME_STATEMENT_TAGS, **CASH_FLOW_TAGS}, as_of=as_of, ifrs_tag_map={**IFRS_INCOME_STATEMENT_TAGS, **IFRS_CASH_FLOW_TAGS})
+    values = _anchored_values(candidates)
+    values.update(_on_the_revenue_period(candidates, values))
     fcf = free_cash_flow(values)
     if fcf is not None:
         values["free_cash_flow"] = fcf

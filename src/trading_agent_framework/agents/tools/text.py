@@ -9,12 +9,18 @@ This module deliberately has NO `from __future__ import annotations`: the agent 
 function's real annotations.
 """
 
+import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, Field
 
 from trading_agent_framework.utils.log import ColorLogger
+
+if TYPE_CHECKING:
+    from langchain_core.tools import BaseTool
 
 
 def trim_text(text: str, *, max_chars: int, min_chars: int) -> str:
@@ -195,17 +201,40 @@ If a count is over its limit, shorten that text and count it once more, then cal
 """
 
 
-def text_tools(gate: Callable[[], LengthGate | None] | None = None) -> list[Callable[..., dict[str, Any]]]:
+class _CountCharactersInput(BaseModel):
+    """The arguments of `count_characters`, as the model is told them."""
+
+    texts: list[str] | str = Field(description="The texts to count, in order: a list of strings, or one string. Pass them under the name `texts`.")
+
+
+def _as_list(texts: list[str] | str) -> list[str]:
+    """`texts` as a list: a string holding a JSON list (models send that) is its items, any other string is one text."""
+    if isinstance(texts, list):
+        return texts
+    try:
+        parsed = json.loads(texts)
+    except json.JSONDecodeError:
+        return [texts]
+    return parsed if isinstance(parsed, list) else [texts]
+
+
+def text_tools(gate: Callable[[], LengthGate | None] | None = None) -> list[BaseTool]:
     """The text tools: `count_characters`.
 
     Args:
         gate: Returns the armed run's `LengthGate` (e.g. `lambda: recorder.gate`): the tool then counts at most
             `MAX_COUNTS` times per run (see `LengthGate.count`). Without one, or while it returns None, it always counts.
     """
+    from langchain.tools import tool
 
-    def count_characters(texts: list[str]) -> dict[str, Any]:
-        """Count the characters of each text. Returns `counts`: one number per text, in the order given."""
+    @tool(args_schema=_CountCharactersInput)
+    def count_characters(texts: list[str] | str) -> dict[str, Any]:
+        """Count the characters of each text. Returns `counts`: one number per text, in the order given.
+
+        Args:
+            texts (list[str] | str): The texts to count, in order: a list of strings, or one string.
+        """
         armed = gate() if gate else None
-        return armed.count(texts) if armed else _counts(texts)
+        return armed.count(_as_list(texts)) if armed else _counts(_as_list(texts))
 
     return [count_characters]
