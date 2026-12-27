@@ -138,10 +138,13 @@ def _shown(row: PoolRow, sector: str) -> dict[str, Any]:
     }
 
 
-def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[dict[str, Any]]:
-    """The company's filings of one form public at `now`, newest first."""
-    # shortcut: only the last 1,000 filings or one year; read the older pages if a company files more than that.
-    return sec.parse_filings(edgar.get_submissions_payload(cik, as_of=now), cik=cik, as_of=now, form=form, limit=_MAX_FILINGS)
+def _insider_filings(edgar: SecEdgarClient, cik: str, since: date, now: datetime) -> list[dict[str, Any]]:
+    """The company's insider filings (form 4) since `since` and public at `now`, newest first."""
+    recent = edgar.get_submissions_payload(cik, as_of=now)
+    older = [{"filings": {"recent": edgar.get_submissions_page(name)}} for name in sec.older_pages(recent, since)]
+    rows = [row for payload in (recent, *older) for row in sec.parse_filings(payload, cik=cik, as_of=now, form="4", limit=_MAX_FILINGS)]
+    unique = {row["accession_number"]: row for row in rows}  # a filing can be on two pages
+    return [row for row in unique.values() if date.fromisoformat(row["filing_date"]) >= since]
 
 
 def _newest_results(edgar: SecEdgarClient, symbol: str, cik: str, now: datetime) -> sec.EarningsEvent | None:
@@ -243,7 +246,7 @@ def diamond_tools(
         unreadable = 0
         try:
             cik = cik_of(symbol)
-            filings = [row for row in _filings(edgar, cik, "4", now) if date.fromisoformat(row["filing_date"]) >= since]
+            filings = _insider_filings(edgar, cik, since, now)
             for row in filings[:_MAX_FORM4]:
                 filed = date.fromisoformat(row["filing_date"])
                 text = edgar.get_filing_text(cik, row["accession_number"], sec.raw_form4_document(row["primary_document"]))

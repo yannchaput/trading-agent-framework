@@ -229,6 +229,22 @@ def test_insider_trades_are_the_open_market_ones_known_now() -> None:
     assert set(sources.seen["AAPL"]) == {"0002-25-000001", "0002-25-000002"}
 
 
+def test_insider_trades_the_sec_moved_to_an_older_page_are_found_once() -> None:
+    edgar = _Edgar()
+    edgar.file("4", "0002-25-000002", "2025-05-06T20:00:00.000Z")
+    row = {"form": "4", "items": "", "primaryDocument": "xslF345X05/f.xml", "reportDate": ""}
+    older = [
+        row | {"accessionNumber": accession, "acceptanceDateTime": f"{day}T20:00:00.000Z", "filingDate": day}
+        for accession, day in (("0002-25-000002", "2025-05-06"), ("0002-25-000001", "2025-05-05"), ("0002-25-000000", "2025-01-05"))  # on both lists; only here; over 90 days ago
+    ]
+    edgar.pages["older.json"] = {name: [filing[name] for filing in older] for name in older[0]}
+    edgar.texts = dict.fromkeys(("0002-25-000002", "0002-25-000001"), (FORM4 / "sale_ceo.xml").read_text())
+
+    answer = _tools(edgar)["get_insider_trades"]("AAPL")
+
+    assert [trade["filed"] for trade in answer["trades"]] == ["2025-05-06", "2025-05-05"]
+
+
 def test_no_insider_trade_is_an_answer() -> None:
     answer = _tools(_Edgar())["get_insider_trades"]("AAPL")
 
