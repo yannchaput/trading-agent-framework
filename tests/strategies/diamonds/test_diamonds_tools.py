@@ -28,6 +28,7 @@ class _Edgar:
 
     def __init__(self) -> None:
         self.rows: list[dict[str, str]] = []
+        self.pages: dict[str, dict[str, list[str]]] = {}  # older filings, by page name; each reaches the end of 2025
         self.texts: dict[str, str] = {}
         self.releases: dict[str, str | None] = {}
         self.indexes: dict[date, str] = {}
@@ -39,7 +40,15 @@ class _Edgar:
     def get_submissions_payload(self, cik: str, **_: Any) -> dict[str, Any]:
         assert cik == CIK
         rows = sorted(self.rows, key=lambda row: row["acceptanceDateTime"], reverse=True)
-        return {"filings": {"recent": {name: [row[name] for row in rows] for name in ("form", "accessionNumber", "filingDate", "acceptanceDateTime", "items", "primaryDocument", "reportDate")}}}
+        return {
+            "filings": {
+                "recent": {name: [row[name] for row in rows] for name in ("form", "accessionNumber", "filingDate", "acceptanceDateTime", "items", "primaryDocument", "reportDate")},
+                "files": [{"name": name, "filingTo": "2025-12-31"} for name in self.pages],
+            }
+        }
+
+    def get_submissions_page(self, name: str) -> dict[str, Any]:
+        return self.pages[name]
 
     def get_filing_text(self, cik: str, accession: str, document: str) -> str:
         assert document == "f.xml"  # the raw file, not the rendered page
@@ -166,6 +175,14 @@ def test_results_filed_in_the_evening_count_on_the_day_the_sec_gives_them() -> N
     edgar.rows[0]["filingDate"] = "2025-05-07"
 
     assert results_day(edgar, "AAPL", CIK, date(2025, 5, 6), NOW) == date(2025, 5, 7)
+
+
+def test_results_the_sec_moved_to_an_older_page_are_found() -> None:
+    edgar = _Edgar()
+    edgar.file("8-K", "0001-26-000001", "2026-02-01T12:00:00.000Z", items="2.02")  # the recent list starts after this backtest day
+    edgar.pages["older.json"] = {"form": ["8-K"], "items": ["2.02"], "acceptanceDateTime": ["2025-02-01T12:00:00.000Z"], "accessionNumber": ["0001-25-000001"], "filingDate": ["2025-02-01"]}
+
+    assert results_day(edgar, "AAPL", CIK, date(2025, 1, 31), NOW) == date(2025, 2, 1)
 
 
 def test_the_earnings_release_is_the_latest_one_known_now() -> None:

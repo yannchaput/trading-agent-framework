@@ -13,6 +13,7 @@ import numpy as np
 
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol
 from trading_agent_framework.fundamentals import sec
+from trading_agent_framework.fundamentals.edgar_client import read_earnings_events
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError, InsiderDataError, TradingFrameworkError
 from trading_agent_strategies.common.form4 import Form4Trade, parse_form4
 from trading_agent_strategies.common.sessions import bar_dates, completed_bars
@@ -145,8 +146,7 @@ def _filings(edgar: SecEdgarClient, cik: str, form: str, now: datetime) -> list[
 
 def _newest_results(edgar: SecEdgarClient, symbol: str, cik: str, now: datetime) -> sec.EarningsEvent | None:
     """The company's newest earnings release public at `now`."""
-    # shortcut: like `_filings`, the older pages are not read.
-    events = sec.earnings_events(symbol, [edgar.get_submissions_payload(cik, as_of=now)])
+    events = read_earnings_events(edgar, symbol, cik, as_of=now, since=market_day(now) - timedelta(days=365))
     return next((event for event in reversed(events) if event.accepted_at <= now), None)
 
 
