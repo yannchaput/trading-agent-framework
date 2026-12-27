@@ -284,6 +284,24 @@ both sides). The run's totals are in
 - **No look-ahead, structurally**: every price the strategy can see is gated by
   `clock.now()` -- a bar is visible only after it has *closed*.
 
+#### SEC data cache
+
+Everything read from SEC EDGAR is saved in `cache/sec/`, shared by all strategies and all modes. There is no refresh
+job: a file is checked when a strategy reads it, and only for the company being read.
+
+| Data | Downloaded again when |
+| --- | --- |
+| A company's recent filings list (`submissions/CIK….json`) and its financial figures (`companyfacts/`) | the copy is more than 1 day older than the strategy's date |
+| The same list, read for earnings releases (`diamonds`, `earnings_drift`, `release_rank`) or by `insider_trades` | the copy is older than the strategy's current time |
+| The older pages of that list (`…-submissions-001.json`) | the list is newer than the page and gives it another number of filings |
+| Filing texts, press releases, daily indexes, quarterly company tables | never: once published, they do not change |
+| The list of tickers (`company_tickers.json`) | only when a stock universe is built, if the copy is more than 1 day old |
+
+- **The date that counts is the strategy's**, so in a backtest a saved copy is reused for every simulated day before it
+  was saved, and downloaded again only for later days. A filing is still shown only from the time it was public.
+- **If the SEC does not answer**, the saved copy is used, with a warning in the log.
+- **To force a refresh**, delete the file. Its age is its modification date, so copy the cache with `cp -p` or `rsync -a`.
+
 ### 📊 Strategy Dashboard
 
 Follow the live and paper accounts, compare backtesting runs across all strategies, and compare the local vLLM models benchmarked for the agents, in a dark-themed Streamlit web app with five tabs: Live, Paper, Janus, Backtesting and Models.
