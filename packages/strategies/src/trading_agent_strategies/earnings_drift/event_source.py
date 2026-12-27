@@ -4,7 +4,7 @@ The only module of the strategy that talks to SEC EDGAR. Every payload goes thro
 `max_age_days=0` against the load's `as_of`: a file fetched after `as_of` is served, an older one is fetched again.
 A backtest loads once (`reload_every_cycle=False`) with `as_of` = the run's end (the scanner's `load_as_of`), so a file
 fetched before the end is refreshed; paper/live load at every cycle with `as_of` = now, so they always refetch.
-Older pages (`filings.files`) never change and are cached for good.
+Older pages (`filings.files`) are fetched again only when the SEC added filings to them (`get_submissions_page`).
 """
 
 from __future__ import annotations

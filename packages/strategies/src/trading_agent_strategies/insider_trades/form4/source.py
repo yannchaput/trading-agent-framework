@@ -8,8 +8,8 @@ request) fails the ticker, which is then absent from the result and named in `fa
 
 `known` is a cheap filter of the last `load`, safe to call every simulated day: a filing is known strictly after its filing date,
 the market date of `as_of` being the first day it can be acted on. Every payload goes through `SecEdgarClient`'s cache; the
-submissions block is refreshed against the load's `as_of` (`max_age_days=0`, as earnings_drift does), the XML and older pages never
-change and are cached for good.
+submissions block is refreshed against the load's `as_of` (`max_age_days=0`, as earnings_drift does), the XML never
+changes and is cached for good, an older page is fetched again only when the SEC added filings to it.
 """
 
 from __future__ import annotations
