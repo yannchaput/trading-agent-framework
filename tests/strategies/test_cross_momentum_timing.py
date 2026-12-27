@@ -1,6 +1,7 @@
 """cross_momentum decides on completed sessions only: a bar dated today is partial while the session is open."""
 
 from datetime import date, datetime, time
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -99,3 +100,9 @@ def test_a_malformed_rebalance_time_fails_at_initialize(tmp_path, value):
 
     with pytest.raises(ConfigurationError, match="rebalance_time"):
         strategy.initialize()
+
+
+def test_the_state_files_live_in_the_strategy_folder():
+    strategy = _strategy()
+    assert strategy.vars.breadth_file_path == Path("data/cross_momentum/cross_momentum_breadth_backtesting.json")
+    assert strategy.vars.history_file_path == Path("data/cross_momentum/cross_momentum_ptf_history_backtesting.json")

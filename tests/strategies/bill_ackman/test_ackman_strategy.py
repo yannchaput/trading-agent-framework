@@ -119,12 +119,12 @@ def test_every_prompt_requires_english_and_names_its_submit_tool(tmp_path: Path)
 
 def test_a_backtest_starts_with_no_saved_state_and_paper_keeps_it(tmp_path: Path) -> None:
     for mode, kept in ((TradingMode.BACKTESTING, False), (TradingMode.PAPER, True)):
-        StateStore(tmp_path / "data" / f"bill_ackman_state_{mode.value}.json").save(ReviewState(fail_counts={"HHH": 1}))
+        StateStore(tmp_path / "data" / "bill_ackman" / f"bill_ackman_state_{mode.value}.json").save(ReviewState(fail_counts={"HHH": 1}))
         strategy, _ = _strategy(tmp_path, mode)
 
         strategy.initialize()
 
-        assert (tmp_path / "data" / f"bill_ackman_state_{mode.value}.json").exists() is kept
+        assert (tmp_path / "data" / "bill_ackman" / f"bill_ackman_state_{mode.value}.json").exists() is kept
 
 
 def test_a_missing_sec_user_agent_refuses_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

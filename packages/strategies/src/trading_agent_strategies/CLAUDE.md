@@ -7,3 +7,4 @@ Paths in the nested `CLAUDE.md` files here are relative to `packages/strategies/
 - **`handoff.py` files have no `from __future__ import annotations`**: the agent layer reads real annotations from the tool closures.
 - **Backtests use today's universe file** (it holds today's winners) unless the strategy says it uses the point-in-time history (`common/CLAUDE.md`); results carry that bias.
 - **State is wiped in backtests only**: `StateStore(self.state_file(...), fresh=self.is_backtesting)`.
+- **State files sit in `data/<strategy>/`**, one per mode. Take the path from `Strategy.state_file()`: a state file that is not found means a fresh start, so moving or renaming one in live makes the strategy forget its book.

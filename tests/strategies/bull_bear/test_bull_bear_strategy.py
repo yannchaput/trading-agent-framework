@@ -235,7 +235,7 @@ def test_only_the_researcher_labels_its_counted_calls_and_its_prompt_states_no_b
 
 def test_a_backtest_starts_with_no_saved_state_and_paper_keeps_it(tmp_path: Path) -> None:
     for mode, expected in [(TradingMode.BACKTESTING, BullBearState()), (TradingMode.PAPER, BullBearState(abandoned_streak=2))]:
-        store = StateStore(tmp_path / "data" / f"bull_bear_state_{mode.value}.json")
+        store = StateStore(tmp_path / "data" / "bull_bear" / f"bull_bear_state_{mode.value}.json")
         store.save(BullBearState(abandoned_streak=2))
         strategy, _ = _strategy(tmp_path, mode=mode)
 
@@ -278,7 +278,7 @@ def test_a_completed_review_of_another_day_does_not_block_todays(tmp_path: Path)
     strategy, _ = _strategy(tmp_path)
     strategy.initialize()
     assert strategy.review is not None
-    store = StateStore(tmp_path / "data" / f"bull_bear_state_{TradingMode.PAPER.value}.json")
+    store = StateStore(tmp_path / "data" / "bull_bear" / f"bull_bear_state_{TradingMode.PAPER.value}.json")
     store.save(BullBearState(last_completed_review="2026-10-06"))
 
     assert strategy.review.completed_today()  # TUESDAY is 2026-10-06
