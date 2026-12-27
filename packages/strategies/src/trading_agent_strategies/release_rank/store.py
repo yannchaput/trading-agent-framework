@@ -49,7 +49,8 @@ class StateStore(JsonStateStore[ReleaseRankState]):
 class ScoreStore:
     """The labels of every release scored, one JSON line each, shared by all runs.
 
-    A release never changes, so it is read once per model and version of the prompts. Delete the file to score again.
+    A release never changes, so it is read once per model and version of the prompts. Delete the file to score again: after
+    a change to the token limits, the temperature, `after_skeptic` or the text limits too, which the key does not hold.
     """
 
     def __init__(self, path: Path, *, model: str | None, prompts: str) -> None:

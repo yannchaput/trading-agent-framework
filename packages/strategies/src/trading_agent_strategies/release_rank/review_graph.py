@@ -40,7 +40,6 @@ class ReviewState(TypedDict):
     held: list[str]
     shortlist: list[str]  # the strongest momentum stocks, best first
     releases: dict[str, Release]  # stock -> its newest release
-    unread: list[str]  # stocks whose release the SEC did not give
     scores: dict[str, int]  # stock -> 3 to 15
     unscored: list[str]  # stocks whose release could not be read or scored
 
@@ -138,25 +137,25 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         """The newest release of each stock of the shortlist."""
         releases: dict[str, Release] = {}
         no_release: list[str] = []
-        unread: list[str] = []
+        unscored: list[str] = []
         for symbol in state["shortlist"]:
             try:
                 release = self._release_of(symbol, state["now"])
             except FundamentalsError as exc:
                 self._strategy.log_warning(f"the release of {symbol} could not be read: {exc}")
-                self._add_failure(unread, symbol)
+                self._add_failure(unscored, symbol)
                 continue
             if release is None:
                 no_release.append(symbol)
             else:
                 releases[symbol] = release
         self._record.update(releases={symbol: release.accession for symbol, release in releases.items()}, no_release=no_release)
-        return {"releases": releases, "unread": unread}
+        return {"releases": releases, "unscored": unscored}
 
     def _score_releases(self, state: ReviewState) -> dict[str, Any]:
         """The score of each release; the agents only read those nobody scored yet."""
         scores: dict[str, int] = {}
-        unscored = list(state["unread"])
+        unscored = list(state["unscored"])
         for symbol, release in state["releases"].items():
             labels = self._labels(symbol, release)
             if labels is None:

@@ -15,8 +15,13 @@ from trading_agent_strategies.release_rank.scoring import LABELS, RATERS
 SubmitTool = Callable[..., dict[str, Any]]
 
 
+def normal(word: str) -> str:
+    """A label or a rater as the code writes it: the check accepts " Good "."""
+    return word.strip().lower()
+
+
 def _require_choice(value: Any, what: str, allowed: tuple[str, ...]) -> None:
-    if not isinstance(value, str) or value.strip().lower() not in allowed:
+    if not isinstance(value, str) or normal(value) not in allowed:
         raise HandoffError(f"{what} must be one of {', '.join(allowed)}")
 
 
@@ -51,7 +56,7 @@ def check_cuts(cuts: Any, _state: Mapping[str, Any]) -> None:
         _require_choice(cut.get("rater"), "rater", RATERS)
         _require_choice(cut.get("label"), "label", LABELS)
         _require_text(cut.get("quote"), "quote")
-    raters = [cut["rater"].strip().lower() for cut in cuts]
+    raters = [normal(cut["rater"]) for cut in cuts]
     if len(raters) != len(set(raters)):
         raise HandoffError("give one cut per rater")
 

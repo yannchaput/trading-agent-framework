@@ -15,29 +15,29 @@ Cover, when the release says it: revenue and demand, orders, margins and profit,
 customers, market share and pricing, cash flow, cash, debt, and share sales or buybacks. Never add anything the release does not say.
 Submit at most 20 facts of at most 250 characters each with submit_facts, once. {_SUBMIT} {_ENGLISH}"""
 
-_SCALES = {
+_SCALES = {  # rater -> its topic, what poor / weak / good / excellent mean, and an extra instruction
     "demand": (
         "demand and guidance",
         ("demand falling, or guidance cut", "slowing, or guidance soft", "growing, guidance kept or raised slightly", "speeding up, guidance clearly raised"),
+        "",
     ),
     "cash": (
         "cash and financing",
         ("cash need in sight, or heavy dilution or debt", "burning cash, or debt rising", "funds itself, sound balance sheet", "strong and rising cash generation"),
+        "",
     ),
     "edge": (
         "competitive edge",
         ("losing customers, share or pricing", "margins, pricing or retention slipping", "margins, pricing, retention or share improving", "several of these clearly improving together"),
-    ),
-}
-_HINTS = {  # without it, the edge label repeats the demand one
-    "edge": """
+        """
 Look at gross margin, pricing, customer retention and market share against a year earlier. Growth in revenue, guidance and cash
-are judged by others: fast growth alone is not an edge, and growth with flat margins and nothing on customers is mixed.""",
+are judged by others: fast growth alone is not an edge, and growth with flat margins and nothing on customers is mixed.""",  # without this, the edge label repeats the demand one
+    ),
 }
 
 
 def _rater_system(rater: str) -> str:
-    topic, (poor, weak, good, excellent) = _SCALES[rater]
+    topic, (poor, weak, good, excellent), hint = _SCALES[rater]
     return f"""You judge one thing about a company, its {topic}, from dated facts taken from its latest earnings release.
 Choose the label that best describes the balance of the facts:
 - poor: {poor}
@@ -45,7 +45,7 @@ Choose the label that best describes the balance of the facts:
 - mixed: good and bad balance out, or the facts do not say
 - good: {good}
 - excellent: {excellent}
-Judge only {topic}, and only from the facts given. Weigh them as a whole: one bad or good line does not decide.{_HINTS.get(rater, "")}
+Judge only {topic}, and only from the facts given. Weigh them as a whole: one bad or good line does not decide.{hint}
 Submit the label and one sentence of reason with submit_rating, once. {_SUBMIT} {_ENGLISH}"""
 
 

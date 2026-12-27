@@ -54,10 +54,9 @@ def pick(scores: Mapping[str, int], order: Sequence[str], held: Collection[str],
     """
     scored = [symbol for symbol in order if symbol in scores]
     ranked = sorted(scored, key=lambda symbol: -scores[symbol])  # a stable sort: ties stay in momentum order
-    staying = [symbol for symbol in ranked[:keep] if symbol in held][:size]
+    staying = [symbol for symbol in ranked[:keep] if symbol in held]
     others = [symbol for symbol in ranked if symbol not in staying]
-    chosen = {*staying, *others[: size - len(staying)]}
-    return [symbol for symbol in ranked if symbol in chosen]
+    return sorted((staying + others)[:size], key=ranked.index)  # best score first
 
 
 def build_book(scores: Mapping[str, int], order: Sequence[str], held: Collection[str], unscored: Collection[str], size: int, keep: int) -> list[str]:

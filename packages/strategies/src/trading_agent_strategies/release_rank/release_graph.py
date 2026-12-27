@@ -20,7 +20,7 @@ from typing import Annotated, Any, TypedDict
 from trading_agent_framework.agents import ToolBudget
 from trading_agent_framework.agents.graph import AgentNode, merge_dicts
 from trading_agent_framework.agents.submit import NodeRecorder
-from trading_agent_strategies.release_rank.handoff import check_cuts, check_facts, check_rating, cuts_tool, facts_tool, rating_tool
+from trading_agent_strategies.release_rank.handoff import check_cuts, check_facts, check_rating, cuts_tool, facts_tool, normal, rating_tool
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.prompts import RELEASE_BLOCK, SYSTEMS, TASKS, TOOLS
 from trading_agent_strategies.release_rank.scoring import RATERS, after_skeptic, clean
@@ -71,13 +71,13 @@ def _write_rating(rater: str) -> Callable[[dict[str, str] | None], dict[str, Any
     def write(rating: dict[str, str] | None) -> dict[str, Any]:
         if rating is None:
             return {}
-        return {"ratings": {rater: {"label": rating["label"].strip().lower(), "reason": rating["reason"].strip()[:MAX_TEXT_CHARS]}}}
+        return {"ratings": {rater: {"label": normal(rating["label"]), "reason": rating["reason"].strip()[:MAX_TEXT_CHARS]}}}
 
     return write
 
 
 def _write_cuts(cuts: list[dict[str, str]] | None) -> dict[str, Any]:
-    return {"cuts": [{"rater": cut["rater"].strip().lower(), "label": cut["label"].strip().lower(), "quote": cut["quote"]} for cut in cuts or []]}
+    return {"cuts": [{"rater": normal(cut["rater"]), "label": normal(cut["label"]), "quote": cut["quote"]} for cut in cuts or []]}
 
 
 # --- the graph -----------------------------------------------------------------------------------
@@ -96,7 +96,7 @@ class ReleaseGraph:
         self._agents = agents
         self._params = params
         self._reader = self._node("reader", facts_tool, check_facts, _reader_sees, _write_facts)
-        self._raters = {rater: self._node(rater, rating_tool, check_rating, _rater_sees, _write_rating(rater)) for rater in RATERS}
+        self._raters: dict[str, Any] = {rater: self._node(rater, rating_tool, check_rating, _rater_sees, _write_rating(rater)) for rater in RATERS}
         self._skeptic = self._node("skeptic", cuts_tool, check_cuts, _skeptic_sees, _write_cuts)
         self._graph = self._build_graph()
 
@@ -137,9 +137,9 @@ class ReleaseGraph:
         from langgraph.graph import END, START, StateGraph
 
         graph = StateGraph(ReleaseState)
-        graph.add_node("reader", self._read)
+        graph.add_node("reader", partial(_with_release, self._reader))
         for rater in RATERS:
-            graph.add_node(rater, partial(self._rate, rater))
+            graph.add_node(rater, self._raters[rater])
         graph.add_node("skeptic", self._doubt)
 
         graph.add_edge(START, "reader")
@@ -147,12 +147,6 @@ class ReleaseGraph:
         graph.add_edge(list(RATERS), "skeptic")  # waits for the three raters
         graph.add_edge("skeptic", END)
         return graph.compile()
-
-    def _read(self, state: ReleaseState) -> dict[str, Any]:
-        return _with_release(self._reader, state)
-
-    def _rate(self, rater: str, state: ReleaseState) -> dict[str, Any]:
-        return self._raters[rater](state)
 
     def _after_reader(self, state: ReleaseState) -> list[str]:
         """The three raters at once, or the end when the reader failed."""
