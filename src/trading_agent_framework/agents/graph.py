@@ -57,6 +57,7 @@ class AgentNode:
         write: Turns the submission (`None` when unavailable) into the state update.
         tool_budget: Per-run tool-call cap, passed to `agent.run`.
         max_steps: Per-run superstep cap, passed to `agent.run`.
+        empty_message: Logged in place of an empty submission, for an agent that may have nothing to submit.
     """
 
     name: str
@@ -68,6 +69,7 @@ class AgentNode:
     write: Callable[[Any | None], dict[str, Any]]
     tool_budget: int | None = None
     max_steps: int | None = None
+    empty_message: str | None = None
 
     def __call__(self, state: Mapping[str, Any]) -> dict[str, Any]:
         """Run the agent; retry once with the submit tool forced; else write the unavailable marker plus an error."""
@@ -93,7 +95,10 @@ class AgentNode:
                 task = f"{self.task}\n\nYour previous attempt ended without a valid {self.submit_tool} call. Call {self.submit_tool} now."
                 force_tool = self.submit_tool
         if self.recorder.submitted:
-            logger.log_info(f"[{self.name}] submitted: {self.recorder.submission}")
+            if self.empty_message and not self.recorder.submission:
+                logger.log_info(f"[{self.name}] {self.empty_message}")
+            else:
+                logger.log_info(f"[{self.name}] submitted: {self.recorder.submission}")
             return self.write(self.recorder.submission)
         logger.log_warning(f"[{self.name}] unavailable: {reason}")
         return {**self.write(None), "errors": [{"node": self.name, "error": reason}]}
