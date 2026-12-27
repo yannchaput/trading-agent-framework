@@ -12,6 +12,7 @@ from tests.backtesting.dashboard_contract import METRIC_SET_FIELDS
 from trading_agent_framework.backtesting import report
 from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord, IndicatorLine, Ledger
 from trading_agent_framework.dashboard import account_reader
+from trading_agent_framework.dashboard.models import RunRef
 from trading_agent_framework.entities.enums import OrderSide, OrderType
 
 NOW = datetime(2026, 1, 5, 21, tzinfo=UTC)
@@ -381,3 +382,19 @@ def test_clicking_a_review_in_the_list_updates_the_json(run_dir: Path) -> None:
     right = at.tabs[4].columns[-1]
     assert any("net cash" in element.value for element in right.json)
     assert not any("no valid submission" in element.value for element in right.json)
+
+
+def test_every_performance_metric_explains_itself(run_dir: Path) -> None:
+    def script() -> None:
+        from trading_agent_framework.dashboard._pages.detail import page_detail
+
+        page_detail()
+
+    at = AppTest.from_function(script, default_timeout=30)
+    at.session_state["detail_ref"] = RunRef.from_path(str(run_dir))
+    at.run()
+
+    assert not at.exception
+    cards = [m.value for m in at.markdown if 'class="metric-card"' in m.value]
+    assert len(cards) == 18
+    assert [card for card in cards if '<details class="help">' not in card] == []

@@ -7,29 +7,8 @@ import pandas as pd
 import streamlit as st
 
 from trading_agent_framework.dashboard import reviews_reader
+from trading_agent_framework.dashboard.components.metric_help import METRIC_HELP
 from trading_agent_framework.dashboard.models import BenchmarkModel, RunRef, ScenarioRun
-
-SHARPE_HELP = (
-    "Sharpe Ratio (Total Volatility): Measures excess return (return above a risk-free rate) divided by "
-    "total standard deviation (both upside and downside swings). A higher Sharpe ratio indicates that the "
-    "strategy isn't relying on wild, erratic price swings to generate its profits."
-    "\n\n"
-    "• Below 0: Returns are lower than the risk-free rate (unattractive).\n\n"
-    "• 0 to 1.0: Suboptimal to acceptable depending on the strategy and market environment.\n\n"
-    "• 1.0 to 2.0: Good — solid risk-adjusted return.\n\n"
-    "• 2.0 to 3.0: Very good — strong return per unit of total volatility.\n\n"
-    "• Above 3.0: Exceptional — rare over long periods"
-)
-SORTINO_HELP = (
-    "Sortino Ratio (Downside Volatility): Measures excess return divided only by downside deviation "
-    "(volatility of returns below a target or zero). A higher Sortino ratio indicates that the strategy "
-    "avoids painful drawdowns and heavy losses, even if it experiences sharp upward spikes."
-    "\n\n"
-    "• 0 to 1.0: Suboptimal / weak downside compensation.\n\n"
-    "• 1.0 to 2.0: Good — solid return relative to downside risk.\n\n"
-    "• 2.0 to 3.0: Strong — high return relative to downside volatility.\n\n"
-    "• Above 3.0: Exceptional — hard to sustain long term."
-)
 
 
 def render_metric_table(metrics: dict[str, tuple[float, float]], title: str = "") -> None:
@@ -104,11 +83,11 @@ def render_scorecard_table(runs_data: list[dict], key: str = "scorecard_table") 
         "Mode": None,
         "Budget": {**st.column_config.NumberColumn("Budget", format="$%,.0f"), "hidden": True},
         "Period": st.column_config.TextColumn("Period"),
-        "CAGR%": st.column_config.NumberColumn("CAGR%", width="small", format="%.2f%%"),
-        "Sharpe": st.column_config.NumberColumn("Sharpe", width="small", format="%.2f", help=SHARPE_HELP),
-        "Sortino": st.column_config.NumberColumn("Sortino", width="small", format="%.2f", help=SORTINO_HELP),
-        "Max DD%": st.column_config.NumberColumn("Max DD%", width="small", format="%.2f%%"),
-        "Volatility%": st.column_config.NumberColumn("Volatility%", width="small", format="%.2f%%"),
+        "CAGR%": st.column_config.NumberColumn("CAGR%", width="small", format="%.2f%%", help=METRIC_HELP["CAGR"]),
+        "Sharpe": st.column_config.NumberColumn("Sharpe", width="small", format="%.2f", help=METRIC_HELP["Sharpe"]),
+        "Sortino": st.column_config.NumberColumn("Sortino", width="small", format="%.2f", help=METRIC_HELP["Sortino"]),
+        "Max DD%": st.column_config.NumberColumn("Max DD%", width="small", format="%.2f%%", help=METRIC_HELP["Max DD"]),
+        "Volatility%": st.column_config.NumberColumn("Volatility%", width="small", format="%.2f%%", help=METRIC_HELP["Volatility"]),
         "Model": st.column_config.TextColumn("Model"),
         "Broker": None,
         "Slippage fee": st.column_config.NumberColumn("Slippage fee", width="small", format="%.1f bps"),

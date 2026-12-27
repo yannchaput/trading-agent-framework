@@ -23,7 +23,8 @@ from trading_agent_framework.dashboard.components.charts import (
     trades_chart,
 )
 from trading_agent_framework.dashboard.components.metric_cards import card_grid, render_header_card, render_metric_card
-from trading_agent_framework.dashboard.components.tables import SHARPE_HELP, SORTINO_HELP, render_reviews_table
+from trading_agent_framework.dashboard.components.metric_help import METRIC_HELP
+from trading_agent_framework.dashboard.components.tables import render_reviews_table
 from trading_agent_framework.dashboard.reader import (
     load_agent_calls,
     load_allocation,
@@ -45,16 +46,6 @@ from trading_agent_framework.utils.errors import YahooDataError
 def _sleeve_closes(symbols: Sequence[str], first: date, last: date) -> dict[str, pd.Series]:
     """Cached `reader.yahoo_sleeve_closes`: the run's sleeve prices do not change while one is being read."""
     return yahoo_sleeve_closes(symbols, first, last)
-
-
-BETA_HELP = (
-    "Sensitivity and volatility relative to the market:\n"
-    "• Beta of 1.0: the asset moves as much as the market.\n"
-    "• Beta of 1.5: the asset is 50% more volatile than the market "
-    "(if the market rises 10%, the asset rises 15%).\n"
-    "• Beta of 0.5: the asset is half as volatile as the market."
-)
-CORRELATION_HELP = "Tendency to move in the same direction:\n• +1: they always move in the same direction.\n• 0: no linear relationship.\n• -1: they move in strictly opposite directions."
 
 
 def page_detail():
@@ -128,36 +119,36 @@ def page_detail():
 
         st.subheader("Returns")
         with card_grid(2):
-            render_metric_card("Total Return", m.total_return_strategy, spy=spy(m.total_return_benchmark))
-            render_metric_card("CAGR", m.cagr_strategy, spy=spy(m.cagr_benchmark))
+            render_metric_card("Total Return", m.total_return_strategy, help=METRIC_HELP["Total Return"], spy=spy(m.total_return_benchmark))
+            render_metric_card("CAGR", m.cagr_strategy, help=METRIC_HELP["CAGR"], spy=spy(m.cagr_benchmark))
 
         st.subheader("Risk-Adjusted")
         with card_grid(4):
-            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, help=SHARPE_HELP, spy=spy(m.sharpe_benchmark))
-            render_metric_card("Sortino", m.sortino_strategy, is_pct=False, help=SORTINO_HELP, spy=spy(m.sortino_benchmark))
-            render_metric_card("Calmar", m.calmar_strategy, is_pct=False, spy=spy(m.calmar_benchmark))
-            render_metric_card("Omega", m.omega_strategy, is_pct=False, spy=spy(m.omega_benchmark))
+            render_metric_card("Sharpe", m.sharpe_strategy, is_pct=False, help=METRIC_HELP["Sharpe"], spy=spy(m.sharpe_benchmark))
+            render_metric_card("Sortino", m.sortino_strategy, is_pct=False, help=METRIC_HELP["Sortino"], spy=spy(m.sortino_benchmark))
+            render_metric_card("Calmar", m.calmar_strategy, is_pct=False, help=METRIC_HELP["Calmar"], spy=spy(m.calmar_benchmark))
+            render_metric_card("Omega", m.omega_strategy, is_pct=False, help=METRIC_HELP["Omega"], spy=spy(m.omega_benchmark))
 
         st.subheader("Risk")
         with card_grid(4):
-            render_metric_card("Max DD", m.max_drawdown_strategy, spy=spy(m.max_drawdown_benchmark))
-            render_metric_card("Volatility", m.volatility_strategy, spy=spy(m.volatility_benchmark))
-            render_metric_card("Avg DD", m.avg_drawdown_strategy, spy=spy(m.avg_drawdown_benchmark))
-            render_metric_card("Longest DD Days", m.longest_dd_days_strategy, fmt=".0f", is_pct=False, spy=spy(m.longest_dd_days_benchmark))
+            render_metric_card("Max DD", m.max_drawdown_strategy, help=METRIC_HELP["Max DD"], spy=spy(m.max_drawdown_benchmark))
+            render_metric_card("Volatility", m.volatility_strategy, help=METRIC_HELP["Volatility"], spy=spy(m.volatility_benchmark))
+            render_metric_card("Avg DD", m.avg_drawdown_strategy, help=METRIC_HELP["Avg DD"], spy=spy(m.avg_drawdown_benchmark))
+            render_metric_card("Longest DD Days", m.longest_dd_days_strategy, fmt=".0f", is_pct=False, help=METRIC_HELP["Longest DD Days"], spy=spy(m.longest_dd_days_benchmark))
 
         st.subheader("Win / Loss")
         with card_grid(4):
-            render_metric_card("Win Days %", m.win_days_pct_strategy, spy=spy(m.win_days_pct_benchmark))
-            render_metric_card("Win Month %", m.win_month_pct_strategy, spy=spy(m.win_month_pct_benchmark))
-            render_metric_card("Skew", m.skew_strategy, fmt=".2f", is_pct=False, spy=spy(m.skew_benchmark))
-            render_metric_card("Kurtosis", m.kurtosis_strategy, fmt=".2f", is_pct=False, spy=spy(m.kurtosis_benchmark))
+            render_metric_card("Win Days %", m.win_days_pct_strategy, help=METRIC_HELP["Win Days %"], spy=spy(m.win_days_pct_benchmark))
+            render_metric_card("Win Month %", m.win_month_pct_strategy, help=METRIC_HELP["Win Month %"], spy=spy(m.win_month_pct_benchmark))
+            render_metric_card("Skew", m.skew_strategy, fmt=".2f", is_pct=False, help=METRIC_HELP["Skew"], spy=spy(m.skew_benchmark))
+            render_metric_card("Kurtosis", m.kurtosis_strategy, fmt=".2f", is_pct=False, help=METRIC_HELP["Kurtosis"], spy=spy(m.kurtosis_benchmark))
 
         st.subheader("Correlation")
         with card_grid(4):
-            render_metric_card("Beta", m.beta, fmt=".2f", is_pct=False, help=BETA_HELP)
-            render_metric_card("Alpha", m.alpha, fmt=".4f", is_pct=False)
-            render_metric_card("Correlation", m.correlation, fmt=".4f", is_pct=False, help=CORRELATION_HELP)
-            render_metric_card("Treynor", m.treynor_ratio, fmt=".2f", is_pct=False)
+            render_metric_card("Beta", m.beta, fmt=".2f", is_pct=False, help=METRIC_HELP["Beta"])
+            render_metric_card("Alpha", m.alpha, fmt=".4f", is_pct=False, help=METRIC_HELP["Alpha"])
+            render_metric_card("Correlation", m.correlation, fmt=".4f", is_pct=False, help=METRIC_HELP["Correlation"])
+            render_metric_card("Treynor", m.treynor_ratio, fmt=".2f", is_pct=False, help=METRIC_HELP["Treynor"])
 
         with st.expander("All Metrics (raw JSON)"):
             st.json(m.raw)
