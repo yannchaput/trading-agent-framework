@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,7 +26,7 @@ from trading_agent_strategies.cross_momentum.parameters import CONFIG
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.releases import Release
 from trading_agent_strategies.release_rank.review_graph import ReleaseRankReview
-from trading_agent_strategies.release_rank.store import ReleaseRankState, StateStore
+from trading_agent_strategies.release_rank.store import StateStore
 
 UNIVERSE = [f"S{number}" for number in range(8)]  # S0 has the strongest momentum
 PARAMS = ReleaseRankParams(shortlist_size=6, book_size=2, keep_rank=3)
@@ -57,6 +58,8 @@ class Harness:
     state: StateStore
     log: Path
     quality: dict[str, Any]
+    universe: list[str]
+    accessions: dict[str, str]
     scored: list[str] = field(default_factory=list)
 
     def orders(self) -> list[tuple[str, str]]:
@@ -72,13 +75,14 @@ def _harness(tmp_path: Path, quality: dict[str, Any], held: tuple[str, ...] = ()
     broker.positions = [Position(strategy_name="release_rank", asset=Asset(symbol), quantity=Decimal("19.6"), side=PositionSide.LONG) for symbol in held]
     broker.account = AccountBalances(cash=Decimal(10_000 - 980 * len(held)), portfolio_value=Decimal(10_000), buying_power=Decimal(10_000))
     strategy = Strategy(broker, mode=TradingMode.PAPER, project_root=tmp_path)
+    universe, accessions = list(UNIVERSE), {symbol: f"acc-{symbol}" for symbol in UNIVERSE}
     bars, state, log, scored = FakeBars(), StateStore(tmp_path / "state.json"), tmp_path / "reviews.jsonl", []
 
     def release_of(symbol: str, now: datetime) -> Release | None:
         answer = quality.get(symbol, "no release")
         if isinstance(answer, Exception):
             raise answer
-        return None if answer == "no release" else Release(f"acc-{symbol}", "2026-10-01", symbol)
+        return None if answer == "no release" else Release(accessions[symbol], "2026-10-01", symbol)
 
     def score(text: str, filed: str) -> dict[str, Any] | None:
         scored.append(text)
@@ -91,13 +95,13 @@ def _harness(tmp_path: Path, quality: dict[str, Any], held: tuple[str, ...] = ()
         state=state,
         log=RunLog(log),
         rebalancer=Rebalancer(strategy, PARAMS),
-        universe_on=lambda day: UNIVERSE,
+        universe_on=lambda day: universe,
         bars=bars,
         momentum=CONFIG,
         release_of=release_of,
         score=score,
     )
-    return Harness(review, broker, bars, state, log, quality, scored)
+    return Harness(review, broker, bars, state, log, quality, universe, accessions, scored)
 
 
 def test_the_best_scored_stocks_of_the_shortlist_are_bought(tmp_path: Path) -> None:
@@ -108,30 +112,70 @@ def test_the_best_scored_stocks_of_the_shortlist_are_bought(tmp_path: Path) -> N
     assert outcome.completed
     assert h.orders()[:2] == [("buy", "S5"), ("buy", "S3")]
     assert h.scored == ["S0", "S3", "S5"]
-    assert h.state.load() == ReleaseRankState(last_completed="2026-10-06", abandoned_streak=0)
+    assert (h.state.load().last_completed, h.state.load().abandoned_streak) == ("2026-10-06", 0)
     record = h.record()
     assert record["scores"] == {"S0": 3, "S3": 12, "S5": 15} and record["book"] == ["S5", "S3"]
     assert record["no_release"] == ["S1", "S2", "S4"] and record["unscored"] == []
 
 
-def test_a_release_is_rated_once_per_run_and_its_ratings_are_logged_that_week(tmp_path: Path) -> None:
-    h = _harness(tmp_path, {"S0": GOOD, "S1": BEST})
+def _saved(h: Harness) -> dict[str, str]:
+    """The release of each stock whose labels the state keeps."""
+    return {symbol: rating["accession"] for symbol, rating in h.state.load().ratings.items()}
+
+
+def test_a_release_is_rated_once_and_its_labels_survive_a_restart(tmp_path: Path) -> None:
+    before = _harness(tmp_path, {"S0": GOOD, "S1": BEST})
+    before.review.run()
+    assert before.record()["new_ratings"]["S1"] == {"labels": dict.fromkeys(("demand", "cash", "edge"), BEST)}
+
+    after = _harness(tmp_path, {"S0": POOR, "S1": POOR})  # the agents would now answer something else
+    after.review.run()
+
+    assert after.scored == [] and after.record()["new_ratings"] == {}
+    assert after.record()["scores"] == {"S0": 12, "S1": 15}
+
+
+def test_a_new_release_is_rated_although_the_stock_stayed_on_the_shortlist(tmp_path: Path) -> None:
+    h = _harness(tmp_path, {"S0": GOOD})
+    h.review.run()
+    h.quality["S0"] = POOR
+    h.accessions["S0"] = "acc-next-quarter"
 
     h.review.run()
-    assert h.record()["new_ratings"]["S1"] == {"labels": dict.fromkeys(("demand", "cash", "edge"), BEST)}
+
+    assert h.record()["scores"] == {"S0": 3} and _saved(h) == {"S0": "acc-next-quarter"}
+
+
+def test_the_labels_of_a_stock_that_left_the_shortlist_are_forgotten(tmp_path: Path) -> None:
+    h = _harness(tmp_path, {"S0": GOOD, "S1": GOOD, "S6": GOOD})
+    h.review.run()
+    assert set(_saved(h)) == {"S0", "S1"}
+    h.universe.remove("S0")  # S6 takes the free place of the top 6
 
     h.review.run()
-    assert h.scored == ["S0", "S1"]
-    assert h.record()["new_ratings"] == {} and h.record()["scores"] == {"S0": 12, "S1": 15}
+
+    assert set(_saved(h)) == {"S1", "S6"} and h.scored == ["S0", "S1", "S6"]
 
 
-def test_a_new_run_rates_every_release_again(tmp_path: Path) -> None:
-    _harness(tmp_path, {"S0": GOOD}).review.run()
+def test_an_abandoned_review_keeps_the_labels_it_already_has(tmp_path: Path) -> None:
+    h = _harness(tmp_path, {"S0": BEST, "S1": None, "S2": None, "S3": None})
 
-    second = _harness(tmp_path, {"S0": BEST})
-    second.review.run()
+    assert not h.review.run().completed
 
-    assert second.scored == ["S0"] and second.record()["scores"] == {"S0": 15}
+    assert set(_saved(h)) == {"S0"}
+
+
+def test_the_labels_are_saved_before_the_orders_go_out(tmp_path: Path, monkeypatch: Any) -> None:
+    h = _harness(tmp_path, {"S0": BEST})
+
+    def killed(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Rebalancer, "rebalance", killed)
+    with contextlib.suppress(KeyboardInterrupt):
+        h.review.run()
+
+    assert set(_saved(h)) == {"S0"} and h.state.load().last_completed is None
 
 
 def test_a_holding_is_sold_when_better_scores_push_it_out_or_it_leaves_the_shortlist(tmp_path: Path) -> None:
@@ -191,4 +235,4 @@ def test_a_broker_failure_while_trading_leaves_the_day_open(tmp_path: Path, monk
 
     assert not h.review.run().completed
     assert h.record()["stage"] == "execution"
-    assert h.state.load() == ReleaseRankState(last_completed=None, abandoned_streak=1)
+    assert (h.state.load().last_completed, h.state.load().abandoned_streak) == (None, 1)

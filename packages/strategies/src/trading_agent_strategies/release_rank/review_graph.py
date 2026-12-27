@@ -3,7 +3,8 @@
     rank -> find_releases -> score_releases -> trade
 
 Code ranks the universe by momentum and keeps the 30 strongest stocks. For each one it finds the newest earnings release, and
-the five agents (`release_graph.py`) label the releases this run has not rated yet. Code then holds the 10 best scores.
+the five agents (`release_graph.py`) label the releases not rated yet. Code then holds the 10 best scores.
+The state keeps the labels of the shortlist from one review to the next: a stock that leaves it is forgotten.
 
 `ReviewPipeline.run` handles a review that cannot finish: a node raises, no order goes out (unless trading had begun), the
 abandoned review is logged and counted. The nodes run one after the other on the strategy thread.
@@ -83,7 +84,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         self._momentum = momentum
         self._release_of = release_of
         self._score = score
-        self._rated: dict[str, dict[str, str]] = {}  # accession -> labels; memory only, so every run rates the releases again
+        self._ratings: dict[str, dict[str, Any]] = {}  # the state's `ratings`, brought up to date by the review
         self._record: dict[str, Any] = {}  # this review's log line; kept here because a node that raises loses the graph state
         self._trading = False
         self._graph = self._build_graph()
@@ -104,9 +105,9 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
     # --- what `ReviewPipeline.run` calls ---------------------------------------------------------
 
     def _run(self, now: datetime, state: ReleaseRankState, record: dict[str, Any]) -> RunOutcome:
-        self._record, self._trading = record, False
+        self._record, self._trading, self._ratings = record, False, dict(state.ratings)
         self._graph.invoke({"now": now})
-        self._state.save(ReleaseRankState(last_completed=now.date().isoformat()))
+        self._state.save(ReleaseRankState(last_completed=now.date().isoformat(), ratings=self._ratings))
         self._log.append(record)
         return RunOutcome(completed=True, abandoned_streak=0)
 
@@ -115,7 +116,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
 
     def _on_abandoned(self, state: ReleaseRankState, streak: int, stage: str) -> tuple[ReleaseRankState, dict[str, Any]]:
         orders = [asdict(order) for order in self._rebalancer.placed] if self._trading else []
-        return replace(state, abandoned_streak=streak), {"orders": orders}
+        return replace(state, abandoned_streak=streak, ratings=self._ratings), {"orders": orders}
 
     # --- the nodes -------------------------------------------------------------------------------
 
@@ -128,6 +129,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         except DataUnavailable as exc:
             raise StageAbandoned("data", str(exc)) from exc
         shortlist = [entry.row.symbol for entry in ranked[: self._params.shortlist_size]]
+        self._ratings = {symbol: rating for symbol, rating in self._ratings.items() if symbol in shortlist}
         self._record.update(held=held, shortlist=shortlist)
         return {"held": held, "shortlist": shortlist}
 
@@ -151,7 +153,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         return {"releases": releases, "unscored": unscored}
 
     def _score_releases(self, state: ReviewState) -> dict[str, Any]:
-        """The score of each release; the agents only read those this run has not rated yet."""
+        """The score of each release; the agents only read those not rated yet."""
         scores: dict[str, int] = {}
         unscored = list(state["unscored"])
         self._record["new_ratings"] = {}
@@ -164,6 +166,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         self._record.update(scores=scores, unscored=unscored)
         if not scores:
             raise StageAbandoned("scores", "no stock of the shortlist has a scored release")
+        self._state.save(replace(self._state.load(), ratings=self._ratings))  # now: a crash while trading must not lose them
         return {"scores": scores, "unscored": unscored}
 
     def _trade(self, state: ReviewState) -> dict[str, Any]:
@@ -181,13 +184,14 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
     # --- helpers ---------------------------------------------------------------------------------
 
     def _labels(self, symbol: str, release: Release) -> dict[str, str] | None:
-        """The labels of a release, rated now if this run has not done it yet. None when the agents failed (tried again next week)."""
-        if release.accession in self._rated:
-            return self._rated[release.accession]
+        """The labels of a release: the saved ones, else the agents'. None when the agents failed (tried again next week)."""
+        saved = self._ratings.get(symbol)
+        if saved is not None and saved["accession"] == release.accession:  # else the company published a new one
+            return saved["labels"]
         result = self._score(release.text, release.filed)
         if result is None:
             return None
-        self._rated[release.accession] = result["labels"]
+        self._ratings[symbol] = {"accession": release.accession, "labels": result["labels"]}
         self._record["new_ratings"][symbol] = result  # with the facts, reasons and cuts, to compare runs
         self._strategy.log_info(f"{symbol}, release of {release.filed}: {result['labels']}")
         return result["labels"]
