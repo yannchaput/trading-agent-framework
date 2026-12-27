@@ -12,7 +12,6 @@ from datetime import date, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from trading_agent_framework.agents.config import LLMCredentials
 from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
@@ -36,7 +35,7 @@ from trading_agent_strategies.release_rank.prompts import PROMPT_VERSION
 from trading_agent_strategies.release_rank.release_graph import ReleaseGraph
 from trading_agent_strategies.release_rank.releases import ReleaseSource
 from trading_agent_strategies.release_rank.review_graph import ReleaseRankReview
-from trading_agent_strategies.release_rank.store import ScoreStore, StateStore
+from trading_agent_strategies.release_rank.store import StateStore
 
 if TYPE_CHECKING:
     from trading_agent_framework.backtesting.runner import BacktestResult
@@ -136,7 +135,6 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
     def _build_review(self) -> ReleaseRankReview:
         params = self.settings
         releases = ReleaseSource(default_client(self.project_root), company_id=self.broker.company_id, max_age=timedelta(days=params.max_release_age_days))
-        scores = ScoreStore(self.project_root / "cache" / "release_rank" / "scores.jsonl", model=LLMCredentials.from_env().default_model, prompts=PROMPT_VERSION)
         return ReleaseRankReview(
             strategy=self,
             params=params,
@@ -148,7 +146,6 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
             momentum=CONFIG,
             release_of=releases.newest,
             score=ReleaseGraph(self.agents, params).score,
-            scores=scores,
         )
 
     def _today(self) -> date:

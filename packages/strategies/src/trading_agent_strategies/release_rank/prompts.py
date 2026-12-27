@@ -68,4 +68,4 @@ TASKS = {
 RELEASE_BLOCK = "{task}\n\n<release>\n{release}\n</release>"  # in the prompt: in the context dict it would arrive escaped
 
 _ALL_TEXTS = [*SYSTEMS.values(), *TASKS.values(), RELEASE_BLOCK]
-PROMPT_VERSION = hashlib.sha256("\n".join(_ALL_TEXTS).encode()).hexdigest()[:12]  # saved with each score: new prompts never reuse old scores
+PROMPT_VERSION = hashlib.sha256("\n".join(_ALL_TEXTS).encode()).hexdigest()[:12]  # saved in settings.json: tells runs with other prompts apart

@@ -25,7 +25,7 @@ from trading_agent_strategies.cross_momentum.parameters import CONFIG
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.releases import Release
 from trading_agent_strategies.release_rank.review_graph import ReleaseRankReview
-from trading_agent_strategies.release_rank.store import ReleaseRankState, ScoreStore, StateStore
+from trading_agent_strategies.release_rank.store import ReleaseRankState, StateStore
 
 UNIVERSE = [f"S{number}" for number in range(8)]  # S0 has the strongest momentum
 PARAMS = ReleaseRankParams(shortlist_size=6, book_size=2, keep_rank=3)
@@ -96,7 +96,6 @@ def _harness(tmp_path: Path, quality: dict[str, Any], held: tuple[str, ...] = ()
         momentum=CONFIG,
         release_of=release_of,
         score=score,
-        scores=ScoreStore(tmp_path / "scores.jsonl", model="m", prompts="v"),
     )
     return Harness(review, broker, bars, state, log, quality, scored)
 
@@ -115,13 +114,24 @@ def test_the_best_scored_stocks_of_the_shortlist_are_bought(tmp_path: Path) -> N
     assert record["no_release"] == ["S1", "S2", "S4"] and record["unscored"] == []
 
 
-def test_a_release_is_scored_once_and_reused_the_next_week(tmp_path: Path) -> None:
+def test_a_release_is_rated_once_per_run_and_its_ratings_are_logged_that_week(tmp_path: Path) -> None:
     h = _harness(tmp_path, {"S0": GOOD, "S1": BEST})
 
     h.review.run()
-    h.review.run()
+    assert h.record()["new_ratings"]["S1"] == {"labels": dict.fromkeys(("demand", "cash", "edge"), BEST)}
 
+    h.review.run()
     assert h.scored == ["S0", "S1"]
+    assert h.record()["new_ratings"] == {} and h.record()["scores"] == {"S0": 12, "S1": 15}
+
+
+def test_a_new_run_rates_every_release_again(tmp_path: Path) -> None:
+    _harness(tmp_path, {"S0": GOOD}).review.run()
+
+    second = _harness(tmp_path, {"S0": BEST})
+    second.review.run()
+
+    assert second.scored == ["S0"] and second.record()["scores"] == {"S0": 15}
 
 
 def test_a_holding_is_sold_when_better_scores_push_it_out_or_it_leaves_the_shortlist(tmp_path: Path) -> None:

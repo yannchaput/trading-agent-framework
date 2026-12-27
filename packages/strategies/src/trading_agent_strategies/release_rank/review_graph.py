@@ -3,7 +3,7 @@
     rank -> find_releases -> score_releases -> trade
 
 Code ranks the universe by momentum and keeps the 30 strongest stocks. For each one it finds the newest earnings release, and
-the five agents (`release_graph.py`) label the releases nobody has scored yet. Code then holds the 10 best scores.
+the five agents (`release_graph.py`) label the releases this run has not rated yet. Code then holds the 10 best scores.
 
 `ReviewPipeline.run` handles a review that cannot finish: a node raises, no order goes out (unless trading had begun), the
 abandoned review is logged and counted. The nodes run one after the other on the strategy thread.
@@ -27,7 +27,7 @@ from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.releases import Release
 from trading_agent_strategies.release_rank.scoring import build_book, total
-from trading_agent_strategies.release_rank.store import ReleaseRankState, ScoreStore, StateStore
+from trading_agent_strategies.release_rank.store import ReleaseRankState, StateStore
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -60,7 +60,6 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         momentum: Mapping[str, Any],
         release_of: Callable[[str, datetime], Release | None],
         score: Callable[[str, str], dict[str, Any] | None],
-        scores: ScoreStore,
     ) -> None:
         """Wire the review and compile its graph.
 
@@ -75,7 +74,6 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
             momentum: cross_momentum's `CONFIG`.
             release_of: The newest release of a stock at a time (`ReleaseSource.newest`).
             score: Runs the agents on a release's text and filing day (`ReleaseGraph.score`).
-            scores: The releases already scored.
         """
         super().__init__(strategy=strategy, agents={}, recorder=None, state=state, log=log)  # the agents live in `ReleaseGraph`
         self._params = params
@@ -85,7 +83,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         self._momentum = momentum
         self._release_of = release_of
         self._score = score
-        self._scores = scores
+        self._rated: dict[str, dict[str, str]] = {}  # accession -> labels; memory only, so every run rates the releases again
         self._record: dict[str, Any] = {}  # this review's log line; kept here because a node that raises loses the graph state
         self._trading = False
         self._graph = self._build_graph()
@@ -153,9 +151,10 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
         return {"releases": releases, "unscored": unscored}
 
     def _score_releases(self, state: ReviewState) -> dict[str, Any]:
-        """The score of each release; the agents only read those nobody scored yet."""
+        """The score of each release; the agents only read those this run has not rated yet."""
         scores: dict[str, int] = {}
         unscored = list(state["unscored"])
+        self._record["new_ratings"] = {}
         for symbol, release in state["releases"].items():
             labels = self._labels(symbol, release)
             if labels is None:
@@ -182,14 +181,14 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
     # --- helpers ---------------------------------------------------------------------------------
 
     def _labels(self, symbol: str, release: Release) -> dict[str, str] | None:
-        """The labels of a release: the saved ones, else the agents'. None when the agents failed (tried again next week)."""
-        saved = self._scores.labels(release.accession)
-        if saved is not None:
-            return saved
+        """The labels of a release, rated now if this run has not done it yet. None when the agents failed (tried again next week)."""
+        if release.accession in self._rated:
+            return self._rated[release.accession]
         result = self._score(release.text, release.filed)
         if result is None:
             return None
-        self._scores.add(release.accession, result)
+        self._rated[release.accession] = result["labels"]
+        self._record["new_ratings"][symbol] = result  # with the facts, reasons and cuts, to compare runs
         self._strategy.log_info(f"{symbol}, release of {release.filed}: {result['labels']}")
         return result["labels"]
 

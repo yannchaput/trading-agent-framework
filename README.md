@@ -468,7 +468,7 @@ No agent is told which stocks are held. An agent that does not submit a valid an
 | **Model** | from `LLM_MODEL` in the env file (one model for the five agents) |
 | **Agents** | `reader`, the raters `demand`, `cash` and `edge`, and `skeptic`; each only has its submit tool, none can place an order |
 | **Asset universe** | the `cross_momentum` universe file (backtests: the monthly point-in-time history), cut to the 30 strongest stocks by cross_momentum's score, plus SHV |
-| **Agent frequency** | once a week, Tuesday 12:00 ET, on the releases nobody has scored yet |
+| **Agent frequency** | once a week, Tuesday 12:00 ET, on the releases this run has not rated yet |
 | **Trading modes** | backtest, paper, live |
 | **Benchmark** | SPY |
 | **Env file** | `env/.env.release_rank.<mode>`: `LLM_*`, `SEC_EDGAR_USER_AGENT`, `ALPACA_DATA_*`, plus the broker keys in paper/live. No news key is needed |
@@ -481,7 +481,7 @@ One review runs each week:
 4. **Skeptic.** Reads the release against the labels. It can only lower one, with a quote that code finds in the release.
 5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties; a holding stays until its score ranks below 15 or it leaves the shortlist. The rest is parked in SHV.
 
-**Running it.** `uv run agent release_rank backtesting` covers two years by default. Each release is scored once and saved in `cache/release_rank/scores.jsonl`: a first two-year run scores about 800 releases (3 to 4 hours on a local GPU), a later one almost none. Two runs on the same window therefore pick the same stocks; delete the file to have the agents score everything again.
+**Running it.** `uv run agent release_rank backtesting` covers two years by default. Each run rates every release itself, once (about 800 releases, 3 to 4 hours on a local GPU, for two years), and shares nothing with earlier runs: two runs on the same window can pick different stocks. Each run writes `reviews.jsonl` (one line per weekly review, with the agents' facts, labels and reasons) next to its report.
 
 ### 📈 `diamonds_in_the_rough` — A researcher and a trader looking for fallen US stocks that are turning around
 
