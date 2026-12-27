@@ -1137,6 +1137,24 @@ def test_the_judge_sees_its_previous_verdict_on_a_stock_it_judged_before(tmp_pat
     assert h.store.load().verdicts["ZZZ"] == earlier["ZZZ"]  # a stock not judged this time keeps its last verdict
 
 
+def test_a_verdict_older_than_a_quarter_is_not_shown_and_needs_no_what_changed(tmp_path: Path) -> None:
+    """The review is on 2026-10-06: 91 days before is 2026-07-07."""
+    earlier = {
+        "S00": {"verdict": "out", "reason": "lawsuit", "date": "2026-07-06", "strength": "weak"},
+        "S01": {"verdict": "in", "reason": "x", "date": "2026-07-07", "strength": "standard"},
+    }
+    h = _harness(tmp_path, state=BullBearState(verdicts=earlier))
+    h.agents["judge"].script = verdicts(UNIVERSE[:10])  # S00 goes from out to in without what_changed
+
+    assert h.run().completed
+
+    stocks = {s["fact_sheet"]["symbol"]: s for s in h.agents["judge"].calls[0]["context"]["stocks"]}
+    assert "previous_verdict" not in stocks["S00"] and stocks["S01"]["previous_verdict"] == earlier["S01"]
+    assert len(h.agents["judge"].calls) == 1
+    (line,) = h.log_lines()
+    assert [verdict["previous_verdict"] for verdict in line["verdicts"][:2]] == [None, "in"]
+
+
 def test_the_judge_sees_its_previous_strength(tmp_path: Path) -> None:
     earlier = {
         "S00": {"verdict": "in", "reason": "x", "date": "2026-09-29", "strength": "strong"},

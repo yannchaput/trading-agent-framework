@@ -29,7 +29,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 from trading_agent_framework.agents.results import AgentRunResult
@@ -56,6 +56,9 @@ from trading_agent_strategies.common.sessions import stopped_trading
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
+
+# A quarter: the company has reported new results since, so the judge starts afresh instead of from an old verdict.
+PREVIOUS_VERDICT_MAX_AGE = timedelta(days=91)
 
 
 class AgentLike(CommonAgentLike, Protocol):
@@ -325,10 +328,11 @@ class BullBearReview:
         return {"bear": bear}
 
     def _judge_node(self, state: ReviewState) -> dict[str, Any]:
-        """The judge: in or out on every candidate, on merit (no agent is told which stocks are held), from its own previous verdict on a stock when it gave one."""
+        """The judge: in or out on every candidate, on merit (no agent is told which stocks are held), from its own previous verdict on a stock when it gave a recent one."""
         params, symbols, saved = self._params, state["debate"].symbols, state["saved"]
         sheets, notes, bull, bear = state["sheets"], state["notes"], state["bull"], state["bear"]
-        previous = {symbol: saved.verdicts[symbol] for symbol in symbols if symbol in saved.verdicts}
+        oldest = (state["now"].date() - PREVIOUS_VERDICT_MAX_AGE).isoformat()
+        previous = {symbol: saved.verdicts[symbol] for symbol in symbols if symbol in saved.verdicts and saved.verdicts[symbol]["date"] >= oldest}
         before = {ticker: previous[symbol]["verdict"] for ticker, symbol in self._symbol_of.items() if symbol in previous}
         self._recorder.expect_verdicts(list(self._symbol_of), max_in=params.max_book_size, previous=before)
         context = {
