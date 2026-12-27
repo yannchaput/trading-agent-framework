@@ -810,3 +810,57 @@ def test_the_screens_debt_sources_do_not_read_the_notes() -> None:
     gaap = {"SeniorNotes": _usd({"val": 900, "end": "2025-12-31", "filed": "2026-02-01", "form": "10-K"})}
 
     assert not any(sec.total_debt_sources(gaap, _ANNUAL))
+
+
+def _filing_columns(rows: list[tuple[str, str, str, str]]) -> dict[str, list[str]]:
+    """rows: (form, items, acceptanceDateTime, accessionNumber)."""
+    return {
+        "form": [r[0] for r in rows],
+        "items": [r[1] for r in rows],
+        "acceptanceDateTime": [r[2] for r in rows],
+        "accessionNumber": [r[3] for r in rows],
+        "primaryDocument": [f"{r[3]}.htm" for r in rows],
+        "filingDate": [r[2][:10] for r in rows],
+    }
+
+
+def test_only_8k_filings_with_item_2_02_are_events_across_recent_and_older_pages() -> None:
+    recent = {
+        "filings": {
+            "recent": _filing_columns(
+                [
+                    ("8-K", "2.02,9.01", "2026-07-28T20:07:49.000Z", "acc-3"),
+                    ("8-K", "7.01", "2026-06-01T12:00:00.000Z", "acc-x1"),
+                    ("8-K/A", "2.02", "2026-07-29T12:00:00.000Z", "acc-x2"),
+                    ("10-Q", "", "2026-07-30T12:00:00.000Z", "acc-x3"),
+                    ("8-K", "1.01,2.03", "2026-05-01T12:00:00.000Z", "acc-x4"),
+                    ("8-K", "2.02", "2026-04-28T20:08:25.000Z", "acc-2"),
+                ]
+            ),
+            "files": [],
+        }
+    }
+    page = _filing_columns([("8-K", "2.02,7.01,9.01", "2026-01-20T21:01:00.000Z", "acc-1"), ("8-K", "2.02", "2026-04-28T20:08:25.000Z", "acc-2")])
+    events = sec.earnings_events("omc", [recent, page])
+    assert [e.accession_number for e in events] == ["acc-1", "acc-2", "acc-3"]  # oldest first, the duplicate accession once
+    assert events[0] == sec.EarningsEvent("OMC", datetime(2026, 1, 20, 21, 1, tzinfo=UTC), "acc-1", "2026-01-20")
+
+
+def test_a_row_without_a_timestamp_is_skipped() -> None:
+    payload = {"filings": {"recent": _filing_columns([("8-K", "2.02", "", "acc-1")])}}
+    assert sec.earnings_events("AAA", [payload]) == []
+
+
+def test_older_pages_are_those_reaching_since() -> None:
+    payload = {
+        "filings": {
+            "recent": {},
+            "files": [
+                {"name": "CIK1-submissions-001.json", "filingFrom": "2024-01-01", "filingTo": "2026-01-31"},
+                {"name": "CIK1-submissions-002.json", "filingFrom": "2010-01-01", "filingTo": "2023-12-31"},
+                {"name": "bad.json"},
+            ],
+        }
+    }
+    assert sec.older_pages(payload, date(2025, 9, 1)) == ["CIK1-submissions-001.json"]
+    assert sec.older_pages(payload, date(2023, 6, 1)) == ["CIK1-submissions-001.json", "CIK1-submissions-002.json"]

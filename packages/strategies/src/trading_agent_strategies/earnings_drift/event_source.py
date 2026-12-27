@@ -14,10 +14,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Protocol
 
-from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.fundamentals.sec import older_pages
+from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, read_earnings_events
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_framework.utils.errors import FundamentalsError
-from trading_agent_strategies.earnings_drift.events import EarningsEvent, earnings_events
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +71,7 @@ class EventSource:
         failed: dict[str, str] = {}
         for symbol in symbols:
             try:
-                events[symbol.upper()] = self._symbol_events(symbol, as_of=as_of, since=since)
+                events[symbol.upper()] = read_earnings_events(self._client, symbol, self._client.ticker_to_cik(symbol), as_of=as_of, since=since)
             except (FundamentalsError, OSError, AttributeError, TypeError) as exc:  # a malformed 200 body or a cache I/O error fails one symbol
                 failed[symbol.upper()] = str(exc) or type(exc).__name__
         self._events = events
@@ -85,10 +84,3 @@ class EventSource:
     def all_events(self) -> list[EarningsEvent]:
         """Every loaded event, across all symbols."""
         return [event for events in (self._events or {}).values() for event in events]
-
-    def _symbol_events(self, symbol: str, *, as_of: datetime, since: date) -> list[EarningsEvent]:
-        """Earnings events for one symbol since `since`, as known at `as_of`."""
-        cik = self._client.ticker_to_cik(symbol)
-        recent = self._client.get_submissions_payload(cik, as_of=as_of, max_age_days=0)
-        pages = [self._client.get_submissions_page(name) for name in older_pages(recent, since)]
-        return earnings_events(symbol, [recent, *pages])

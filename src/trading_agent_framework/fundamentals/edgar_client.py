@@ -286,6 +286,17 @@ class SecEdgarClient:
         return self.get_text(url, ("filings", cik, accession_number, primary_document))
 
 
+def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of: datetime, since: date) -> list[sec.EarningsEvent]:
+    """A company's earnings releases, oldest first; the older pages are read back to `since`.
+
+    `max_age_days=0`, so a release of this morning is never missed. As with `sec.earnings_events`, the caller drops
+    the releases accepted after its clock.
+    """
+    recent = client.get_submissions_payload(cik, as_of=as_of, max_age_days=0)
+    pages = [client.get_submissions_page(name) for name in sec.older_pages(recent, since)]
+    return sec.earnings_events(symbol, [recent, *pages])
+
+
 def default_client(project_root: Path) -> SecEdgarClient:
     """A `SecEdgarClient` from `SEC_EDGAR_USER_AGENT`, caching to `<project_root>/cache/sec`."""
     user_agent = os.environ.get("SEC_EDGAR_USER_AGENT", "")

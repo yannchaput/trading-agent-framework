@@ -7,10 +7,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from trading_agent_framework.fundamentals.sec import older_pages
+from trading_agent_framework.fundamentals.edgar_client import read_earnings_events
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsNotFoundError
-from trading_agent_strategies.earnings_drift.events import EarningsEvent, earnings_events
 
 if TYPE_CHECKING:
     from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
@@ -54,7 +53,7 @@ class ReleaseSource:
         """
         try:
             cik = self._company_id(symbol) or self._client.ticker_to_cik(symbol)
-            events = self._events(symbol, cik, now)
+            events = read_earnings_events(self._client, symbol, cik, as_of=now, since=(now - self._max_age).date())
         except FundamentalsNotFoundError:
             return None
         public = [event for event in events if now - self._max_age <= event.accepted_at <= now]
@@ -64,10 +63,3 @@ class ReleaseSource:
         text = self._client.get_press_release(cik, newest.accession_number)
         filed = newest.accepted_at.astimezone(MARKET_TZ).date().isoformat()
         return Release(newest.accession_number, filed, text) if text else None
-
-    def _events(self, symbol: str, cik: str, now: datetime) -> list[EarningsEvent]:
-        """The company's earnings filings, oldest first; `max_age_days=0` so a release of this morning is never missed."""
-        recent = self._client.get_submissions_payload(cik, as_of=now, max_age_days=0)
-        since = (now - self._max_age).date()
-        pages = [self._client.get_submissions_page(name) for name in older_pages(recent, since)]
-        return earnings_events(symbol, [recent, *pages])

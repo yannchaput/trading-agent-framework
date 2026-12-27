@@ -9,7 +9,7 @@ from __future__ import annotations
 import csv
 import html
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
@@ -614,10 +614,68 @@ def older_pages(payload: Mapping[str, Any], since: date) -> list[str]:
     return names
 
 
+@dataclass(frozen=True, slots=True)
+class EarningsEvent:
+    """An earnings release found in the SEC submissions.
+
+    Attributes:
+        symbol: Ticker.
+        accepted_at: When the SEC accepted the filing (timezone-aware).
+        accession_number: SEC accession number.
+        filing_date: The SEC's day (ISO): a filing accepted after 17:30 ET carries the next business day.
+    """
+
+    symbol: str
+    accepted_at: datetime  # aware
+    accession_number: str
+    filing_date: str
+
+
+def _columns(payload: Mapping[str, Any]) -> Mapping[str, Sequence[Any]]:
+    """The columnar filing table: `filings.recent` of a submissions payload, or the top level of an older page."""
+    filings = payload.get("filings")
+    if isinstance(filings, Mapping):
+        recent = filings.get("recent")
+        return recent if isinstance(recent, Mapping) else {}
+    return payload
+
+
+def _at(columns: Mapping[str, Sequence[Any]], key: str, index: int) -> Any:
+    values = columns.get(key) or []
+    return values[index] if index < len(values) else None
+
+
+def earnings_events(symbol: str, payloads: Iterable[Mapping[str, Any]]) -> list[EarningsEvent]:
+    """Every 8-K with an earnings release (item 2.02), oldest first, one per accession number.
+
+    The payloads are today's, so a backtest gets later releases too: the caller must drop those with `accepted_at` after its clock.
+
+    Args:
+        symbol: Ticker written on the events.
+        payloads: A company's submissions and any of its older pages.
+    """
+    seen: set[str] = set()
+    events: list[EarningsEvent] = []
+    for payload in payloads:
+        columns = _columns(payload)
+        for index, form in enumerate(columns.get("form") or []):
+            if str(form).upper() != "8-K":
+                continue
+            items = [part.strip() for part in str(_at(columns, "items", index) or "").split(",")]
+            if "2.02" not in items:
+                continue
+            accepted = parse_dt(_at(columns, "acceptanceDateTime", index))
+            accession = str(_at(columns, "accessionNumber", index) or "")
+            if accepted is None or accepted.tzinfo is None or not accession or accession in seen:
+                continue
+            seen.add(accession)
+            events.append(EarningsEvent(symbol.upper(), accepted, accession, str(_at(columns, "filingDate", index) or "")))
+    return sorted(events, key=lambda event: event.accepted_at)
+
+
 def _items_of_8ks(submissions: Mapping[str, Any]) -> list[tuple[date, set[str]]]:
     """Filing date and item numbers of the 8-Ks in a submissions payload or one of its older pages."""
-    filings = submissions.get("filings")
-    columns = filings.get("recent", {}) if isinstance(filings, Mapping) else submissions
+    columns = _columns(submissions)
     rows = zip(columns.get("form", []), columns.get("filingDate", []), columns.get("items", []), strict=False)
     return [(filed, set(str(items).split(","))) for form, day, items in rows if form == "8-K" and (filed := _iso_date(day)) is not None]
 

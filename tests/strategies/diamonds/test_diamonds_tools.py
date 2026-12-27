@@ -156,8 +156,16 @@ def test_only_results_published_since_the_milestone_count() -> None:
     edgar.file("10-Q", "0001-25-000003", "2025-05-07T12:00:00.000Z")
     edgar.file("8-K", "0001-25-000004", "2025-05-08T20:30:00.000Z", items="2.02")  # tonight
 
-    assert results_day(edgar, CIK, date(2025, 1, 31), NOW) == date(2025, 2, 1)
-    assert results_day(edgar, CIK, date(2025, 2, 1), NOW) is None
+    assert results_day(edgar, "AAPL", CIK, date(2025, 1, 31), NOW) == date(2025, 2, 1)
+    assert results_day(edgar, "AAPL", CIK, date(2025, 2, 1), NOW) is None
+
+
+def test_results_filed_in_the_evening_count_on_the_day_the_sec_gives_them() -> None:
+    edgar = _Edgar()
+    edgar.file("8-K", "0001-25-000001", "2025-05-06T21:45:00.000Z", items="2.02")  # 17:45 in New York, after the SEC's 17:30
+    edgar.rows[0]["filingDate"] = "2025-05-07"
+
+    assert results_day(edgar, "AAPL", CIK, date(2025, 5, 6), NOW) == date(2025, 5, 7)
 
 
 def test_the_earnings_release_is_the_latest_one_known_now() -> None:

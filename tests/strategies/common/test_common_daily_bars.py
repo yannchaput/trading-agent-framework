@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time
+from typing import Any, cast
 
 import pandas as pd
 import pytest
+from tests.fakes import FakeBroker, FakeClock, et
 
+from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BrokerError, YahooDataError
-from trading_agent_strategies.common.daily_bars import DataUnavailable, GateBars, YahooBars
+from trading_agent_strategies.common.daily_bars import DataUnavailable, GateBars, YahooBars, daily_bars
 
 TODAY = date(2026, 10, 6)
 
@@ -127,3 +131,16 @@ def test_a_frame_without_traded_columns_gives_none() -> None:
     (series,) = _yahoo(source, [], []).load(["AAA"], held=[]).values()
 
     assert series.traded_closes is None and series.traded_volumes is None
+
+
+def test_paper_and_live_read_the_yahoo_batch_and_a_backtest_its_own_prices(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load(mode: TradingMode, source: FakeSource) -> float:
+        strategy = Strategy(FakeBroker(FakeClock(et(2026, 10, 6, 12))), mode=mode)
+        monkeypatch.setattr(strategy, "get_historical_prices", lambda symbol, length, timestep: _bars(symbol, sessions=20))
+        return daily_bars(strategy, cast(Any, source), retry_delays=(), min_coverage=0.5).load(["AAA"], held=[])["AAA"].closes[-1]
+
+    for mode in (TradingMode.PAPER, TradingMode.LIVE):
+        assert load(mode, FakeSource([{"AAA": _bars("AAA")}])) == 400.0  # today's bar (401) is dropped
+    unused = FakeSource([])
+    assert load(TradingMode.BACKTESTING, unused) == 118.0
+    assert unused.calls == []

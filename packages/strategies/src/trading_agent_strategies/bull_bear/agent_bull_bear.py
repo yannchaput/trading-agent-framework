@@ -12,19 +12,16 @@ from __future__ import annotations
 import calendar
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from trading_agent_framework.agents import ToolBudget
 from trading_agent_framework.agents.tools import only
 from trading_agent_framework.agents.tools.text import text_tools
-from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
-from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.fundamentals.edgar_client import default_client
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError
 from trading_agent_strategies.bull_bear.fundamentals import SecFundamentals
 from trading_agent_strategies.bull_bear.graph import BullBearReview
@@ -33,17 +30,16 @@ from trading_agent_strategies.bull_bear.parameters import BullBearParams
 from trading_agent_strategies.bull_bear.pinned_news import pin_search_news
 from trading_agent_strategies.bull_bear.prompts import BEAR_SYSTEM, BULL_SYSTEM, JUDGE_SYSTEM, researcher_system
 from trading_agent_strategies.bull_bear.state import StateStore
-from trading_agent_strategies.common.all_stocks.build import ensure_universe_history, universe_parameters
-from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
-from trading_agent_strategies.common.all_stocks.sec_records import past_records
-from trading_agent_strategies.common.daily_bars import DailyBars, GateBars, YahooBars
+from trading_agent_strategies.common.all_stocks.backtest import top_stocks_backtest
+from trading_agent_strategies.common.all_stocks.build import universe_parameters
+from trading_agent_strategies.common.daily_bars import daily_bars
 from trading_agent_strategies.common.news import require_news_provider
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.sector_provider import SectorProvider, Sectors
 from trading_agent_strategies.common.sessions import parse_rebalance_time
-from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
+from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe
 from trading_agent_strategies.cross_momentum.parameters import CONFIG
 
 if TYPE_CHECKING:
@@ -113,9 +109,6 @@ class BullBearStrategy(OrderLoggingStrategy):
             raise ConfigurationError("BullBearStrategy needs a universe in paper and live trading (run `uv run batch-universe`)")
         self.universe = [symbol for symbol in universe if symbol != self.settings.parking_symbol]  # SHV is parking, never a stock
         self._history: UniverseHistory | None = None  # set by `run_backtesting`; None (paper/live) keeps `universe` as built
-        # Paper/live read Yahoo's daily bars; a backtest reads the gate.
-        if bars_source is None and self.trading_mode is not TradingMode.BACKTESTING:
-            bars_source = YahooDailyBars()
         self._bars_source = bars_source
         self._sector_of = sector_of  # injected in tests; yfinance's sectors otherwise
         self._fundamentals_of = fundamentals_of  # injected in tests; the SEC otherwise
@@ -202,7 +195,7 @@ class BullBearStrategy(OrderLoggingStrategy):
             log=RunLog(self.run_file("reviews.jsonl"), what="review log"),
             rebalancer=Rebalancer(self, self.settings),
             universe_on=self._universe_on,
-            bars=self._daily_bars(),
+            bars=daily_bars(self, self._bars_source, retry_delays=self.settings.yahoo_retry_delays, min_coverage=self.settings.min_yahoo_coverage),
             sector_of=self._sector_of or self._sector_source(sec_client),
             fundamentals_of=self._fundamentals_of or SecFundamentals(sec_client, company_id=self.broker.company_id, company_name=self.broker.company_name if self.is_backtesting else None),
             momentum=CONFIG,
@@ -217,7 +210,7 @@ class BullBearStrategy(OrderLoggingStrategy):
         """The weekly review. A backtest aborts when too many reviews in a row were abandoned (a dead LLM or data source)."""
         if self.review is None:
             raise FatalStrategyError("BullBearStrategy.on_trading_iteration ran before initialize() built the review")
-        today = self._market_date()
+        today = market_day(self.clock.now())
         rebalance_day = calendar.day_name[self.settings.rebalance_weekday]
         self.log_info(f"Today is a {today.strftime('%A')} and the rebalance day is {rebalance_day}")
         if today.weekday() != self.settings.rebalance_weekday:
@@ -229,9 +222,6 @@ class BullBearStrategy(OrderLoggingStrategy):
         outcome = self.review.run()
         if not outcome.completed and self.is_backtesting and outcome.abandoned_streak >= self.settings.max_consecutive_abandoned:
             raise FatalStrategyError(f"{outcome.abandoned_streak} reviews abandoned in a row, aborting the backtest (see the log for the stage and the error)")
-
-    def _market_date(self) -> date:
-        return self.clock.now().astimezone(MARKET_TZ).date()
 
     def _universe_on(self, day: date) -> list[str]:
         """The stocks a review on `day` ranks: the history's list for its month in a backtest, `universe` otherwise.
@@ -257,21 +247,6 @@ class BullBearStrategy(OrderLoggingStrategy):
 
         return sector
 
-    def _warn(self, message: str) -> None:
-        self.log_warning(message)
-
-    def _daily_bars(self) -> DailyBars:
-        if self._bars_source is None:
-            return GateBars(lambda symbol, length: self.get_historical_prices(symbol, length, "day"), today=self._market_date, warn=self._warn)
-        return YahooBars(
-            self._bars_source,
-            today=self._market_date,
-            sleep=self.sleep,
-            warn=self._warn,
-            retry_delays=self.settings.yahoo_retry_delays,
-            min_coverage=self.settings.min_yahoo_coverage,
-        )
-
     # --- backtesting ------------------------------------------------------------------------------------
 
     def run_backtesting(self, **overrides: Any) -> BacktestResult:
@@ -281,18 +256,8 @@ class BullBearStrategy(OrderLoggingStrategy):
         ensured over the window first, so a failure (`UniverseHistoryError`) stops the run before it starts.
         """
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
-        built = ensure_universe_history(market_day(start), market_day(end))
-        self._history = built.history
-        # Recorded in settings.json (the runner writes `dict(strategy.parameters)`)
-        self.parameters["universe"] = universe_parameters(built)
         benchmark = overrides.get("benchmark", self.parameters["benchmark_symbol"])
-        records = past_records(default_client(self.project_root), market_day(start), market_day(end), built)
-        stocks = window_symbols(built.history, start, end, exclude={self.settings.parking_symbol})
-        symbols = list(dict.fromkeys([*stocks, self.settings.parking_symbol, benchmark]))
-        defaults: dict[str, Any] = dict(
-            data_source=partial(AllStocksBacktestData, stocks=built, records=records),  # prices from the universe's cache, not downloaded
-            preload_assets=[Asset(symbol=symbol) for symbol in symbols],
-            timestep="day",
-            agent_telemetry=True,
-        )
+        stocks, defaults = top_stocks_backtest(default_client(self.project_root), start, end, parking=self.settings.parking_symbol, benchmark=benchmark)
+        self._history = stocks.history
+        self.parameters["universe"] = universe_parameters(stocks)  # recorded in settings.json
         return super().run_backtesting(**{**defaults, **overrides})

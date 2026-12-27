@@ -1,76 +1,20 @@
-# packages/strategies/src/trading_agent_strategies/earnings_drift/events.py
-"""Earnings events from SEC submissions, and the session each one moves the stock in (spec §3.1). Pure.
+"""The session each earnings release moves the stock in (spec §3.1). Pure.
 
-An event is an 8-K carrying item 2.02 ("Results of Operations"), timed by its `acceptanceDateTime`. Its reaction
-session is the first session whose close is strictly after that time. Sessions are given as trading dates (the
-benchmark's daily bars) and every close is taken as 16:00 ET: early closes are a known limit (spec §11).
+A release (`fundamentals.sec.EarningsEvent`) is timed by when the SEC accepted it. Its reaction session is the first
+session whose close is strictly after that time. Sessions are given as trading dates (the benchmark's daily bars) and
+every close is taken as 16:00 ET: early closes are a known limit (spec §11).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
 from datetime import date, datetime, time
-from typing import Any
 
-from trading_agent_framework.fundamentals.sec import parse_dt
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_framework.utils.clock import MARKET_TZ
 
-EARNINGS_ITEM = "2.02"
 SESSION_OPEN = time(9, 30)
 SESSION_CLOSE = time(16, 0)
-
-
-@dataclass(frozen=True, slots=True)
-class EarningsEvent:
-    """An earnings release found in the SEC submissions.
-
-    Attributes:
-        symbol: Ticker.
-        accepted_at: When the SEC accepted the filing (timezone-aware).
-        accession_number: SEC accession number.
-        primary_document: Name of the filing's primary document.
-    """
-
-    symbol: str
-    accepted_at: datetime  # aware
-    accession_number: str
-    primary_document: str
-
-
-def _columns(payload: Mapping[str, Any]) -> Mapping[str, Sequence[Any]]:
-    """The columnar filing table: `filings.recent` of a submissions payload, or the top level of an older page."""
-    filings = payload.get("filings")
-    if isinstance(filings, Mapping):
-        recent = filings.get("recent")
-        return recent if isinstance(recent, Mapping) else {}
-    return payload
-
-
-def _at(columns: Mapping[str, Sequence[Any]], key: str, index: int) -> Any:
-    values = columns.get(key) or []
-    return values[index] if index < len(values) else None
-
-
-def earnings_events(symbol: str, payloads: Iterable[Mapping[str, Any]]) -> list[EarningsEvent]:
-    """Every 8-K carrying item 2.02 across `payloads`, oldest first, one per accession number."""
-    seen: set[str] = set()
-    events: list[EarningsEvent] = []
-    for payload in payloads:
-        columns = _columns(payload)
-        for index, form in enumerate(columns.get("form") or []):
-            if str(form).upper() != "8-K":
-                continue
-            items = [part.strip() for part in str(_at(columns, "items", index) or "").split(",")]
-            if EARNINGS_ITEM not in items:
-                continue
-            accepted = parse_dt(_at(columns, "acceptanceDateTime", index))
-            accession = str(_at(columns, "accessionNumber", index) or "")
-            if accepted is None or accepted.tzinfo is None or not accession or accession in seen:
-                continue
-            seen.add(accession)
-            events.append(EarningsEvent(symbol.upper(), accepted, accession, str(_at(columns, "primaryDocument", index) or "")))
-    return sorted(events, key=lambda event: event.accepted_at)
 
 
 def session_close(day: date) -> datetime:

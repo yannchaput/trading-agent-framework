@@ -7,19 +7,18 @@ The nodes share one `PodsState`. `SectorPodsReview` holds the code nodes as meth
 import operator
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, replace
-from datetime import date
 from functools import partial
 from typing import Annotated, Any, TypedDict
 
 from trading_agent_framework.agents.graph import AgentNode, merge_dicts
 from trading_agent_framework.core import Strategy
 from trading_agent_framework.core.regime import REGIME_LABELS
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestError, BrokerError
 from trading_agent_strategies.common.daily_bars import DailyBars, DataUnavailable
 from trading_agent_strategies.common.portfolio import TargetPortfolio, target_portfolio
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.sector_pods.facts import etf_facts, outcome, stress_view, week_return_pct
 from trading_agent_strategies.sector_pods.handoff import UNAVAILABLE, check_weights, fill_book, unresearched
 from trading_agent_strategies.sector_pods.params import SectorPodsParams
@@ -48,11 +47,6 @@ class PodsState(TypedDict, total=False):
     errors: Annotated[list[dict[str, str]], operator.add]
     orders: list[dict[str, Any]]
     abandoned: str | None  # why the week was abandoned; None when completed
-
-
-def market_date(strategy: Strategy) -> date:
-    """The session date: the strategy clock's now in market time (never the wall clock)."""
-    return strategy.clock.now().astimezone(MARKET_TZ).date()
 
 
 def _real(view: Any) -> Any:
@@ -179,7 +173,7 @@ class SectorPodsReview:
         strategy = self._strategy
         holdings = self._rebalancer.current_weights()
         base: dict[str, Any] = {
-            "date": market_date(strategy).isoformat(),
+            "date": market_day(strategy.clock.now()).isoformat(),
             "regime": "unknown" if strategy.regime is None else REGIME_LABELS[strategy.regime],
             "stress": stress_view(strategy.regime_reading, strategy.market_fall),
             "holdings": holdings,

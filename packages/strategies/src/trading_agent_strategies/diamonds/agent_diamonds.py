@@ -193,7 +193,7 @@ class DiamondsStrategy(OrderLoggingStrategy):
         if holding.milestone == _UNKNOWN_MILESTONE:
             return True  # there are no results to wait for
         try:
-            results = results_day(self._edgar, self._cik_of(holding.symbol), holding.set_on, self.clock.now())
+            results = results_day(self._edgar, holding.symbol, self._cik_of(holding.symbol), holding.set_on, self.clock.now())
         except FundamentalsNotFoundError:
             results = None  # a company the SEC does not know publishes nothing there
         except FundamentalsError as exc:

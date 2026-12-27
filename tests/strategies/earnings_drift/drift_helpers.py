@@ -15,10 +15,10 @@ from tests.fakes import FakeClock, FrameDataSource, et, weekday_sessions
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.earnings_drift.book import DriftState
 from trading_agent_strategies.earnings_drift.desk import Desk
-from trading_agent_strategies.earnings_drift.events import EarningsEvent
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.earnings_drift.reaction import ReactionFeatures
 from trading_agent_strategies.earnings_drift.screening import Candidate
@@ -50,7 +50,7 @@ def make_candidate(symbol: str = "AAA", *, day: date = DEFAULT_DAY, accepted_at:
     accepted = accepted_at or et(day.year, day.month, day.day, 7, 0)
     headline = f"{symbol} Q3 EPS $1.52 Beats $1.20 Estimate, Sales $1.1B Beat $1B Estimate"
     return Candidate(
-        event=EarningsEvent(symbol, accepted, f"0000000000-26-{symbol}", f"{symbol.lower()}-8k.htm"),
+        event=EarningsEvent(symbol, accepted, f"0000000000-26-{symbol}", accepted.date().isoformat()),
         reaction_day=day,
         surprise=PickedSurprise(surprise or Surprise(Decimal("1.52"), Decimal("1.20"), Decimal("1100000000"), Decimal("1000000000")), headline, accepted),
         reaction=make_features(**feature_overrides),

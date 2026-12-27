@@ -225,6 +225,15 @@ def test_unusable_bars_or_no_scored_stock_abandon_the_review(tmp_path: Path) -> 
     assert not h.review.run().completed and h.orders() == []
 
 
+def test_a_completed_review_is_not_due_again_that_day(tmp_path: Path) -> None:
+    h = _harness(tmp_path, {"S0": BEST})
+    assert not h.review.completed_today()
+
+    h.review.run()
+
+    assert h.review.completed_today()
+
+
 def test_a_broker_failure_while_trading_leaves_the_day_open(tmp_path: Path, monkeypatch: Any) -> None:
     h = _harness(tmp_path, {"S0": BEST})
 

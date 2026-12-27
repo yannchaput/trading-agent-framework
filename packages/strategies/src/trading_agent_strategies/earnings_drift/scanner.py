@@ -16,11 +16,12 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.fundamentals.sec import EarningsEvent
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestError, BrokerError
 from trading_agent_strategies.common.sessions import bar_dates
 from trading_agent_strategies.earnings_drift.event_source import EventProvider
-from trading_agent_strategies.earnings_drift.events import EarningsEvent, events_reacting_on, news_window
+from trading_agent_strategies.earnings_drift.events import events_reacting_on, news_window
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.earnings_drift.reaction import reaction_features
 from trading_agent_strategies.earnings_drift.screening import Candidate, gate

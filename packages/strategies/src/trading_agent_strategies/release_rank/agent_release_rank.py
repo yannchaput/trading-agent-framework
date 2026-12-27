@@ -9,26 +9,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, timedelta
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource, YahooDailyBars
+from trading_agent_framework.backtesting.data.yahoo_daily_bars import BarsSource
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
-from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.fundamentals.edgar_client import default_client
-from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError
-from trading_agent_strategies.common.all_stocks.build import ensure_universe_history, universe_parameters
-from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
-from trading_agent_strategies.common.all_stocks.sec_records import past_records
-from trading_agent_strategies.common.daily_bars import DailyBars, GateBars, YahooBars
+from trading_agent_strategies.common.all_stocks.backtest import top_stocks_backtest
+from trading_agent_strategies.common.all_stocks.build import universe_parameters
+from trading_agent_strategies.common.daily_bars import daily_bars
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.rebalancer import Rebalancer
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.sessions import parse_rebalance_time
-from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe, window_symbols
+from trading_agent_strategies.common.universe_history import UniverseHistory, market_day, month_universe
 from trading_agent_strategies.cross_momentum.parameters import CONFIG
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 from trading_agent_strategies.release_rank.prompts import PROMPT_VERSION
@@ -107,7 +103,7 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
         """Run the weekly review on its day. A backtest stops when too many in a row were abandoned (a dead server)."""
         if self.review is None:
             raise FatalStrategyError("ReleaseRankStrategy.on_trading_iteration ran before initialize() built the review")
-        if self._today().weekday() != self.settings.rebalance_weekday or self.review.completed_today():
+        if market_day(self.clock.now()).weekday() != self.settings.rebalance_weekday or self.review.completed_today():
             return
         outcome = self.review.run()
         if self.is_backtesting and outcome.abandoned_streak >= self.settings.max_consecutive_abandoned:
@@ -116,18 +112,10 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
     def run_backtesting(self, **overrides: Any) -> BacktestResult:
         """Backtest on the stocks as they were listed each month, delisted ones included, and their cached daily bars."""
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
-        stocks = ensure_universe_history(market_day(start), market_day(end))
+        benchmark = overrides.get("benchmark", self.parameters["benchmark_symbol"])
+        stocks, defaults = top_stocks_backtest(default_client(self.project_root), start, end, parking=self.settings.parking_symbol, benchmark=benchmark)
         self._history = stocks.history
-        self.parameters["universe"] = universe_parameters(stocks)
-        records = past_records(default_client(self.project_root), market_day(start), market_day(end), stocks)
-        parking, benchmark = self.settings.parking_symbol, overrides.get("benchmark", self.parameters["benchmark_symbol"])
-        symbols = [*window_symbols(stocks.history, start, end, exclude={parking}), parking, benchmark]
-        defaults: dict[str, Any] = {
-            "data_source": partial(AllStocksBacktestData, stocks=stocks, records=records),
-            "preload_assets": [Asset(symbol=symbol) for symbol in dict.fromkeys(symbols)],
-            "timestep": "day",
-            "agent_telemetry": True,
-        }
+        self.parameters["universe"] = universe_parameters(stocks)  # recorded in settings.json
         return super().run_backtesting(**{**defaults, **overrides})
 
     # --- the parts of the review -----------------------------------------------------------------
@@ -142,33 +130,14 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
             log=RunLog(self.run_file("reviews.jsonl"), what="review log"),
             rebalancer=Rebalancer(self, params),
             universe_on=self._universe_on,
-            bars=self._daily_bars(),
+            bars=daily_bars(self, self._bars_source, retry_delays=self.settings.yahoo_retry_delays, min_coverage=self.settings.min_yahoo_coverage),
             momentum=CONFIG,
             release_of=releases.newest,
             score=ReleaseGraph(self.agents, params).score,
         )
-
-    def _today(self) -> date:
-        return self.clock.now().astimezone(MARKET_TZ).date()
 
     def _universe_on(self, day: date) -> list[str]:
         """The stocks to rank on `day`: the list of its month in a backtest, `universe` otherwise."""
         if self._history is None:
             return self.universe
         return month_universe(self._history, day, exclude={self.settings.parking_symbol})
-
-    def _daily_bars(self) -> DailyBars:
-        """The backtest's own bars, or one Yahoo batch per review in paper and live."""
-        if self.is_backtesting:
-            return GateBars(lambda symbol, length: self.get_historical_prices(symbol, length, "day"), today=self._today, warn=self._warn)
-        return YahooBars(
-            self._bars_source or YahooDailyBars(),
-            today=self._today,
-            sleep=self.sleep,
-            warn=self._warn,
-            retry_delays=self.settings.yahoo_retry_delays,
-            min_coverage=self.settings.min_yahoo_coverage,
-        )
-
-    def _warn(self, message: str) -> None:
-        self.log_warning(message)

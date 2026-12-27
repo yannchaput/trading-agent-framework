@@ -13,10 +13,11 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
 from trading_agent_framework.utils.errors import ConfigurationError, FatalStrategyError
+from trading_agent_strategies.common.all_stocks import backtest as all_stocks_backtest
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.pipeline import RunOutcome
 from trading_agent_strategies.common.universe_history import UniverseHistory
-from trading_agent_strategies.release_rank import ReleaseRankStrategy, agent_release_rank
+from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.release_rank.parameters import ReleaseRankParams
 
 TUESDAY, MONDAY = et(2026, 10, 6, 12), et(2026, 10, 5, 12)
@@ -111,8 +112,8 @@ def test_three_abandoned_reviews_in_a_row_stop_a_backtest_but_never_live(tmp_pat
 def test_a_backtest_trades_the_stocks_of_the_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     built = AllStocks(HISTORY, [], tmp_path, {"live": 2, "dead": 1})
     runs: list[dict[str, Any]] = []
-    monkeypatch.setattr(agent_release_rank, "ensure_universe_history", lambda start, end: built)
-    monkeypatch.setattr(agent_release_rank, "past_records", lambda *args: None)
+    monkeypatch.setattr(all_stocks_backtest, "ensure_universe_history", lambda start, end: built)
+    monkeypatch.setattr(all_stocks_backtest, "past_records", lambda *args: None)
     monkeypatch.setattr(Strategy, "run_backtesting", lambda self, **kwargs: runs.append(kwargs))
     strategy, _ = _strategy(tmp_path, TradingMode.BACKTESTING)
 

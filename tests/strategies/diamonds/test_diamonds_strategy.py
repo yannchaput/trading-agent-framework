@@ -93,7 +93,8 @@ class _Edgar:
         if self.results is None:
             raise FundamentalsError("the SEC is down")
         days = [day.isoformat() for day in self.results]
-        return {"filings": {"recent": {"form": ["8-K"] * len(days), "items": ["2.02"] * len(days), "filingDate": days, "accessionNumber": days}}}
+        accepted = [f"{day}T12:00:00.000Z" for day in days]
+        return {"filings": {"recent": {"form": ["8-K"] * len(days), "items": ["2.02"] * len(days), "filingDate": days, "acceptanceDateTime": accepted, "accessionNumber": days}}}
 
     def get_daily_index(self, day: date) -> str:
         raise FundamentalsNotFoundError(f"no index for {day}")
