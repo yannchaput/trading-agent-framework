@@ -31,7 +31,7 @@
 [x] ~~Replace every instance variable `self.` with `self.vars` to avoid namespace collisions~~
 
 ## Evolutions
-[ ] Next agentic strategy 'release_rank' (cf the pdf in the studies)
+[x] Next agentic strategy 'release_rank' (cf the pdf in the studies)
 [ ] [fast_decision_topstepx](https://lumibot.lumiwealth.com/agents_example_fast_decision_topstepx_futures_bot.html)
 [ ] Pick undone strategies from lumibot
 
@@ -137,7 +137,7 @@ sudo ufw status numbered
 [ ] Dataset intelligence, math and review coding
 [ ] Dataset Vision
 [ ] Test Muse Glimpse 1.5
-[ ] Qwen 4 A3 35B + upgrade hyperqwen
+[x] Qwen 4 A3 35B + upgrade hyperqwen
 [ ] Gemma 4 26B A4B MoE local second model on llama.cpp
 [x] Deepseek v4.1 Flash with [Unsloth](https://unsloth.ai/docs/models/deepseek-v4.1-flash#usage-guide)
 * ~~Run Qwen 3.8 on both servers and compare~~
