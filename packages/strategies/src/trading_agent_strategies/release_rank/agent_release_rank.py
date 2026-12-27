@@ -1,8 +1,8 @@
-"""ReleaseRankStrategy: hold the 10 strongest momentum stocks whose latest earnings release reads best.
+"""ReleaseRankStrategy: hold the 10 stocks with the best earnings releases among the 30 with the strongest momentum.
 
 Once a week, on Tuesday at 12:00 ET, code ranks the universe by cross_momentum's score, five agents label the earnings
 releases of the 30 strongest stocks, and code holds the 10 best scores with equal weights. No agent places an order.
-See docs/superpowers/specs/2026-12-26-release-rank-replay-design.md.
+The rules and their reasons are in this directory's CLAUDE.md.
 """
 
 from __future__ import annotations

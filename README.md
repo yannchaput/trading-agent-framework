@@ -479,9 +479,11 @@ One review runs each week:
 2. **Reader.** Turns the release into dated facts, without an opinion.
 3. **Three raters, in parallel.** Each gives one label from the facts, poor to excellent: demand and guidance, cash and financing, competitive edge.
 4. **Skeptic.** Reads the release against the labels. It can only lower one, with a quote that code finds in the release.
-5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties; a holding is sold when it leaves the shortlist, or when a waiting stock scores at least 2 points more. The rest is parked in SHV.
+5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties, and the rest is parked in SHV. A holding is sold when it leaves the shortlist, when its last release is over 120 days old, or when the book is full and a waiting stock scores at least 2 points more (`min_score_gain`).
 
-**Running it.** `uv run agent release_rank backtesting` covers two years by default. The state file (`data/release_rank_state_<mode>.json`) keeps the labels of the current shortlist, so a release is not rated again every week or after a restart. A backtest starts with an empty state and rates every release itself (about 650 for two years, close to 3 hours on a local GPU): two runs on the same window can pick different stocks. Run one backtest at a time, they share that file. Each run writes `reviews.jsonl` (one line per weekly review, with the agents' facts, labels and reasons) next to its report.
+When the SEC or the model server fails on a release, a stock already held keeps its place and any other is left out; the release is tried again the next week. After more than 2 failures the review is abandoned without an order, and 3 abandoned reviews in a row stop a backtest.
+
+**Running it.** `uv run agent release_rank backtesting` covers two years by default. The state file (`data/release_rank_state_<mode>.json`) keeps the labels of the current shortlist, so a release is not rated again every week or after a restart. A backtest starts with an empty state and rates every release itself (about 650 for two years, close to 3 hours on a local GPU). Two runs on the same window can therefore pick different stocks: compare several runs, not one. Run one backtest at a time, they share that file. An interrupted backtest starts again from its first day. Each run writes `reviews.jsonl` (one line per weekly review, with the agents' facts, labels and reasons) next to its report.
 
 ### 📈 `diamonds_in_the_rough` — A researcher and a trader looking for fallen US stocks that are turning around
 
