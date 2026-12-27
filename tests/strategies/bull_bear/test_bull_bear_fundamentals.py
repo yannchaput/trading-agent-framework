@@ -290,3 +290,13 @@ def test_the_cutoff_is_the_start_of_the_day_in_the_as_of_timezone():
     # 2026-03-04 02:00 UTC is still 2026-03-03 in New York: the review day there, so the 03-03 filing stays hidden
     f = SecFundamentals(_FakeClient(payload))("AAA", datetime(2026, 3, 4, 2, 0, tzinfo=UTC).astimezone(_NY))
     assert f["fundamentals_period_end"] == "2024-12-31"
+
+
+def test_a_margin_needs_revenue_and_operating_income_of_the_same_period():
+    income = {
+        "revenue": _flow(2_173e6, "2025-10-01", "2025-12-31", (1_401e6, "2024-10-01", "2024-12-31")),
+        "operating_income": _flow(1_934e6, "2025-01-01", "2025-12-31", (747e6, "2024-01-01", "2024-12-31")),
+    }
+    f = fundamentals_fields(income, {}, stale=False)
+    assert "operating_margin_pct" not in f and "operating_margin_prior_year_pct" not in f
+    assert f["revenue_growth_pct"] == 55.1

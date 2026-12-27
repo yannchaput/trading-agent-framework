@@ -131,3 +131,20 @@ def test_a_factory_broker_error_propagates() -> None:
 
     with pytest.raises(BrokerError, match="no news source available"):
         router.get_news(end=datetime(2026, 6, 1, tzinfo=UTC))
+
+
+class _CutFake(_Fake):
+    """A provider that reads at most the 31 days before `end`."""
+
+    def searched_from(self, start: datetime, end: datetime) -> datetime:
+        return max(start, end - 31 * _DAY)
+
+
+def test_only_the_part_before_the_cutoff_is_cut_short() -> None:
+    router, built = _router(_CutFake([]), _Fake([]))
+    long_ago, just_before = GDELT_CUTOFF - 90 * _DAY, GDELT_CUTOFF - timedelta(microseconds=1)
+
+    assert router.searched_from(long_ago, GDELT_CUTOFF - 5 * _DAY) == GDELT_CUTOFF - 36 * _DAY
+    assert router.searched_from(long_ago, GDELT_CUTOFF + 60 * _DAY) == just_before - 31 * _DAY
+    assert router.searched_from(GDELT_CUTOFF, GDELT_CUTOFF + 60 * _DAY) == GDELT_CUTOFF
+    assert built == []
