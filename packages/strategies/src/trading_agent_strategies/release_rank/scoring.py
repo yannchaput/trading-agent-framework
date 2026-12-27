@@ -47,22 +47,24 @@ def total(labels: Mapping[str, str]) -> int:
     return sum(LABELS.index(labels[rater]) + 1 for rater in RATERS)
 
 
-def pick(scores: Mapping[str, int], order: Sequence[str], held: Collection[str], size: int, keep: int) -> list[str]:
-    """The `size` stocks to hold: the holdings still ranked `keep` or better by score, then the best of the others.
+def pick(scores: Mapping[str, int], order: Sequence[str], held: Collection[str], size: int, min_gain: int) -> list[str]:
+    """The `size` best scores, where a holding gives its place only to a stock at least `min_gain` points better.
 
     `order` is the momentum order, best first: it breaks ties. A stock without a score is never picked.
     """
+
+    def strength(symbol: str) -> tuple[int, bool]:
+        is_held = symbol in held
+        return scores[symbol] + (min_gain - 1 if is_held else 0), is_held  # equal points: the holding wins
+
     scored = [symbol for symbol in order if symbol in scores]
-    ranked = sorted(scored, key=lambda symbol: -scores[symbol])  # a stable sort: ties stay in momentum order
-    staying = [symbol for symbol in ranked[:keep] if symbol in held]
-    others = [symbol for symbol in ranked if symbol not in staying]
-    return sorted((staying + others)[:size], key=ranked.index)  # best score first
+    return sorted(scored, key=strength, reverse=True)[:size]  # a stable sort: ties stay in momentum order
 
 
-def build_book(scores: Mapping[str, int], order: Sequence[str], held: Collection[str], unscored: Collection[str], size: int, keep: int) -> list[str]:
+def build_book(scores: Mapping[str, int], order: Sequence[str], held: Collection[str], unscored: Collection[str], size: int, min_gain: int) -> list[str]:
     """The stocks to hold after a review.
 
     A holding whose release could not be read or scored (`unscored`) keeps its place: an outage must not sell it.
     """
     on_hold = [symbol for symbol in order if symbol in held and symbol in unscored][:size]
-    return on_hold + pick(scores, order, held, size - len(on_hold), keep)
+    return on_hold + pick(scores, order, held, size - len(on_hold), min_gain)

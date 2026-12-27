@@ -479,7 +479,7 @@ One review runs each week:
 2. **Reader.** Turns the release into dated facts, without an opinion.
 3. **Three raters, in parallel.** Each gives one label from the facts, poor to excellent: demand and guidance, cash and financing, competitive edge.
 4. **Skeptic.** Reads the release against the labels. It can only lower one, with a quote that code finds in the release.
-5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties; a holding stays until its score ranks below 15 or it leaves the shortlist. The rest is parked in SHV.
+5. **Code trades.** The labels count 1 to 5 and are added. The 10 best scores are held at 9.8% each, momentum breaking ties; a holding is sold when it leaves the shortlist, or when a waiting stock scores at least 2 points more. The rest is parked in SHV.
 
 **Running it.** `uv run agent release_rank backtesting` covers two years by default. The state file (`data/release_rank_state_<mode>.json`) keeps the labels of the current shortlist, so a release is not rated again every week or after a restart. A backtest starts with an empty state and rates every release itself (about 650 for two years, close to 3 hours on a local GPU): two runs on the same window can pick different stocks. Run one backtest at a time, they share that file. Each run writes `reviews.jsonl` (one line per weekly review, with the agents' facts, labels and reasons) next to its report.
 

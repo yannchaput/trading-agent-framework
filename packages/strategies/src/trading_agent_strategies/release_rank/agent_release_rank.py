@@ -83,7 +83,7 @@ class ReleaseRankStrategy(OrderLoggingStrategy):
             **self.parameters,
             "shortlist_size": self.settings.shortlist_size,
             "book_size": self.settings.book_size,
-            "keep_rank": self.settings.keep_rank,
+            "min_score_gain": self.settings.min_score_gain,
             "stock_weight": self.settings.stock_weight,
             "prompt_version": PROMPT_VERSION,
         }

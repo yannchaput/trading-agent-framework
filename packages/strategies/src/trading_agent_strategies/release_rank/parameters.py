@@ -10,12 +10,12 @@ from trading_agent_strategies.common.sessions import parse_rebalance_time
 
 @dataclass(frozen=True, slots=True)
 class ReleaseRankParams:
-    """Settings of the release_rank strategy; the book rules are those of the replay.
+    """Settings of the release_rank strategy.
 
     Attributes:
         shortlist_size: The strongest momentum stocks whose releases are scored.
         book_size: Most stocks held.
-        keep_rank: A holding is sold once its score ranks below this.
+        min_score_gain: Points a stock must score above a holding to take its place; the agents differ by one point from run to run.
         stock_weight: Weight of every stock held; a book that is not full parks the rest.
         max_release_age_days: A stock whose newest release is older is left out.
         max_failed_releases: More releases that cannot be read or scored than this abandon the review: the server or the SEC is down.
@@ -36,7 +36,7 @@ class ReleaseRankParams:
 
     shortlist_size: int = 30
     book_size: int = 10
-    keep_rank: int = 15
+    min_score_gain: int = 2
     stock_weight: float = 0.098
     max_release_age_days: int = 120
     max_failed_releases: int = 2
@@ -63,7 +63,8 @@ class ReleaseRankParams:
         """
         parse_rebalance_time(self.rebalance_time)
         rules = {
-            "book_size <= keep_rank <= shortlist_size, all at least 1": 1 <= self.book_size <= self.keep_rank <= self.shortlist_size,
+            "1 <= book_size <= shortlist_size": 1 <= self.book_size <= self.shortlist_size,
+            "min_score_gain is at least 1": self.min_score_gain >= 1,
             f"cash_buffer is at least {BUY_BUFFER}": float(BUY_BUFFER) <= self.cash_buffer < 1,
             "a full book fits beside the cash buffer": self.book_size * self.stock_weight <= 1 - self.cash_buffer + 1e-9,
             "stock_weight is above rebalance_band (or no stock is ever bought)": self.stock_weight > self.rebalance_band > 0,

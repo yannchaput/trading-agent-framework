@@ -31,17 +31,21 @@ def test_the_skeptic_can_only_lower_a_label_and_only_with_a_real_quote() -> None
 
 
 def test_the_best_scores_are_picked_and_momentum_breaks_ties() -> None:
-    assert pick({"A": 9, "B": 12, "C": 9, "D": 5}, order=["A", "B", "C", "D"], held=(), size=3, keep=4) == ["B", "A", "C"]
+    assert pick({"A": 9, "B": 12, "C": 9, "D": 5}, order=["A", "B", "C", "D"], held=(), size=3, min_gain=2) == ["B", "A", "C"]
 
 
-def test_a_holding_stays_until_it_falls_below_the_keep_rank() -> None:
-    scores = {"A": 15, "B": 14, "C": 13, "D": 12}
+def test_a_holding_is_replaced_only_by_a_stock_at_least_two_points_better() -> None:
+    assert pick({"NEW": 12, "OLD": 11}, order=["NEW", "OLD"], held={"OLD"}, size=1, min_gain=2) == ["OLD"]
+    assert pick({"NEW": 13, "OLD": 11}, order=["OLD", "NEW"], held={"OLD"}, size=1, min_gain=2) == ["NEW"]
 
-    assert pick(scores, order=list("ABCD"), held={"C"}, size=2, keep=3) == ["A", "C"]
-    assert pick(scores, order=list("ABCD"), held={"D"}, size=2, keep=3) == ["A", "B"]
+
+def test_the_weakest_holding_leaves_first() -> None:
+    scores = {"NEW": 14, "A": 12, "B": 11, "C": 13}
+
+    assert set(pick(scores, order=["NEW", "A", "B", "C"], held={"A", "B", "C"}, size=3, min_gain=2)) == {"NEW", "A", "C"}
 
 
 def test_a_holding_whose_release_could_not_be_scored_keeps_its_place() -> None:
-    book = build_book({"A": 15, "B": 14, "C": 13}, order=["A", "B", "C", "X", "Y"], held={"X"}, unscored={"X", "Y"}, size=2, keep=3)
+    book = build_book({"A": 15, "B": 14, "C": 13}, order=["A", "B", "C", "X", "Y"], held={"X"}, unscored={"X", "Y"}, size=2, min_gain=2)
 
     assert book == ["X", "A"]  # X is held: an outage must not sell it; Y is not held: it is only left out

@@ -10,4 +10,5 @@
 - **Labels saved before a change of model or prompts stay** until the company's next release: delete the state file in paper/live to rate again.
 - **An outage must never sell a holding.** A holding whose release cannot be read or scored keeps its place; the failure is not saved, so the next review tries again. More than `max_failed_releases` failures abandon the review with no order. A stock with NO recent release is different: it is left out, and sold if held.
 - **The release text goes in the prompt**, not in the context, where JSON escaping would break the skeptic's exact quotes.
-- **The ranking is bull_bear's** (`common/momentum_ranking.py`), and the book rules are those of the replay (`docs/superpowers/specs/2026-12-26-release-rank-replay-design.md`): change either and the replay no longer describes the strategy.
+- **A holding is replaced only by a stock at least 2 points better** (`min_score_gain`), not once its rank slips: ratings of the same release differ by one point between runs, so a smaller gap is noise. This replaced the replay's "keep to rank 15", on its logic and not on its return.
+- **The ranking is bull_bear's** (`common/momentum_ranking.py`): a change there moves both strategies.

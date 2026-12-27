@@ -172,7 +172,7 @@ class ReleaseRankReview(ReviewPipeline[ReleaseRankState]):
     def _trade(self, state: ReviewState) -> dict[str, Any]:
         """Hold the best scores with equal weights, and park the rest."""
         params = self._params
-        book = build_book(state["scores"], state["shortlist"], state["held"], state["unscored"], params.book_size, params.keep_rank)
+        book = build_book(state["scores"], state["shortlist"], state["held"], state["unscored"], params.book_size, params.min_score_gain)
         target = target_portfolio(dict.fromkeys(book, params.stock_weight), cash_buffer=params.cash_buffer)
         self._strategy.log_info(f"book: {', '.join(f'{symbol} ({state["scores"].get(symbol, "not scored")})' for symbol in book)}")
         self._record.update(book=book, targets={**target.weights, params.parking_symbol: target.parking_weight})

@@ -29,7 +29,7 @@ from trading_agent_strategies.release_rank.review_graph import ReleaseRankReview
 from trading_agent_strategies.release_rank.store import StateStore
 
 UNIVERSE = [f"S{number}" for number in range(8)]  # S0 has the strongest momentum
-PARAMS = ReleaseRankParams(shortlist_size=6, book_size=2, keep_rank=3)
+PARAMS = ReleaseRankParams(shortlist_size=6, book_size=2)
 BEST, GOOD, POOR = "excellent", "good", "poor"
 
 

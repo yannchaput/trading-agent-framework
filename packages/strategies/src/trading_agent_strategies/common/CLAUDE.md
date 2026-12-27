@@ -22,7 +22,7 @@ Code is imported from `common/` directly; there are no re-export shims.
 
 - **`pipeline.py`**: `ReviewPipeline[S]` is the template for the Ackman, Congress and Insider pipelines and for release_rank, whose `_run` invokes a LangGraph graph (bull_bear is a graph without it). An abandonment (`StageAbandoned`, a `DATA_ERRORS` exception, or `BrokerError`/`BacktestError`; `ConfigurationError` propagates) bumps the streak, logs, saves `_on_abandoned`'s state and appends the abandoned record. The pending-trade steps are only for congress_trades and insider_trades.
 - **`trade_desk.py`**: `TradeDesk` is the only order code of congress_trades and insider_trades (a buy never beyond `spendable_cash()`). With no target, `place_order` refuses before reading the account, until `set_target` installs one without clearing orders placed.
-- **`momentum_ranking.py`** ranks for bull_bear and release_rank: a change moves both, and the release_rank replay then no longer describes that strategy.
+- **`momentum_ranking.py`** ranks for bull_bear and release_rank: a change moves both.
 - **`handoff.py`**: `covering` is used by bull_bear only, because the other strategies interleave per-item checks with key checks and `covering` would change which error the model sees first.
 - **State and run logs never raise on I/O**: `RunLog` (the one JSONL run log) and `JsonStateStore` (an unreadable file warns and reads empty).
 - **`news.py` `require_news_provider`** is the fail-fast check of sector_pods and bull_bear (callers turn `ConfigurationError` into `FatalStrategyError`). earnings_drift's scanner and `agents/tools/news.py` read the provider at run time and degrade instead.

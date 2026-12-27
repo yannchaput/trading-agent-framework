@@ -125,7 +125,7 @@ def test_a_backtest_trades_the_stocks_of_the_time(tmp_path: Path, monkeypatch: p
 
 @pytest.mark.parametrize(
     "wrong",
-    [{"book_size": 20}, {"keep_rank": 40}, {"stock_weight": 0.2}, {"rebalance_band": 0.1}, {"cash_buffer": 0.0}, {"rebalance_weekday": 6}],
+    [{"book_size": 20}, {"book_size": 40, "stock_weight": 0.02}, {"min_score_gain": 0}, {"stock_weight": 0.2}, {"rebalance_band": 0.1}, {"cash_buffer": 0.0}, {"rebalance_weekday": 6}],
 )
 def test_contradictory_settings_are_refused(wrong: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="ReleaseRankParams"):
