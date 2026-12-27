@@ -43,3 +43,12 @@ class NewsProvider(Protocol):
             One dict per article.
         """
         ...
+
+
+def searched_from(provider: NewsProvider, start: datetime, end: datetime) -> datetime:
+    """The earliest time `provider` really searches when asked for `[start, end]`.
+
+    A source that cuts a wide window (GDELT) says so in an optional `searched_from(start, end)`; any other reads from `start`.
+    """
+    cut = getattr(provider, "searched_from", None)
+    return cut(start, end) if cut else start

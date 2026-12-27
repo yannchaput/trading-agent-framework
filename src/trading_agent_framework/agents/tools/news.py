@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from trading_agent_framework.brokers.news import searched_from
 from trading_agent_framework.memory.tools import RunMemo, current_run_id
 from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_framework.utils.log import ColorLogger
@@ -90,8 +91,12 @@ def news_tools(strategy: "Strategy") -> list[Callable[..., dict[str, Any]]]:  # 
             return _failed(exc)
         # Two blocks: what the model must do (instructions), then what it may use (facts, without the source's marker).
         facts = {"count": len(articles), "articles": [{key: value for key, value in article.items() if key != "titles_only"} for article in articles]}
+        instructions: dict[str, str] = {}
+        searched = searched_from(provider, start_dt, end_dt)
+        if searched > start_dt:
+            instructions["period"] = f"Only {searched:%Y-%m-%d} to {end_dt:%Y-%m-%d} was searched: this answer says nothing about earlier dates."
         if articles and all(article.get("titles_only") for article in articles):
-            return {"instructions": {"source": TITLES_ONLY_NOTE}, "facts": facts}
-        return {"facts": facts}
+            instructions["source"] = TITLES_ONLY_NOTE
+        return {"instructions": instructions, "facts": facts} if instructions else {"facts": facts}
 
     return [search_news]

@@ -103,6 +103,8 @@ def fundamentals_fields(income: Mapping[str, Mapping[str, Any]], balance: Mappin
 
     revenue, revenue_before = _number((revenue_row or {}).get("value")), _prior_value(revenue_row)
     operating, operating_before = _number((operating_row or {}).get("value")), _prior_value(operating_row)
+    if any((operating_row or {}).get(key) != (revenue_row or {}).get(key) for key in ("start", "end")):
+        operating = operating_before = None  # a year's operating income over a quarter's revenue is no margin
     cash, cash_before = _number((cash_row or {}).get("value")), _prior_value(cash_row)
     debt, debt_before = _number((debt_row or {}).get("value")), _prior_value(debt_row)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from langchain_core.messages import AIMessage, ToolCall
@@ -308,6 +308,31 @@ def test_a_mixed_answer_gets_no_titles_only_instruction() -> None:
 
 def test_an_empty_answer_has_facts_only() -> None:
     assert _tool(_provider_strategy(_ArticlesProvider([])))(symbols="VKTX") == {"facts": {"count": 0, "articles": []}}
+
+
+class _CutProvider(_ArticlesProvider):
+    """A source that reads at most the 31 days before `end`."""
+
+    def searched_from(self, start: datetime, end: datetime) -> datetime:
+        return max(start, end - timedelta(days=31))
+
+
+def test_a_cut_window_is_told_to_the_model_even_without_articles() -> None:
+    result = _tool(_provider_strategy(_CutProvider([])))(symbols="VKTX", start="2026-01-01", end="2026-08-31")
+
+    assert result["instructions"]["period"] == "Only 2026-07-31 to 2026-08-31 was searched: this answer says nothing about earlier dates."
+    assert list(result) == ["instructions", "facts"]
+
+
+def test_a_cut_window_and_titles_only_are_both_told() -> None:
+    result = _tool(_provider_strategy(_CutProvider([_marked("a")])))(symbols="VKTX", start="2026-01-01")
+
+    assert set(result["instructions"]) == {"period", "source"}
+
+
+def test_a_window_read_whole_gets_no_period_instruction() -> None:
+    assert "instructions" not in _tool(_provider_strategy(_CutProvider([])))(symbols="VKTX", start="2026-09-01")
+    assert "instructions" not in _tool(_provider_strategy(_CutProvider([])))(symbols="VKTX")
 
 
 def test_errors_stay_flat() -> None:

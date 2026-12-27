@@ -19,13 +19,16 @@ from urllib.parse import urlparse
 import pandas as pd
 import pyarrow.parquet as pq
 
-from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.brokers.news import NewsProvider, searched_from
 from trading_agent_framework.utils.errors import BrokerError
 
 GDELT_CUTOFF = datetime(2026, 4, 29, tzinfo=UTC)  # Alpaca's news archive starts here (its older Benzinga history is gone)
 DEFAULT_ROOT = Path("cache/gdelt/gkg_stockmarket")
 DEFAULT_NAMES = Path("cache/sec/company_tickers.json")
-MAX_WINDOW_DAYS = 31  # a window reads one file per day: this keeps one search under a second and inside the 64-day cache
+MAX_WINDOW_DAYS = 31  # a window reads one file per day: this keeps one search under a second
+# Days kept in memory (about 2 MB each). The researchers of one review look months back, each stock over the same days: with
+# fewer than they use, every stock reads the same files again.
+_DAYS_IN_MEMORY = 400
 _STAMP_FORMAT = "%Y%m%d%H%M%S"
 _ID_TOKEN = re.compile(r"\d{5,}")  # article ids and dates inside a URL slug
 _FILE_EXTENSION = re.compile(r"\.(html?|php|aspx?)$", re.I)
@@ -104,7 +107,7 @@ def _load_names(path: Path) -> dict[str, str]:
     return {ticker: name for ticker, name in names.items() if name}
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=_DAYS_IN_MEMORY)
 def _day_frame(root: Path, day: date) -> pd.DataFrame:
     """One cached UTC day: columns `stamp, domain, url, title`, titles filled from URLs, rows without a title dropped.
 
@@ -148,6 +151,10 @@ class GdeltNewsProvider:
             patterns[ticker] = re.compile("|".join(parts))
         return patterns
 
+    def searched_from(self, start: datetime, end: datetime) -> datetime:
+        """`start`, or the `MAX_WINDOW_DAYS` days before `end` when it is earlier than that."""
+        return max(start, end - timedelta(days=MAX_WINDOW_DAYS))
+
     def get_news(
         self,
         symbols: Sequence[str] = (),
@@ -181,7 +188,7 @@ class GdeltNewsProvider:
         start_utc = start.astimezone(UTC) if start else end_utc.replace(hour=0, minute=0, second=0, microsecond=0)
         # shortcut: a wider window is cut to the last MAX_WINDOW_DAYS, so `sort="asc"` gives the oldest of those, not
         # the oldest overall; upgrade (read newest days first, stop at `limit`) if a strategy needs older news.
-        start_utc = max(start_utc, end_utc - timedelta(days=MAX_WINDOW_DAYS))
+        start_utc = self.searched_from(start_utc, end_utc)
         days = [start_utc.date() + timedelta(days=i) for i in range((end_utc.date() - start_utc.date()).days + 1)]
         frames = [_day_frame(self._root, day) for day in days]
         articles = pd.concat(frames, ignore_index=True).sort_values("stamp", kind="mergesort")
@@ -234,6 +241,12 @@ class CutoffNewsProvider:
         if self._after is None:
             self._after = self._make_after()
         return self._after
+
+    def searched_from(self, start: datetime, end: datetime) -> datetime:
+        """The earliest time searched for `[start, end]`: only the part before the cutoff can be cut short."""
+        if start >= self._cutoff:
+            return start
+        return searched_from(self._before, start, min(end, self._cutoff - timedelta(microseconds=1)))
 
     def get_news(
         self,
