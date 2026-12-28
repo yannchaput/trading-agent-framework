@@ -13,7 +13,7 @@ CONFIG = {
     "min_trading_days": 250,
     # ── Rebalance schedule ─────────────────────
     "rebalance_frequency": "weekly",
-    # As per research, Tuesday (1) is the best day to rebalance the portfolio
+    # No weekday is measurably better over 2017-2026: do not tune it, the gaps between days are noise
     "day_of_week": 1,  # 0=Monday, 4=Friday
     # Market time (ET, HH:MM, from 09:30 to before 15:59) of the daily iteration, so of the weekly rebalance: past the opening's wide spreads,
     # well before the close. The decision reads completed sessions only, so the hour changes execution, not signals.
@@ -42,7 +42,7 @@ CONFIG = {
     },
     "volatility_targeting": {
         "enabled": True,
-        "target_volatility": 0.20,
+        "target_volatility": 0.17,
         "min_exposure": 0.40,
         "max_exposure": 1.00,
     },
