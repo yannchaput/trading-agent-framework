@@ -24,8 +24,8 @@ CONFIG = {
     "w_3m": 0.20,
     "skip_days": 21,
     # ── Portfolio construction ──────────────────
-    "top_n": 20,
-    "sell_rank_threshold": 35,
+    "top_n": 15,
+    "sell_rank_threshold": 20,
     "max_position_pct": 0.10,
     "min_position_pct": 0.02,
     # ── Volatility sizing ───────────────────────
@@ -63,7 +63,7 @@ CONFIG = {
     # Fewer than min_stocks valid stocks leaves the leg neutral.
     "breadth_overlay": {
         "enabled": True,
-        "sma_window": 100,
+        "sma_window": 63,
         "min_stocks": 50,
         "thresholds": (0.50, 0.30),
         "exposures": (1.0, 0.7, 0.4),
