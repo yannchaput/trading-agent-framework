@@ -49,7 +49,7 @@ class ReleaseRankParams:
     thinking_token_budget: int | None = 28672
     max_output_tokens: int | None = 36864
     max_agent_steps: int = 60
-    rebalance_time: str = "12:00"
+    rebalance_time: str = "11:00"
     rebalance_weekday: int = 1
     yahoo_retry_delays: tuple[float, ...] = (60.0, 180.0)
     min_yahoo_coverage: float = 0.5
