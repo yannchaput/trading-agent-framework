@@ -25,7 +25,7 @@ FALLING = list(reversed(RISING))  # last close 1 < SMA 50.5
 def test_config_carries_the_agreed_breadth_settings():
     assert CONFIG["breadth_overlay"] == {
         "enabled": True,
-        "sma_window": 100,
+        "sma_window": 63,
         "min_stocks": 50,
         "thresholds": (0.50, 0.30),
         "exposures": (1.0, 0.7, 0.4),

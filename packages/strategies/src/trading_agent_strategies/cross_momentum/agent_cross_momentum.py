@@ -9,10 +9,10 @@ Implements:
   3. Daily: record portfolio equity for realized-vol tracking
   4. Weekly (Tuesday, at rebalance_time): filter, score, rank, select top N on completed sessions, weight by inverse vol
   5. Portfolio risk overlay (beta/vol/corr) — first exposure leg
-  6. Breadth overlay (share of scored stocks above their 100d SMA, stepped, with hysteresis) — second leg
+  6. Breadth overlay (share of scored stocks above their SMA, stepped, with hysteresis) — second leg
   7. Fast/slow volatility targeting (equity-curve-based) — third exposure leg
   8. Combined via min(risk_exposure, breadth_exposure, vol_exposure) — most conservative wins
-  9. Hysteresis: sell below rank 35, buy top 20; trim target positions above the ±20% band
+  9. Hysteresis: buy the top `top_n`, sell below `sell_rank_threshold`; trim target positions above the ±20% band
   10. Park the de-risked capital (everything but the cash reserve) in a sleeve: GLD and IEF each take half while
       above their 200-day SMA, SHV holds the rest
 """
