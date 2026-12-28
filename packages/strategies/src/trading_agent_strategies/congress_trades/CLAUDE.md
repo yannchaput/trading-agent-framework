@@ -2,7 +2,7 @@
 
 ## Architecture
 
-- A researcher -> portfolio manager -> trader pipeline over one member's Clerk disclosures (`CongressParams.politician`). `sleeptime="1D"` at 10:00, but `CongressPipeline` acts only on a new filing. The order desk is `common/trade_desk.py`'s `TradeDesk`. State: `data/congress_trades/congress_trades_state_<mode>.json`.
+- A researcher -> portfolio manager -> trader pipeline over one member's Clerk disclosures (`CongressParams.politician`). `sleeptime="1D"` at 10:00, but `CongressPipeline` acts only on a new filing.
 - `congress/` is pure except `clerk_client.py` (the only module importing `httpx` and `pypdf` for the Clerk; text cached forever, a year's index refetched by the caller's clock). `source.py`'s `CongressSource.known(as_of)` = the newest readable yearly report plus the PTRs filed after its period end, all filed strictly before `as_of`'s market date.
 
 ## Decisions
