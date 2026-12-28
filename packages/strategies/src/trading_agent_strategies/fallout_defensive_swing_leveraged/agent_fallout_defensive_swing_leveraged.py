@@ -115,7 +115,7 @@ class FalloutDefensiveSwingLeveragedStrategy(Strategy):
             current = sum(multiple * held.get(symbol, 0.0) for multiple, symbol in sleeve["funds"].items()) / weight
             trade = abs(reading.leverage - current) > self.parameters["leverage_band"]
             listed = ", ".join(f"{symbol} {share:.1%}" for symbol, share in funds.items()) if trade else "within the band, no trade"
-            self.log_info(f"[{name}] vol {reading.vol:.1%} -> L {reading.leverage:.2f}, held {current:.2f}: {listed}")
+            self.log_info(f"[{name}: {'+'.join(sleeve['funds'].values())}] vol {reading.vol:.1%} -> L {reading.leverage:.2f}, held {current:.2f}: {listed}")
             if trade:
                 weights.update(funds)
         # kept: the funds of the sleeves inside the band, and whatever else the account holds that is not this strategy's

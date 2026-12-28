@@ -130,6 +130,17 @@ def test_a_sleeve_within_the_band_of_its_leverage_is_not_traded(tmp_path: Path, 
     assert set(calls[0]["target"].weights) == {"QQQ", "QLD"}
 
 
+def test_the_leverage_line_names_both_funds_of_the_sleeve(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    broker, strategy, _ = _setup(tmp_path)
+    _book(broker, {"SSO": 0.46})  # SPY sleeve in its band, QQQ sleeve traded
+    caplog.set_level("INFO")
+
+    strategy.on_trading_iteration()
+
+    assert "[spy: SPY+SSO] vol " in caplog.text
+    assert "[qqq: QQQ+QLD] vol " in caplog.text
+
+
 def test_a_sleeve_outside_the_band_sells_even_a_small_leftover(tmp_path: Path) -> None:
     broker, strategy, _ = _setup(tmp_path, real_rebalancer=True)  # QQQ is wild: 0.5x
     _book(broker, {"SSO": 0.49, "QQQ": 0.245, "QLD": 0.049})  # SPY at target (no buy to fund), QQQ at 0.7x
