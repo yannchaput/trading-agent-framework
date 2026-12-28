@@ -20,7 +20,7 @@ Other CLIs (`batch-universe`, `bull-bear-scores`, `regime`): `uv run <name> --he
 Layered, broker-agnostic:
 
 - `entities/` -- pure data, no I/O, no broker knowledge.
-- `clock.py` -- `MarketClock` is the executor's only source of time and waiting (the seam the backtest clock plugs into).
+- `utils/clock.py` -- `MarketClock` is the executor's only source of time and waiting (the seam the backtest clock plugs into).
 - Nested `CLAUDE.md` files hold the detail of each area (`brokers/`, `backtesting/`, `core/`, `agents/`, `memory/`, `fundamentals/`, `dashboard/`). Their paths are relative to `src/trading_agent_framework/`.
 - The strategies are a separate optional uv workspace member, `packages/strategies/` (`trading_agent_strategies`). The core never imports it: `utils/strategy_factory.py` finds builders through the `trading_agent_framework.strategies` entry-point group. Entry points are written at install time, so re-run the `uv sync` above after editing them. Tests stay in the root `tests/` (shared `tests/fakes.py`).
 
