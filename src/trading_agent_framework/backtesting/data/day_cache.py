@@ -16,7 +16,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestDataError
 
 # One day of bars, indexed by bar CLOSE (tz-aware), with the same numeric columns for every asset.
-# An asset without a bar that day is absent from the result.
+# An asset without a bar that day is absent from the result, and stays recorded so: a failed download must raise instead.
 DayFetch = Callable[[date, Sequence[Asset]], dict[Asset, pd.DataFrame]]
 
 

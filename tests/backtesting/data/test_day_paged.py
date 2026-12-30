@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pytest
 from tests.backtesting.fakes import FakeBacktestDataSource
 
 from trading_agent_framework.backtesting.data.day_cache import DayCache
@@ -88,7 +89,7 @@ def test_old_days_leave_memory(tmp_path: Path) -> None:
 
 
 def test_bars_go_back_over_the_kept_days_only(tmp_path: Path) -> None:
-    one, fetch, _ = _source(tmp_path / "one")
+    one, fetch, _ = _source(tmp_path / "one", keep_days=1)
     bars = one.bars(AAA, _at(DAYS[2], "09:00"), 100, "minute")  # before the open: the previous session's bars
     assert bars is not None
     assert {t.date() for t in bars.df.index} == {DAYS[1]}
@@ -181,3 +182,49 @@ def test_an_asset_without_a_session_bar_is_absent(tmp_path: Path) -> None:
 
     assert source.day_bars(DAYS[0], [AAA, BBB], cutoff) == {}
     assert source.bars(AAA, cutoff, 1, "minute") is None
+
+
+@pytest.mark.parametrize("closes_in", [timedelta(hours=1), timedelta(minutes=-10)], ids=["still open", "closed 10 minutes ago"])
+def test_an_unfinished_session_is_served_but_not_written(tmp_path: Path, closes_in: timedelta) -> None:
+    close = datetime.now(ET) + closes_in
+    session = MarketSession(open=close - timedelta(hours=2), close=close)
+    inner = Inner()
+    inner.set_sessions([session])
+    bar = pd.DataFrame({"close": [1.0]}, index=pd.DatetimeIndex([session.open + timedelta(minutes=1)], name="timestamp"))
+    calls: list[date] = []
+
+    def fetch(day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
+        calls.append(day)
+        return {AAA: bar}
+
+    for _ in range(2):  # a new instance each time, as a second run
+        source = DayPagedData(inner, DayCache(tmp_path, fetch))
+        assert set(source.day_bars(session.open.date(), [AAA, BBB], session.close)) == {AAA}
+
+    assert len(calls) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_finished_session_is_written(tmp_path: Path) -> None:
+    source, _, _ = _source(tmp_path)
+    source.day_bars(DAYS[0], [AAA], _at(DAYS[0], "16:00"))
+
+    assert [p.name for p in tmp_path.iterdir()] == ["2026-01-05.parquet"]
+
+
+def test_by_default_a_holding_keeps_a_price_after_the_open(tmp_path: Path) -> None:
+    source, _, _ = _source(tmp_path)
+    for day in DAYS:
+        bars = source.bars(AAA, _at(day, "09:30") + timedelta(seconds=30), 1, "minute")
+        if day != DAYS[0]:
+            assert bars is not None
+            assert bars.df.index[-1] == _at(DAYS[DAYS.index(day) - 1], "16:00")
+    source.day_bars(DAYS[-1], [AAA], _at(DAYS[-1], "16:00"))
+
+    assert len(source._pages) == 2
+
+
+def test_with_one_kept_day_there_is_no_price_before_the_first_bar(tmp_path: Path) -> None:
+    source, _, _ = _source(tmp_path, keep_days=1)
+
+    assert source.bars(AAA, _at(DAYS[1], "09:30") + timedelta(seconds=30), 1, "minute") is None

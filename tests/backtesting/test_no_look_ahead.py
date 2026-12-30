@@ -258,5 +258,5 @@ def test_day_paged_minutes_pass_the_gate_without_look_ahead(tmp_path: Path) -> N
     bars = broker.get_bars([AAPL], 1000, "minute")[AAPL]
     assert bars is not None
     assert bars.df.index[-1] == now
-    assert len(bars.df) == 5
+    assert len(bars.df) == 390 + 5  # the previous session, then today's closed minutes
     assert broker.get_last_price(AAPL) == Decimal("4.0")

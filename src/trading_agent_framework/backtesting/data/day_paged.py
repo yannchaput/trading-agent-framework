@@ -15,21 +15,26 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 
+# Alpaca serves recent SIP data with a delay, so a session's last bars are complete only this long after its close.
+SIP_DELAY = timedelta(minutes=20)
+
 
 class DayPagedData(BacktestDataSource):
     """Minute bars from a `DayCache`, at most `keep_days` sessions in memory; everything else from the wrapped source.
 
-    A day is read whole and saved as complete, so it is meant for backtests over finished days: the cutoff only filters
-    what is returned. Only the bars of the regular session are kept.
+    A day is read whole, the cutoff only filtering what is returned, and written to disk once its session is finished.
+    Only the bars of the regular session are kept. A stock without a trade in the kept days has no price: `keep_days=1`
+    is only for a strategy that holds nothing overnight, whose holdings would have none until their first trade of the day.
     """
 
-    def __init__(self, inner: BacktestDataSource, days: DayCache, *, keep_days: int = 1, prepare: Callable[[pd.DataFrame, MarketSession], pd.DataFrame] | None = None) -> None:
+    def __init__(self, inner: BacktestDataSource, days: DayCache, *, keep_days: int = 2, prepare: Callable[[pd.DataFrame, MarketSession], pd.DataFrame] | None = None) -> None:
         """Wrap a source.
 
         Args:
             inner: Source of the sessions, of the other timesteps and of the company data.
             days: Cache of one day of minute bars.
-            keep_days: Number of sessions held in memory, at least 1; also how far back `bars()` looks.
+            keep_days: Number of sessions held in memory, at least 1; also how far back `bars()` looks, so a stock without a
+                trade in them has no price. Use 1 only for a strategy that holds nothing overnight.
             prepare: Applied once to each asset's session bars as they are loaded (e.g. to add columns).
         """
         self._inner = inner
@@ -140,7 +145,8 @@ class DayPagedData(BacktestDataSource):
             page = self._pages[day]
             missing = [asset for asset in assets if asset not in page]
             if missing:
-                read = self._days.read(day, missing)
+                # The real clock only decides whether a file is written, never what is visible.
+                read = self._days.read(day, missing, save=datetime.now(MARKET_TZ) >= session.close + SIP_DELAY)
                 for asset in missing:
                     page[asset] = self._session_bars(read.get(asset), session)
             return page
