@@ -154,7 +154,7 @@ class Desk:
             with self._one_stock(trade.symbol):
                 self._advance(trade)
                 # Shares while the entry still works: Alpaca refuses a stop until the rest of the entry is cancelled.
-                if (trade.entry_price is None and trade.symbol in held) or self._stop_is_too_small(trade):
+                if (trade.symbol in held and self._entry_is_open(trade)) or self._stop_is_too_small(trade):
                     self._cancel_and_advance(trade)
 
     def flatten(self, deadline: datetime) -> None:
@@ -204,7 +204,7 @@ class Desk:
         if trade.entry_price is None or trade.held <= 0 or trade.stop_order_id or trade.exit_order_id:
             return
         if trade.exit_reason is None:
-            self._protect(trade)
+            self._protect(trade, trade.held)
         else:
             self._close(trade)
 
@@ -219,8 +219,8 @@ class Desk:
             if ended:
                 self._book_exit(trade, stop)
                 trade.stop_order_id = None
-                if trade.held <= 0:
-                    trade.exit_reason = "stop"
+                if trade.held <= 0 or (stop is not None and stop.is_filled()):
+                    trade.exit_reason = "stop"  # shares it did not cover are closed: the price is past the stop
                 elif stop is not None and stop.status is OrderStatus.ERROR:
                     trade.exit_reason = trade.exit_reason or "stop_refused"
         if trade.exit_order_id is not None:
@@ -241,10 +241,10 @@ class Desk:
         entry, ended = self._read(identifier, trust_cancelled=trade.day < self._today())
         filled = _filled(entry)
         if not ended:
-            if entry is None or entry.status is not OrderStatus.CANCELED or self._just_cancelled(identifier):
-                return
-            self._cancelled_at.setdefault(identifier, self._strategy.get_datetime())
             if trade.entry_price is None:
+                if entry is None or entry.status is not OrderStatus.CANCELED or self._just_cancelled(identifier):
+                    return
+                self._cancelled_at.setdefault(identifier, self._strategy.get_datetime())
                 filled = max(filled, min(self._shares_at_broker(trade), trade.quantity))
         else:
             self._cancelled_at.pop(identifier, None)
@@ -287,53 +287,64 @@ class Desk:
         self._strategy.log_info(f"[orb] {trade.symbol}: {trade.side} closed ({trade.exit_reason}), P&L {pnl:.2f}")
         del self.trades[trade.symbol]
 
-    def _protect(self, trade: OrbTrade) -> None:
+    def _protect(self, trade: OrbTrade, quantity: Decimal) -> None:
         """Send the protective stop; when it is refused (its price may be passed already), close at market instead."""
         try:
-            order = self._strategy.create_order(trade.symbol, trade.held, _closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
+            order = self._strategy.create_order(trade.symbol, quantity, _closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
             trade.stop_order_id = self._strategy.submit_order(order).identifier
             self._fewer_since.pop(trade.symbol, None)
         except _ERRORS as exc:
-            shares = self._shares_at_broker(trade)
-            if shares >= trade.held:
+            shares = self._shares_to_close(trade)
+            if shares >= quantity:
                 self._strategy.log_error(f"[orb] {trade.symbol}: stop refused, closing at market: {exc}")
                 trade.exit_reason = "stop_refused"
                 self._close(trade)
-                return
-            now = self._strategy.get_datetime()
-            if shares == 0 or now - self._fewer_since.setdefault(trade.symbol, now) < _SETTLE_TIME:
-                self._strategy.log_warning(f"[orb] {trade.symbol}: stop refused, the broker shows {shares} of {trade.held} shares; to be sent again: {exc}")
-                return
-            self._strategy.log_error(f"[orb] {trade.symbol}: the broker still shows {shares} shares instead of {trade.held}, protecting those")
-            trade.held = shares
-            self._protect(trade)
+            elif not self._fewer_for_long(trade):
+                self._strategy.log_warning(f"[orb] {trade.symbol}: stop refused, the broker shows {shares} of {quantity} shares; to be sent again: {exc}")
+            elif shares == 0:
+                self._nothing_to_close(trade)
+            else:
+                self._strategy.log_error(f"[orb] {trade.symbol}: the broker still shows {shares} shares instead of {quantity}, protecting those")
+                self._protect(trade, shares)
 
     def _close(self, trade: OrbTrade) -> None:
-        """Send the market close. The broker's count and the desk's can each be late: the smaller one never reverses."""
-        shares = min(self._shares_at_broker(trade), trade.held)
-        if shares > 0:
+        """Send the market close; shares the broker does not show yet are closed by a later call."""
+        shares = self._shares_to_close(trade)
+        if shares == 0:
+            self._nothing_to_close(trade)
+            return
+        self._fewer_since.pop(trade.symbol, None)
+        try:
             order = self._strategy.create_order(trade.symbol, shares, _closing_side(trade), intent=OrderIntent.CLOSE)
             trade.exit_order_id = self._strategy.submit_order(order).identifier
-        elif trade.day < self._today():
+        except _ERRORS as exc:  # caught here so that `reconcile` still cancels an entry that may be the reason
+            self._strategy.log_error(f"[orb] {trade.symbol}: close refused, to be tried again: {exc}")
+
+    def _nothing_to_close(self, trade: OrbTrade) -> None:
+        """The broker shows none of the shares the desk still counts: they show late, or they are gone."""
+        over = trade.day < self._today()
+        if trade.exited > 0 and trade.entry_order_id not in self._cancelled_at and (over or self._fewer_for_long(trade)):
+            self._strategy.log_error(f"[orb] {trade.symbol}: the broker does not show the last {trade.held} shares, trade finished without them")
+            self._finish(trade)
+        elif over:
             self._strategy.log_warning(f"[orb] {trade.symbol}: the position of {trade.day} is gone, trade dropped")
             del self.trades[trade.symbol]
         else:
             self._strategy.log_warning(f"[orb] {trade.symbol}: the broker shows no shares to close, to be tried again")
 
     def _cancel(self, trades: Sequence[OrbTrade]) -> None:
-        """Cancel the working entry or stop of each trade, then wait for the broker to say they ended.
+        """Cancel the working entry and stop of each trade, then wait for the broker to say they ended.
 
         An order still working after the wait blocks its trade, as nothing is sent while one works, until a later call.
         """
         sent = []
         for trade in trades:
             with self._one_stock(trade.symbol):
-                order = self._working(trade)
-                if order is None or order.identifier == trade.exit_order_id:
-                    continue
-                self._cancelled_at.setdefault(order.identifier, self._strategy.get_datetime())
-                self._strategy.cancel_order(order)
-                sent.append(order)
+                for order in self._entry_and_stop(trade):
+                    with self._one_stock(trade.symbol):  # a refused cancel must not keep the other order alive
+                        self._cancelled_at.setdefault(order.identifier, self._strategy.get_datetime())
+                        self._strategy.cancel_order(order)
+                        sent.append(order)
         if sent:
             self._strategy.wait_for_orders_execution(sent, self._params.cancel_wait_seconds)
 
@@ -346,14 +357,20 @@ class Desk:
 
     # --- reads -----------------------------------------------------------------------------
 
-    def _working(self, trade: OrbTrade) -> Order | None:
-        """The trade's order that can still fill: its entry, then its stop or its close."""
-        entry_id = trade.entry_order_id if trade.entry_price is None else None
-        for identifier in (entry_id, trade.stop_order_id, trade.exit_order_id):
-            order = self._strategy.get_order(identifier) if identifier is not None else None
-            if order is not None and order.status not in _ENDED:
-                return order
-        return None
+    def _entry_and_stop(self, trade: OrbTrade) -> list[Order]:
+        """The trade's entry and stop, those that can still fill."""
+        identifiers = (trade.entry_order_id if self._entry_is_open(trade) else None, trade.stop_order_id)
+        orders = [self._strategy.get_order(identifier) for identifier in identifiers if identifier is not None]
+        return [order for order in orders if order is not None and order.status not in _ENDED]
+
+    def _entry_is_open(self, trade: OrbTrade) -> bool:
+        """Whether the entry is still to be cancelled: not booked yet, or working again after a cancel nobody confirmed."""
+        if trade.entry_price is None:
+            return True
+        if trade.entry_order_id not in self._cancelled_at:
+            return False
+        entry = self._strategy.broker.pull_order(trade.entry_order_id)
+        return entry is not None and entry.status not in _ENDED
 
     def _read(self, identifier: str, *, trust_cancelled: bool) -> tuple[Order | None, bool]:
         """An order with its fills as the broker has them, and whether it has ended.
@@ -383,9 +400,20 @@ class Desk:
         return cancelled_at is not None and self._strategy.get_datetime() - cancelled_at < _SETTLE_TIME
 
     def _stop_is_too_small(self, trade: OrbTrade) -> bool:
-        """Whether the entry filled more shares after the working stop was sent."""
+        """Whether more shares filled, or show at the broker, than when the working stop was sent."""
         stop = self._strategy.get_order(trade.stop_order_id) if trade.stop_order_id is not None else None
-        return stop is not None and stop.quantity is not None and stop.quantity < trade.held
+        if stop is None or stop.quantity is None or stop.quantity >= trade.held:
+            return False
+        return stop.quantity < self._shares_to_close(trade)
+
+    def _fewer_for_long(self, trade: OrbTrade) -> bool:
+        """Whether the broker has shown fewer shares than the desk counts for too long to be a late read."""
+        now = self._strategy.get_datetime()
+        return now - self._fewer_since.setdefault(trade.symbol, now) >= _SETTLE_TIME
+
+    def _shares_to_close(self, trade: OrbTrade) -> Decimal:
+        """Shares an order may close. The broker's count and the desk's can each be late: the smaller never reverses."""
+        return min(self._shares_at_broker(trade), trade.held)
 
     def _shares_at_broker(self, trade: OrbTrade) -> Decimal:
         """Shares the broker shows now on the trade's side, 0 when it shows none."""

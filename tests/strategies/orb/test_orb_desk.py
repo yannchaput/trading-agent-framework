@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import random
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
@@ -128,6 +129,11 @@ class LiveBroker(FakeBroker):
 
     def pull_order(self, identifier: str) -> Order | None:
         return self.remote_orders.get(identifier) or self.tracker.get_tracked_order(identifier)
+
+    def reject_cancel(self, order: Order) -> None:
+        """The cancel is refused after all: the order works again, and may be cancelled again."""
+        self.pending_cancels.remove(order)
+        del self.remote_orders[order.identifier]
 
     def confirm_cancel(self, order: Order) -> None:
         self.pending_cancels.remove(order)
@@ -667,6 +673,103 @@ def test_shares_missing_at_the_broker_for_a_minute_leave_the_others_protected(tm
     assert any("AAA" in error for error in _errors(caplog))
 
 
+def _entry_works_again(tmp_path: Path) -> tuple[LiveRig, Order]:
+    """An entry of 10: 2 filled and protected, then its cancel is rejected and 3 more fill."""
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([dataclasses.replace(LONG_PICK, quantity=D(10))])
+    entry = rig.broker.submitted[0]
+    rig.broker.confirms_cancels = False
+    rig.broker.fill(entry, D(101), D(2))
+    rig.desk.reconcile()
+    pending, rig.broker.pending_cancels = rig.broker.pending_cancels, []  # the stop is accepted meanwhile
+    rig.clock.advance(60)
+    rig.desk.reconcile()
+    assert [stop.quantity for stop in rig.stops()] == [D(2)]
+    rig.broker.pending_cancels = pending
+    rig.broker.reject_cancel(entry)
+    rig.broker.confirms_cancels = True
+    rig.broker.fill(entry, D(101), D(3))
+    return rig, entry
+
+
+@pytest.mark.parametrize("seen_by_reconcile", [True, False])
+def test_entry_that_works_again_after_its_cancel_is_cancelled_again_and_all_its_shares_covered(tmp_path: Path, seen_by_reconcile: bool) -> None:
+    rig, entry = _entry_works_again(tmp_path)
+    if seen_by_reconcile:
+        rig.clock.advance(60)
+        rig.desk.reconcile()
+        assert entry.is_canceled() and [stop.quantity for stop in rig.stops() if stop.is_active()] == [D(5)]
+    rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
+    rig.desk.flatten(CLOSE)
+    assert entry.is_canceled() and rig.broker.positions == [] and rig.desk.trades == {}
+
+
+def test_a_refused_entry_cancel_does_not_keep_the_stop_alive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    rig, entry = _entry_works_again(tmp_path)
+    cancel = rig.broker.cancel_order
+
+    def refuse_entry(order: Order) -> None:
+        if order is entry:
+            raise BrokerError("not cancelable")
+        cancel(order)
+
+    monkeypatch.setattr(rig.broker, "cancel_order", refuse_entry)
+    rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
+    rig.desk.flatten(CLOSE)
+    assert rig.stops()[0].is_canceled() and rig.broker.positions == []
+    assert "AAA" in rig.desk.trades and "never confirmed" in _errors(caplog)[-1]
+
+
+def _one_share_shown_late(tmp_path: Path) -> LiveRig:
+    """AAA: 4 shares filled, but the broker showed 3 for so long that the stop covers 3; now it shows 4."""
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.fill(entry, D(101), moves_position=False)
+    rig.broker.move(entry, D(3))
+    rig.deliver()
+    rig.clock.advance(30)
+    rig.desk.reconcile()
+    assert [stop.quantity for stop in rig.stops()] == [D(3)]
+    rig.broker.move(entry, D(1))
+    return rig
+
+
+def test_shares_shown_late_are_protected_once_they_show(tmp_path: Path) -> None:
+    rig = _one_share_shown_late(tmp_path)
+    rig.desk.reconcile()
+    assert [stop.quantity for stop in rig.stops() if stop.is_active()] == [D(4)]
+
+
+def test_shares_shown_late_are_closed_by_flatten(tmp_path: Path) -> None:
+    rig = _one_share_shown_late(tmp_path)
+    rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
+    rig.desk.flatten(CLOSE)
+    assert rig.broker.positions == [] and [row["quantity"] for row in rig.rows()] == ["4"]
+
+
+def test_only_the_shares_of_the_trade_are_closed_after_its_stop(tmp_path: Path) -> None:
+    # Five more shares of the stock belong to someone else on the account.
+    rig = _one_share_shown_late(tmp_path)
+    rig.broker.positions[0].quantity += 5
+    rig.broker.fill(rig.stops()[0], D("100.5"))
+    rig.deliver()
+    assert [order.quantity for order in rig.markets()] == [D(1)]
+    assert rig.broker.positions[0].quantity == D(5) and rig.desk.trades == {}
+
+
+def test_shares_that_never_show_do_not_keep_the_trade_open(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = _one_share_shown_late(tmp_path)
+    rig.broker.positions[0].quantity = D(3)
+    rig.broker.fill(rig.stops()[0], D("100.5"))
+    rig.deliver()
+    assert "AAA" in rig.desk.trades  # the read may only lag
+    rig.clock.advance(60)
+    rig.desk.reconcile()
+    assert rig.desk.trades == {} and rig.markets() == [] and [row["quantity"] for row in rig.rows()] == ["3"]
+    assert any("AAA" in error for error in _errors(caplog))
+
+
 # --- the next day ----------------------------------------------------------------------
 
 
@@ -744,3 +847,131 @@ def test_leftover_finished_while_another_is_cancelled_is_not_booked_twice(tmp_pa
     rig.deliver()
     assert rig.desk.trades == {} and rig.broker.positions == []
     assert sorted(row["symbol"] for row in rig.rows()) == ["AAA", "BBB", "CCC"]
+
+
+# --- random days -----------------------------------------------------------------------
+
+
+class RandomVenue(LiveBroker):
+    """A venue with bad luck: partial fills, lost or doubled events, slow or rejected cancels, new shares shown late.
+
+    `traded` and `ended` are the truth. As on Alpaca, a close is refused while another order is open in the stock or above
+    the position, but one sent on a flat account is accepted and would open a position the other way.
+    """
+
+    def __init__(self, clock: MarketClock, luck: random.Random) -> None:
+        super().__init__(clock)
+        self.luck = luck
+        self.traded: dict[str, D] = {}
+        self.ended: set[str] = set()
+        self.cancel_ends: dict[str, datetime] = {}
+        self.shown: list[Position] = []  # what a position read answers until `late_until`
+        self.late_until = clock.now()
+
+    def pull_positions(self) -> list[Position]:
+        return list(self.shown if self.clock.now() < self.late_until else self.positions)
+
+    def working(self) -> list[Order]:
+        return [order for order in self.submitted if order.identifier not in self.ended]
+
+    def pull_order(self, identifier: str) -> Order | None:
+        order = next(order for order in self.submitted if order.identifier == identifier)
+        traded = self.traded.get(identifier, D(0))
+        status = OrderStatus.PARTIAL_FILL if traded else OrderStatus.NEW
+        if identifier in self.ended or identifier in self.cancel_ends:
+            status = OrderStatus.FILL if traded == order.quantity else OrderStatus.CANCELED
+        return dataclasses.replace(order, status=status, filled_quantity=traded, avg_fill_price=D(100), transactions=[])
+
+    def _submit_order(self, order: Order) -> Order:
+        if order.intent is OrderIntent.CLOSE:
+            held = sum((position.quantity for position in self.positions), D(0))
+            assert order.quantity is not None
+            if self.working() or 0 < held < order.quantity or (order.order_type is OrderType.STOP and self.luck.random() < 0.1):
+                raise BrokerError("refused")
+        return super()._submit_order(order)
+
+    def cancel_order(self, order: Order) -> None:
+        if order.identifier in self.ended or order.identifier in self.cancel_ends:
+            raise BrokerError("not cancelable")
+        self.cancel_ends[order.identifier] = self.clock.now() + timedelta(seconds=self.luck.choice([0, 3, 15, 40, 200]))
+
+    def send(self, order: Order, event: OrderEvent, quantity: D | None = None) -> None:
+        """Report an event once, or never, or twice for a partial fill."""
+        times = self.luck.choice([0, 1, 1, 1, 1, 2 if event is OrderEvent.PARTIALLY_FILLED else 1])
+        for _ in range(times if self.get_tracked_order(order.identifier) is not None else 0):
+            self.tracker.process_trade_event(order, event, price=D(100), filled_quantity=quantity)
+
+    def live(self) -> None:
+        """Let a little time act on every working order."""
+        for order in self.working():
+            identifier = order.identifier
+            assert order.quantity is not None
+            if self.luck.random() < (0.7 if order.order_type is OrderType.MARKET else 0.12):
+                quantity = D(self.luck.randint(1, int(order.quantity - self.traded.get(identifier, D(0)))))
+                self.shown = self.positions
+                self.late_until = self.clock.now() + timedelta(seconds=self.luck.choice([0, 0, 5, 30, 90]) if order.intent is OrderIntent.OPEN else 0)
+                self.move(order, quantity)
+                self.traded[identifier] = self.traded.get(identifier, D(0)) + quantity
+                complete = self.traded[identifier] == order.quantity
+                if complete:
+                    self.ended.add(identifier)
+                self.send(order, OrderEvent.FILLED if complete else OrderEvent.PARTIALLY_FILLED, quantity)
+            if identifier not in self.ended and self.clock.now() >= self.cancel_ends.get(identifier, datetime.max.replace(tzinfo=CLOSE.tzinfo)):
+                del self.cancel_ends[identifier]
+                if self.luck.random() < 0.8:  # else the cancel is rejected and the order works again
+                    self.ended.add(identifier)
+                    self.send(order, OrderEvent.CANCELED)
+
+
+@pytest.mark.parametrize("first_seed", range(0, 400, 100))
+def test_random_days_never_break_the_rules(tmp_path: Path, first_seed: int) -> None:
+    logging.disable(logging.CRITICAL)
+    try:
+        for seed in range(first_seed, first_seed + 100):
+            _random_day(tmp_path, seed)
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _random_day(folder: Path, seed: int) -> None:
+    """One trade from 09:35 to the next morning. `move` fails on a reversed position, the rest is checked here."""
+    luck = random.Random(seed)
+    rig = LiveRig(folder)
+    venue = rig.broker = RandomVenue(rig.clock, luck)
+    Rig.__init__(rig, venue, TradingMode.PAPER, folder)
+    venue.fills_markets = False
+    rig.clock.on_wait = venue.live
+    pick = dataclasses.replace(luck.choice([LONG_PICK, SHORT_PICK]), quantity=D(6))
+    side = pick.side
+    rig.desk.enter([pick])
+
+    def check() -> None:
+        closes = [order for order in venue.working() if order.intent is OrderIntent.CLOSE]
+        assert len(closes) <= 1, f"seed {seed}: two closes"
+        assert all(position.side is side for position in venue.positions), f"seed {seed}: a reversed position"
+        assert not venue.positions or rig.desk.trades, f"seed {seed}: a position the desk forgot"
+
+    bare = 0
+    for _ in range(12):
+        venue.live()
+        rig.deliver()
+        rig.clock.advance(60)
+        rig.desk.reconcile()
+        check()
+        # While a cancel is pending the venue refuses every close: the desk can only wait.
+        idle = venue.positions and all(order.intent is OrderIntent.OPEN and order.identifier not in venue.cancel_ends for order in venue.working())
+        bare = bare + 1 if idle else 0
+        assert bare < 4, f"seed {seed}: no stop and no close"
+    rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
+    rig.desk.flatten(CLOSE)
+    check()
+    venue.ended.update(order.identifier for order in venue.submitted)  # DAY orders
+    rig.clock.advance((et(2026, 9, 2, 9, 30) - rig.clock.now()).total_seconds())
+    rig.desk.close_leftovers()
+    for _ in range(15):
+        venue.live()
+        rig.deliver()
+        rig.clock.advance(60)
+        rig.desk.reconcile()
+        check()
+    assert not venue.positions and not rig.desk.trades, f"seed {seed}: never closed"
