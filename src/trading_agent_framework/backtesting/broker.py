@@ -144,6 +144,8 @@ class BacktestBroker(Broker):
         self._slippage = slippage
         self._cash = budget
         self._positions: dict[Asset, Position] = {}
+        # With `allow_short` only: when and at what price each stock last filled (see `_free_cash`).
+        self._last_fills: dict[Asset, tuple[datetime, Decimal]] = {}
         self._news_source = news_source
         self._pending: dict[str, _PendingOrder] = {}
         self._endings = endings
@@ -510,10 +512,17 @@ class BacktestBroker(Broker):
         return bar.close if bar is not None else (position.avg_fill_price or Decimal(0))
 
     def _free_cash(self, cutoff: datetime) -> Decimal:
-        """Cash that may be spent, the shorts valued at the latest bars up to `cutoff`."""
-        shorts = {asset: position for asset, position in self._positions.items() if position.side is PositionSide.SHORT}
-        quantities = {asset.symbol: signed_quantity(position) for asset, position in shorts.items()}
-        prices = {asset.symbol: self._holding_price(asset, position, cutoff) for asset, position in shorts.items()}
+        """Cash that may be spent, the shorts valued at the latest bars up to `cutoff`.
+
+        A short filled after `cutoff` is valued at that fill: its proceeds entered cash at that price.
+        """
+        quantities: dict[str, Decimal] = {}
+        prices: dict[str, Decimal] = {}
+        for asset, position in self._positions.items():
+            if position.side is PositionSide.SHORT:
+                filled_at, fill_price = self._last_fills[asset]
+                quantities[asset.symbol] = signed_quantity(position)
+                prices[asset.symbol] = fill_price if filled_at > cutoff else self._holding_price(asset, position, cutoff)
         return free_cash(self._cash, short_value(quantities, prices))
 
     # --- pending-order projection -------------------------------------------------------
@@ -812,6 +821,8 @@ class BacktestBroker(Broker):
         else:
             self._cash += notional - fee
         self._apply_to_position(order.asset, order.side, quantity, price)
+        if self.allow_short:
+            self._last_fills[order.asset] = (time, price)
         self.ledger.record_fill(
             FillRecord(
                 time=time,

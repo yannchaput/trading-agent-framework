@@ -52,11 +52,12 @@ def _broker(
     )
 
 
-def _next_bar(broker: BacktestBroker) -> None:
+def _next_bar(broker: BacktestBroker, bars: int = 1) -> None:
+    """Advance the clock over `bars` bars in one step."""
     clock = broker.clock
     assert isinstance(clock, BacktestClock)
     previous = clock.now()
-    clock._now = previous + MINUTE  # test-only direct time jump; production code goes through clock.wait()
+    clock._now = previous + bars * MINUTE  # test-only direct time jump; production code goes through clock.wait()
     broker.on_advance(previous, clock.now())
 
 
@@ -238,6 +239,38 @@ def test_the_fill_check_values_the_shorts_before_the_fill_bar() -> None:
     _next_bar(broker)
 
     assert entry.status is OrderStatus.FILL
+
+
+@pytest.mark.parametrize(
+    ("aapl", "stop", "shorted", "msft", "bought", "expected"),
+    [
+        pytest.param([100, 200], None, 40, 60, 100, OrderStatus.ERROR, id="gap up: 2000 free, 6000 needed"),
+        pytest.param([100, 50], None, 50, 50, 90, OrderStatus.FILL, id="gap down: 7500 free, 4500 needed"),
+        pytest.param([100, 99], 98, 50, 50, 100, OrderStatus.FILL, id="stop entry at 98: 5100 free, 5000 needed"),
+    ],
+)
+def test_a_short_filled_in_the_same_bar_is_valued_at_its_fill_price(aapl: list[float], stop: int | None, shorted: int, msft: float, bought: int, expected: OrderStatus) -> None:
+    broker = _broker(aapl, msft=[msft, msft])
+    short = broker.submit_order(_order(SELL, shorted, OPEN, stop=stop))
+    entry = broker.submit_order(_order(BUY, bought, OPEN, asset=MSFT))
+
+    _next_bar(broker)
+
+    assert short.status is OrderStatus.FILL
+    assert entry.status is expected
+    assert broker.get_account().buying_power >= 0
+
+
+def test_a_short_filled_in_a_later_bar_of_the_same_advance_is_valued_at_its_fill_price() -> None:
+    # Orders are settled one after the other: the short's fill at 90 in the second bar is booked before MSFT's in the first.
+    broker = _broker([100, 100, 90], msft=[50, 50, 50])
+    broker.submit_order(_order(SELL, 50, OPEN, stop=90))
+    entry = broker.submit_order(_order(BUY, 100, OPEN, asset=MSFT))
+
+    _next_bar(broker, bars=2)
+
+    assert entry.status is OrderStatus.FILL
+    assert broker.get_account().buying_power == 500
 
 
 @pytest.mark.parametrize(("entry", "close"), [(BUY, SELL), (SELL, BUY)])
