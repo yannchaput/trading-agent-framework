@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import time
-from decimal import Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,13 +26,7 @@ class OrbParameters:
     max_position: float = 0.049  # of the portfolio
 
     # --- the day ---
-    entry_time: time = time(9, 35)  # market time
     entry_deadline: time = time(9, 40)  # market time
-    exit_time: time = time(15, 59)  # market time; one minute before the close, early closes included
-
-    # --- run ---
-    budget: Decimal = Decimal("10000")  # dollars
-    slippage: Decimal = Decimal("0.0005")  # per side, as a fraction of the price
 
     # --- data and order handling ---
     max_missing_sip: float = 0.10  # share of the list without an opening bar above which the day is not traded

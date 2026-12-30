@@ -25,6 +25,7 @@ from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwi
 from trading_agent_strategies.fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.orb import OrbStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.sector_pods import SectorPodsStrategy
@@ -85,6 +86,11 @@ def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: M
         logger.warning("Stock list not found — run `uv run batch-universe --all-stocks` before executing this strategy.")
         return None
     return DiamondsStrategy(broker=broker, mode=mode, parameters=parameters)
+
+
+def build_orb(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the opening range breakout strategy (its backtest ranks its own monthly lists: no universe file)."""
+    return OrbStrategy(broker=broker, mode=mode, parameters=parameters)
 
 
 def build_ray_dalio(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:

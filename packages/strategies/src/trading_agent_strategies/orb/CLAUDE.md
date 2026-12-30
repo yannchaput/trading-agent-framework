@@ -1,0 +1,33 @@
+# orb/ -- opening range breakout, long and short, code only
+
+Source of the rules: [the QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1), followed by the book. `Desk` is the only order code.
+
+## Differences from the article
+
+- **Stocks only, the companies delisted since included**; the article also trades ETFs.
+- **A position is capped at 4.9% of the portfolio**, not 5%: 20 of them must fit beside the framework's 2% reserve.
+- **5 bps of slippage a side and Alpaca's fees**; the article has no slippage. The stop is 10% of the ATR away, so costs are a large part of what a trade risks: read the results with them.
+- **$10,000 instead of $10 million**: sizes are whole shares, and a stock above $490 is never traded.
+- **A stock new to the monthly list can trade on its first day**: its past opening volumes are read for the sessions before it entered.
+
+## Decisions
+
+- **Nothing is held overnight.** The exit is one minute before the session's own close, early closes included. In a backtest a position found the next morning is a bug and ends the run (`FatalStrategyError`, which only `on_trading_iteration` can use); after the last session it is an error in the log.
+- **A failed download ends the run**: a day without data would look like a quiet day.
+- **A backtest iterates once a day, but its clock moves by one minute** (`max_wait_slice`): a filled entry must get its stop before the next bar.
+- **The monthly lists are ranked here, not by the all-stocks universe**, which refuses months before March 2017, and ranks on 63 sessions; ORB ranks on the last session before the month, from February 2016.
+- **Levels, sizes and the $5 and $0.50 limits use the prices traded that day; past volumes and the ATR are brought to today's shares** with `split_ratios` and `split_today`. Never with `traded_volume / volume` or `traded_close / close`: they hold splits that never happened.
+- **`split_today` reads today's daily bar, so only its ratio may leave it**, and only once the market is open: a split is public by then, the rest of the bar is not.
+- **A past opening volume counts only on a day the company has a daily bar**: before that, the ticker was another company's.
+- **Flat bars** (`add_flat_bars`) at 09:35 and in the last two minutes: the backtest broker fills nothing without a bar, and a stock without a late trade must still be closed that day, at its last price.
+- **One strategy per stock under Janus**: while ORB is in a stock, no other slice may open it, and ORB skips a stock another slice holds.
+
+## Known optimism of the backtest
+
+- A stop works from the minute after its entry, so a stop crossed inside the entry minute is seen late.
+- Orders fill whole at any size, every stock can be shorted at no cost, and the short-sale restriction after a 10% fall is ignored.
+- A stock halted until the close is closed at its last price.
+
+## Known gaps
+
+- A split and a spin-off on the same day (`HRI`, `LQ`, `RRD`, `HTZ` in 2016-2018, and a few more) are read wrongly for up to 14 sessions.

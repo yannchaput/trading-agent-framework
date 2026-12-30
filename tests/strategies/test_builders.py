@@ -17,6 +17,7 @@ from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.orb import OrbStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
@@ -48,6 +49,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "fallout_defensive_swing_leveraged",
         "insider_trades",
         "news_binary",
+        "orb",
         "ray_dalio",
         "release_rank",
         "sector_pods",
@@ -64,6 +66,13 @@ def test_news_binary_returns_the_strategy() -> None:
     strategy = build_strategy("news_binary", _broker("news_binary"), TradingMode.BACKTESTING)
 
     assert isinstance(strategy, NewsBinaryStrategy)
+    assert strategy.is_backtesting
+
+
+def test_orb_returns_the_strategy() -> None:
+    strategy = build_strategy("orb", _broker("orb"), TradingMode.BACKTESTING)
+
+    assert isinstance(strategy, OrbStrategy)
     assert strategy.is_backtesting
 
 
