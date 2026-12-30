@@ -633,11 +633,12 @@ def load_allocation(ref: RunRef, closes: ClosesFn) -> list[dict[str, Any]] | Non
 def load_session_pnl(ref: RunRef) -> list[dict[str, Any]] | None:
     """Per trading session, the realized P&L of the positions sold, rebuilt from the fills.
 
-    A sale is priced against the position's average cost (`pnl.AverageCostBook`), with every buy fee in that cost and the sell fee deducted from the proceeds, so the
-    figures are net of fees.
-    The sales of one symbol in a session are merged into one position. Each row is
-    ``{date, pnl, positions: [{symbol, qty, avg_cost, sell_price, pnl, pnl_pct}]}``; a session without a sale has
-    no row, and neither has a sale with no position to cost it against. None when there are no fills.
+    A sale is priced against the position's average cost (`pnl.AverageCostBook`), with every entry fee in that cost and the exit fee deducted, so the figures are net of
+    fees. Shorts are replayed only for a run whose settings.json has `allow_short`.
+    The sales of one symbol and side in a session are merged into one position. Each row is
+    ``{date, pnl, positions: [{symbol, side, qty, avg_cost, sell_price, pnl, pnl_pct}]}``, `avg_cost` being the entry
+    price and `sell_price` the exit price; a session without a sale has no row, and neither has a sale with no
+    position to cost it against. None when there are no fills.
     """
     path = os.path.join(ref.path, "trades.parquet")
     if not os.path.isfile(path):
@@ -654,10 +655,11 @@ def load_session_pnl(ref: RunRef) -> list[dict[str, Any]] | None:
     fills["time"] = cast(pd.Series, pd.to_datetime(fills["time"], utc=True)).dt.tz_convert(MARKET_TZ)
     fills = fills.sort_values("time", kind="stable")
 
-    book = AverageCostBook()
+    settings = load_settings(ref)
+    book = AverageCostBook(allow_short=settings is not None and settings.allow_short)
     rows: list[dict[str, Any]] = []
     for day, day_fills in cast(Any, fills.groupby(fills["time"].dt.date, sort=True)):
-        sold: dict[str, dict[str, float]] = {}  # symbol -> shares sold, gross proceeds, fees, cost basis
+        sold: dict[tuple[str, str], dict[str, float]] = {}  # (symbol, side) -> shares closed, exit value, profit, entry value
         for _, fill in day_fills.iterrows():
             sale = book.apply(
                 Fill(
@@ -671,19 +673,20 @@ def load_session_pnl(ref: RunRef) -> list[dict[str, Any]] | None:
             )
             if sale is None:
                 continue
-            entry = sold.setdefault(sale.symbol, {"qty": 0.0, "gross": 0.0, "fees": 0.0, "basis": 0.0})
+            entry = sold.setdefault((sale.symbol, sale.side), {"qty": 0.0, "gross": 0.0, "pnl": 0.0, "basis": 0.0})
             entry["qty"] += sale.qty
             entry["gross"] += sale.gross
-            entry["fees"] += sale.fees
+            entry["pnl"] += sale.pnl
             entry["basis"] += sale.basis
         if not sold:
             continue
         positions = []
-        for symbol, entry in sold.items():
-            pnl = entry["gross"] - entry["fees"] - entry["basis"]
+        for (symbol, side), entry in sold.items():
+            pnl = entry["pnl"]
             positions.append(
                 {
                     "symbol": symbol,
+                    "side": side,
                     "qty": round(entry["qty"], 6),
                     "avg_cost": round(entry["basis"] / entry["qty"], 4),
                     "sell_price": round(entry["gross"] / entry["qty"], 4),

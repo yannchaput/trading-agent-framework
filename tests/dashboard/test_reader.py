@@ -625,7 +625,7 @@ def test_load_session_pnl_reports_the_gain_of_a_sold_position(tmp_path: Path) ->
         {
             "date": "2026-01-05",
             "pnl": 100.0,
-            "positions": [{"symbol": "AAA", "qty": 10.0, "avg_cost": 100.0, "sell_price": 110.0, "pnl": 100.0, "pnl_pct": 10.0}],
+            "positions": [{"symbol": "AAA", "side": "long", "qty": 10.0, "avg_cost": 100.0, "sell_price": 110.0, "pnl": 100.0, "pnl_pct": 10.0}],
         },
     ]
 
@@ -751,3 +751,13 @@ def test_load_description_ignores_a_malformed_file(tmp_path: Path, content: byte
     (run_dir / "description.json").write_bytes(content)
 
     assert load_description(_ref(run_dir)) is None
+
+
+@pytest.mark.parametrize(("settings", "shorts"), [({"allow_short": True}, True), ({"allow_short": False}, False), ({}, False)])
+def test_session_pnl_reads_allow_short_from_settings(tmp_path: Path, settings: dict[str, bool], shorts: bool) -> None:
+    run_dir = _run_dir(tmp_path)
+    (run_dir / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    _write_fills(run_dir, [_fill(10, 0, "AAA", OrderSide.SELL, 10, "100"), _fill(15, 0, "AAA", OrderSide.BUY, 10, "90")])
+
+    position = {"symbol": "AAA", "side": "short", "qty": 10.0, "avg_cost": 100.0, "sell_price": 90.0, "pnl": 100.0, "pnl_pct": 10.0}
+    assert load_session_pnl(_ref(run_dir)) == ([{"date": "2026-01-05", "pnl": 100.0, "positions": [position]}] if shorts else [])

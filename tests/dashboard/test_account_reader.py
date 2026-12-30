@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.timeframe import TimeFrame
+from alpaca.trading.enums import PositionSide
 from tests.fakes import FakeStockHistoricalDataClient, FakeTastytradeSession, bar_payload, make_alpaca_position, make_tt_position
 
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings
@@ -551,3 +552,23 @@ def test_a_janus_strategys_account_value_is_its_slice(tmp_path: Path, monkeypatc
     monkeypatch.setattr(account_reader, "build_trading_client", lambda creds: pytest.fail("the shared account is not the slice"))
 
     assert account_reader.load_account_value("alpha", "paper", tmp_path / "env", SLICE_PNL) == 1035.0  # 1000 budget + 5 + 30
+
+
+def test_account_with_a_sell_short_fill_is_replayed_with_shorts() -> None:
+    trading = FakeAccountClient(
+        [_fill_activity(1, side="sell_short", time="2026-10-05T15:00:00Z"), _fill_activity(2, side="buy", price="90", time="2026-10-06T15:00:00Z")],
+        positions=[],
+    )
+
+    result = account_reader.load_account_pnl(trading, FakeStockHistoricalDataClient(), date(2026, 10, 7))
+
+    assert result.realized_total == 100.0
+    assert result.unmatched_sales == {}
+    assert result.mismatches == []
+
+
+@pytest.mark.parametrize("qty", ["10", "-10"])
+def test_short_broker_position_has_a_negative_quantity(qty: str) -> None:
+    position = make_alpaca_position(qty=qty, side=PositionSide.SHORT)
+
+    assert account_reader.to_broker_position(position).qty == -10.0
