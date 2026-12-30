@@ -108,6 +108,22 @@ def test_an_unusable_candidate_takes_a_place_that_nobody_else_gets(unusable: Can
     assert symbols == [f"S{i:02d}" for i in range(19)]
 
 
+@pytest.mark.parametrize("base", [_long(), Candidate(open=11.0, high=11.2, low=9.5, close=10.0, relative_volume=2.0, atr=2.0)], ids=["long", "short"])
+@pytest.mark.parametrize("field", ["open", "high", "low", "close", "relative_volume", "atr"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -1.0])
+def test_bad_data_gives_no_pick(base: Candidate, field: str, bad: float) -> None:
+    assert select({"BAD": replace(base, **{field: bad})}, PORTFOLIO, PARAMS) == []
+
+
+@pytest.mark.parametrize("field", ["open", "high", "low", "close"])
+def test_a_stock_with_bad_data_takes_no_place_and_the_next_one_moves_up(field: str) -> None:
+    candidates = {f"S{i:02d}": _long(volume=50.0 - i) for i in range(20)} | {"BAD": replace(_long(volume=99.0), **{field: float("nan")})}
+
+    symbols = [pick.symbol for pick in select(candidates, PORTFOLIO, PARAMS)]
+
+    assert symbols == [f"S{i:02d}" for i in range(20)]
+
+
 def _session(close_hour: int = 16) -> MarketSession:
     return MarketSession(datetime(2024, 3, 4, 9, 30, tzinfo=MARKET_TZ), datetime(2024, 3, 4, close_hour, 0, tzinfo=MARKET_TZ))
 

@@ -9,12 +9,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from math import isfinite
 from typing import cast
 
 import pandas as pd
 
 from trading_agent_framework.entities.enums import PositionSide
 from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_strategies.common.indicators import true_range
 from trading_agent_strategies.orb.parameters import OrbParameters
 
 _CENT = Decimal("0.01")
@@ -58,12 +60,11 @@ def wilder_atr(daily: pd.DataFrame, period: int) -> float | None:
     """
     if len(daily) < period + 1:
         return None
-    previous = daily["close"].shift(1)
-    ranges = pd.concat([daily["high"] - daily["low"], (daily["high"] - previous).abs(), (daily["low"] - previous).abs()], axis=1).max(axis=1)
-    true_ranges = ranges.iloc[1:].tolist()
+    high, low, close = (cast(pd.Series, daily[column]) for column in ("high", "low", "close"))
+    true_ranges = true_range(high, low, close).iloc[1:].tolist()
     atr = sum(true_ranges[:period]) / period
-    for true_range in true_ranges[period:]:
-        atr = (atr * (period - 1) + true_range) / period
+    for value in true_ranges[period:]:
+        atr = (atr * (period - 1) + value) / period
     return float(atr)
 
 
@@ -115,10 +116,16 @@ def select(candidates: Mapping[str, Candidate], portfolio: Decimal, params: OrbP
     Returns:
         At most `params.positions` picks.
     """
-    eligible = [(symbol, c) for symbol, c in candidates.items() if c.relative_volume > params.min_relative_volume and c.atr > params.min_atr]
+    eligible = [(symbol, c) for symbol, c in candidates.items() if _is_sound(c) and c.relative_volume > params.min_relative_volume and c.atr > params.min_atr]
     eligible.sort(key=lambda item: (-item[1].relative_volume, item[0]))
     picks = (_pick(symbol, candidate, portfolio, params) for symbol, candidate in eligible[: params.positions])
     return [pick for pick in picks if pick is not None]
+
+
+def _is_sound(candidate: Candidate) -> bool:
+    """Whether every figure is finite and every price above 0; anything else is bad data."""
+    prices = (candidate.open, candidate.high, candidate.low, candidate.close)
+    return all(isfinite(value) for value in (*prices, candidate.relative_volume, candidate.atr)) and min(prices) > 0
 
 
 def _pick(symbol: str, candidate: Candidate, portfolio: Decimal, params: OrbParameters) -> Pick | None:
