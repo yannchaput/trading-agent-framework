@@ -17,7 +17,7 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
-from trading_agent_framework.entities import Order, OrderSide
+from trading_agent_framework.entities import Order, OrderSide, PositionSide
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import TradingFrameworkError
@@ -69,7 +69,7 @@ class FalloutDefensiveSwingStrategy(Strategy):
             return
         symbols = self.parameters["symbols"]
         session = self.clock.now().astimezone(MARKET_TZ).date()
-        held = {p.asset.symbol: p.quantity for p in self.get_positions() if p.asset.symbol in symbols and p.quantity > 0}
+        held = {p.asset.symbol: p.quantity for p in self.get_positions() if p.asset.symbol in symbols and p.side is PositionSide.LONG and p.quantity > 0}
         latest = {asset.symbol: price for asset, price in self.get_last_prices(symbols).items()}
         prices: dict[str, Decimal] = {}
         for symbol in symbols:

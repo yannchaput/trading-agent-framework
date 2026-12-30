@@ -361,3 +361,14 @@ def test_a_dip_buy_back_warns_of_no_reset(tmp_path: Path, caplog: pytest.LogCapt
 
     assert [o.side for o in broker.submitted] == [OrderSide.BUY, OrderSide.BUY]
     assert "Strategy resets" not in caplog.text
+
+
+def test_a_short_is_not_taken_for_a_holding(tmp_path: Path) -> None:
+    broker = _broker()
+    broker.positions = [Position(strategy_name=NAME, asset=Asset("XLP"), quantity=D(3), side=PositionSide.SHORT)]
+    strategy = _strategy(broker, tmp_path, SwingState(phase=Phase.CASH, sale_prices={"XLP": D(100), "XLU": D(50)}, last_sale_session=YESTERDAY))
+
+    strategy.on_trading_iteration()
+
+    assert broker.submitted == []
+    assert strategy.store.load().phase is Phase.CASH
