@@ -13,7 +13,7 @@ from tests.strategies.common.all_stocks.all_stocks_helpers import FakeIntradayCl
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_strategies.common.all_stocks.listings import Listing
-from trading_agent_strategies.orb.data import OrbData, orb_data, split_today
+from trading_agent_strategies.orb.data import OrbData, orb_data, split_ratios, split_today
 
 AAPL = Asset("AAPL")
 DAYS = weekdays(date(2020, 8, 3), date(2020, 9, 4))
@@ -105,3 +105,40 @@ def test_split_today_is_the_ratio_of_the_days_split(tmp_path: Path) -> None:
     assert split_today(stocks, "AAPL", date(2020, 8, 6)) == 1.0  # the day before is another company's
     assert split_today(stocks, "AAPL", date(2020, 9, 2)) == split_today(stocks, "AAPL", date(2020, 9, 3)) == 1.0  # no volume
     assert split_today(stocks, "AAPL", date(2020, 9, 7)) == split_today(stocks, "SPY", SPLIT_DAY) == 1.0  # no bar
+
+
+def _two_sessions(traded: tuple[float, float], scale: tuple[float, float]) -> pd.DataFrame:
+    """Two sessions at these traded prices, with these `traded_volume / volume`."""
+    return pd.concat([daily_bars([day], price, split=1 / factor) for day, price, factor in zip(DAYS[:2], traded, scale, strict=True)])
+
+
+@pytest.mark.parametrize(
+    ("traded", "scale", "expected"),
+    [
+        ((400.0, 102.0), (0.25, 1.0), 4.0),
+        ((10.0, 82.0), (8.0, 1.0), 0.125),  # a reverse split
+        ((100.0, 99.0), (1.0, 1.54), 1.0),  # volumes that differ with no split (TBIO)
+        ((100.0, 95.0), (2.0, 1.0), 1.0),  # a spin-off recorded as a reverse split (RTX)
+        ((100.0, 100.0), (1.0, 1.0), 1.0),
+    ],
+)
+def test_a_split_counts_only_when_the_traded_price_moved_by_it(traded: tuple[float, float], scale: tuple[float, float], expected: float) -> None:
+    assert split_ratios(_two_sessions(traded, scale)).tolist() == pytest.approx([1.0, expected])
+
+
+def test_the_move_is_measured_at_the_open() -> None:
+    bars = _two_sessions((400.0, 200.0), (0.25, 1.0))  # doubled during the day, so its close says less
+    bars.iloc[1, bars.columns.get_indexer(["open"])] = 100.0
+
+    assert split_ratios(bars).tolist() == pytest.approx([1.0, 4.0])
+
+
+@pytest.mark.parametrize("column", ["open", "close", "volume", "traded_close", "traded_volume"])
+@pytest.mark.parametrize("value", [0.0, float("nan")])
+@pytest.mark.parametrize("row", [0, 1])
+def test_no_split_where_a_price_or_volume_is_missing(column: str, value: float, row: int) -> None:
+    bars = _two_sessions((400.0, 100.0), (0.25, 1.0))
+    bars.iloc[row, bars.columns.get_indexer([column])] = value
+
+    unused = row == 0 and column in ("open", "close")  # of the session before, only the traded close and the volumes count
+    assert split_ratios(bars).tolist() == [1.0, 4.0 if unused else 1.0]

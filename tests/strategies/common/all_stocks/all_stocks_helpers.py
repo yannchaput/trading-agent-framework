@@ -132,6 +132,7 @@ class FakeIntradayClient:
     """Answers `get_stock_bars` with one bar per time step of the request, high and low 1 dollar around `price(symbol, asof)`; no bar when it gives None.
 
     `hidden_by` gives the ticker beside which another one is left out of the answer (DOW beside DD).
+    `first_price` gives the price of a ticker's first bar when it differs from the others.
     """
 
     def __init__(self, price: Callable[[str, str | None], float | None]) -> None:
@@ -139,6 +140,7 @@ class FakeIntradayClient:
         self.requests: list[StockBarsRequest] = []
         self.error: Exception | None = None
         self.hidden_by: dict[str, str] = {}
+        self.first_price: dict[str, float] = {}
 
     def get_stock_bars(self, request_params: StockBarsRequest) -> alpaca_data_models.BarSet:
         self.requests.append(request_params)
@@ -151,7 +153,8 @@ class FakeIntradayClient:
         for symbol in request_params.symbol_or_symbols:
             price = self.price(symbol, request_params.asof)
             if price is not None and self.hidden_by.get(symbol) not in request_params.symbol_or_symbols:
-                payload[symbol] = [bar_payload(stamp, price) for stamp in stamps]
+                prices = [self.first_price.get(symbol, price), *[price] * (len(stamps) - 1)]
+                payload[symbol] = [bar_payload(stamp, close) for stamp, close in zip(stamps, prices, strict=True)]
         return alpaca_data_models.BarSet(payload)
 
     def get_stock_latest_trade(self, request_params: object) -> dict[str, alpaca_data_models.Trade]:

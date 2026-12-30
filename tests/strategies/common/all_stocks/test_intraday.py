@@ -88,10 +88,10 @@ def test_a_missing_dead_company_is_asked_again_as_of_its_last_month(stocks: AllS
 @pytest.mark.parametrize(
     ("price", "kept"),
     [
-        (51.0, True),  # high 52.0: within 2% of the day's 51
-        (51.1, False),
-        (49.1, True),  # low 48.1: within 2% of the day's 49
-        (48.9, False),
+        (52.0, True),  # within 2% of the day's high, 51
+        (52.1, False),
+        (48.1, True),  # within 2% of the day's low, 49
+        (47.9, False),
     ],
 )
 def test_bars_outside_the_days_range_are_another_companys(stocks: AllStocks, price: float, kept: bool) -> None:
@@ -100,6 +100,45 @@ def test_bars_outside_the_days_range_are_another_companys(stocks: AllStocks, pri
     frames = _fetch(client, stocks)(DAY, [BIG])
 
     assert (set(frames), len(client.requests)) == (({BIG}, 1) if kept else (set(), 2))
+
+
+@pytest.mark.parametrize(("price", "kept"), [(50.0, True), (7.0, False)])
+def test_one_wild_print_does_not_remove_a_day_of_minutes(stocks: AllStocks, price: float, kept: bool) -> None:
+    client = FakeIntradayClient(lambda symbol, asof: price)
+    client.first_price = {"BIG": 80.0 if kept else 50.0}
+    fetch = intraday_fetch(client, feed="sip", minutes=1, start=time(9, 30), end=time(16, 0), stocks=stocks)
+
+    assert [len(frame) for frame in fetch(DAY, [BIG]).values()] == ([390] if kept else [])
+
+
+def test_an_empty_answer_for_stocks_that_traded_raises(stocks: AllStocks) -> None:
+    client = FakeIntradayClient(lambda symbol, asof: None)
+
+    with pytest.raises(BacktestDataError, match="2016-03-01.*AAPL, DOW, BIG"):
+        _fetch(client, stocks)(DAY, [AAPL, DOW, BIG])
+
+
+def test_stocks_that_traded_but_have_no_bar_are_named_in_one_warning(stocks: AllStocks, caplog: pytest.LogCaptureFixture) -> None:
+    client = FakeIntradayClient(lambda symbol, asof: {"AAPL": 100.0, "SAVE": 7.0}.get(symbol))  # SAVE's are another company's
+
+    assert set(_fetch(client, stocks)(DAY, [AAPL, DOW, BIG, SAVE, Asset("SPY")])) == {AAPL}
+
+    [record] = caplog.records
+    assert (record.levelname, "DOW, BIG, SAVE" in record.getMessage(), "SPY" in record.getMessage()) == ("WARNING", True, False)
+
+
+def test_answers_that_are_all_another_companys_do_not_stop_a_run(tmp_path: Path) -> None:
+    dead = [_dead(ticker, date(2024, 9, 9)) for ticker in ("BIG", "SAVE", "TUP")]
+    client = FakeIntradayClient(lambda symbol, asof: 7.0)
+
+    assert _fetch(client, stocks_with_bars(tmp_path, dict.fromkeys(dead, daily_bars(DAYS, 50.0))))(DAY, [BIG, SAVE, Asset("TUP")]) == {}
+
+
+def test_one_or_two_stocks_without_a_bar_do_not_stop_a_run(stocks: AllStocks, caplog: pytest.LogCaptureFixture) -> None:
+    client = FakeIntradayClient(lambda symbol, asof: None)
+
+    assert _fetch(client, stocks)(DAY, [AAPL, BIG]) == {}
+    assert len(caplog.records) == 1
 
 
 def test_a_bar_of_another_company_is_replaced_by_the_right_one(stocks: AllStocks) -> None:

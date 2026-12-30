@@ -5,6 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
+from typing import cast
+
+import numpy as np
+import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.day_cache import DayCache
@@ -51,16 +55,38 @@ def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: Alpac
     return OrbData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=add_flat_bars), opening=DayPagedData(daily, opening, keep_days=15))
 
 
-def split_today(stocks: AllStocks, ticker: str, day: date) -> float:
-    """Shares after the split effective on `day` for one share before; 1.0 without a split, or when a volume is missing.
+def split_ratios(daily: pd.DataFrame) -> pd.Series:
+    """Shares after a split for one share before, per session; 1.0 without a split.
 
-    A split is public before the open, so only this ratio is returned, never the day's price or volume.
+    The adjusted and traded volumes give the ratio, but they also differ on days without a split (`TBIO`), and Alpaca
+    records a spin-off as a reverse split (`RTX`): it counts only when the traded price really moved by it at the open.
+
+    Args:
+        daily: One company's daily bars, oldest first, with `open`, `close`, `volume`, `traded_close` and `traded_volume`.
+
+    Returns:
+        The ratio of each session; 1.0 for the first, and where a price or volume is 0 or missing. A session's value uses its
+        opening price, so it may be used from the open on, not before.
+    """
+    columns = ("open", "close", "volume", "traded_close", "traded_volume")
+    opens, closes, volumes, traded_closes, traded_volumes = (cast(pd.Series, daily[column]).where(daily[column] > 0) for column in columns)
+    scale = traded_volumes / volumes
+    ratio = scale / scale.shift()
+    move = opens * traded_closes / closes / traded_closes.shift()
+    real = np.abs(np.log(move * ratio)) < np.abs(np.log(move))
+    return ratio.where(real, 1.0)
+
+
+def split_today(stocks: AllStocks, ticker: str, day: date) -> float:
+    """The `split_ratios` of `day` for the company that has the ticker then; 1.0 without a bar that day.
+
+    Like it, to be used from the open of `day` on. Only the ratio is returned, never the day's prices or volume.
     """
     owner = owner_at([listing for listing in stocks.listings if listing.ticker == ticker], day)
     if owner is None:
         return 1.0
-    bars = read_bars(stocks.cache_dir, owner.file, ["volume", "traded_close", "traded_volume"]).loc[owner.first_session.isoformat() : day.isoformat()].tail(2)
-    if len(bars) < 2 or bars.index[-1].date() != day or not (bars[["volume", "traded_volume"]] > 0).all(axis=None):
+    columns = ["open", "close", "volume", "traded_close", "traded_volume"]
+    bars = read_bars(stocks.cache_dir, owner.file, columns).loc[owner.first_session.isoformat() : day.isoformat()].tail(2)
+    if bars.empty or bars.index[-1].date() != day:
         return 1.0
-    before, today = bars["traded_volume"] / bars["volume"]
-    return today / before
+    return split_ratios(bars).iloc[-1]

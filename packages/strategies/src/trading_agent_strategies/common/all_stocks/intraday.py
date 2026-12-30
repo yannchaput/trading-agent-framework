@@ -6,6 +6,7 @@ bring them back before it leaves a stock out, because the cache records an absen
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from functools import partial
@@ -24,7 +25,10 @@ from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
 
+logger = logging.getLogger(__name__)
+
 STOCKS_PER_REQUEST = 500
+OUTAGE_STOCKS = 3  # an answer without a bar for this many stocks that traded that day is a failure, not a quiet morning
 RANGE_TOLERANCE = 0.02  # adjusted prices are rounded, so the day's traded low and high are not exact
 RATE_LIMIT_WAIT = 60.0  # seconds; Alpaca allows 200 requests a minute, and its SDK gives up after about 9 seconds
 
@@ -49,10 +53,12 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
         minutes: Length of a bar.
         start: Market time of the first bar's open.
         end: Market time of the last bar's close.
-        stocks: The universe that says which company a ticker is; without it every ticker is read as today's company.
+        stocks: The universe that says which company a ticker is, and which stocks traded that day. Without it every
+            ticker is read as today's company, and an empty answer cannot be told from a quiet day: it is taken as it is.
 
     Returns:
-        The function. It raises `BacktestDataError` when a request fails.
+        The function. It raises `BacktestDataError` when a request fails, or when Alpaca has nothing at all for at least
+        `OUTAGE_STOCKS` stocks that traded that day; fewer stocks left without bars are only named in a warning.
     """
     owner = _owners(stocks) if stocks is not None else lambda asset, day: None
 
@@ -81,6 +87,7 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
         gone = {asset for asset, listing in listings.items() if listing.gone}
         today = [asset for asset in assets if asset not in gone]
         frames = ask(day, today, None)
+        answered = bool(frames)
 
         # From here on the answer can be another company's: it counts only inside the prices the right one traded at that
         # day. A stock without a daily bar did not trade, so there is nothing to ask for.
@@ -90,7 +97,9 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
                 ranges[asset] = traded
 
         def ask_checked(wanted: Sequence[Asset], asof: date) -> None:
+            nonlocal answered
             answer = ask(day, wanted, asof)
+            answered = answered or bool(answer)
             frames.update({asset: frame for asset, frame in answer.items() if _inside(frame, ranges[asset])})
 
         # A stock of today can be missing because its security number changed since (TNDM).
@@ -104,6 +113,12 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
                 months.setdefault(f"{listings[asset].last_session:%Y-%m}", []).append(asset)
         for group in months.values():
             ask_checked(group, min(listings[asset].last_session for asset in group))
+
+        absent = ", ".join(asset.symbol for asset in ranges if asset not in frames)
+        if not answered and len(ranges) >= OUTAGE_STOCKS:
+            raise BacktestDataError(f"Alpaca has no {minutes}-minute bar of {day} for any of the stocks asked, although these traded that day: {absent}")
+        if absent:
+            logger.warning("No %d-minute bars between %s and %s on %s for stocks that traded that day: %s", minutes, start, end, day, absent)
         return frames
 
     return fetch
@@ -141,6 +156,6 @@ def _traded_range(stocks: AllStocks, listing: Listing, day: date) -> tuple[float
 
 
 def _inside(frame: pd.DataFrame, traded: tuple[float, float]) -> bool:
-    """Whether every bar is within the day's range, give or take the tolerance."""
+    """Whether the median close is within the day's range, give or take the tolerance: one wild print says nothing about the company."""
     low, high = traded
-    return bool(frame["low"].min() >= low * (1 - RANGE_TOLERANCE) and frame["high"].max() <= high * (1 + RANGE_TOLERANCE))
+    return bool(low * (1 - RANGE_TOLERANCE) <= frame["close"].median() <= high * (1 + RANGE_TOLERANCE))
