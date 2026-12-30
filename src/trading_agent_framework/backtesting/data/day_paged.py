@@ -44,6 +44,7 @@ class DayPagedData(BacktestDataSource):
         self.name = inner.name
         # day -> the bars of each asset read so far; None for an asset without any
         self._pages: dict[date, dict[Asset, pd.DataFrame | None]] = {}
+        self._last_sessions: tuple[date, date, list[MarketSession]] | None = None  # the last answer of `_sessions_between`
         self._lock = threading.Lock()  # a strategy may read from several threads
 
     def load(self, assets: Sequence[Asset], start: datetime, end: datetime, timestep: str) -> None:
@@ -125,8 +126,15 @@ class DayPagedData(BacktestDataSource):
         return self._inner.company_name(asset, at)
 
     def _sessions_between(self, first: date, last: date) -> list[MarketSession]:
-        """Sessions of the days `first` to `last`, both included."""
-        return self._inner.sessions(datetime.combine(first, time(), MARKET_TZ), datetime.combine(last, time(), MARKET_TZ))
+        """Sessions of the days `first` to `last`, both included.
+
+        The last answer is kept: the broker asks for the same days every minute, and a source can scan its whole calendar each time.
+        """
+        kept = self._last_sessions
+        if kept is None or kept[:2] != (first, last):
+            sessions = self._inner.sessions(datetime.combine(first, time(), MARKET_TZ), datetime.combine(last, time(), MARKET_TZ))
+            kept = self._last_sessions = (first, last, sessions)
+        return kept[2]
 
     def _visible(self, session: MarketSession, assets: Sequence[Asset], cutoff: datetime) -> dict[Asset, pd.DataFrame]:
         """The session's bars closed at or before `cutoff`."""

@@ -14,7 +14,7 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 
 - **Nothing is held overnight.** The exit is one minute before the session's own close, early closes included. In a backtest a position found the next morning is a bug and ends the run (`FatalStrategyError`, which only `on_trading_iteration` can use); after the last session it is an error in the log.
 - **A failed download ends the run**: a day without data would look like a quiet day.
-- **A backtest iterates once a day, but its clock moves by one minute** (`max_wait_slice`): a filled entry must get its stop before the next bar.
+- **A backtest iterates once a day, but its clock moves by one minute until the exit** (`max_wait_slice`): a filled entry must get its stop before the next bar. Not at night: every step of the clock keeps an equity sample in memory for the whole run.
 - **The monthly lists are ranked here, not by the all-stocks universe**, which refuses months before March 2017, and ranks on 63 sessions; ORB ranks on the last session before the month, from February 2016.
 - **Levels, sizes and the $5 and $0.50 limits use the prices traded that day; past volumes and the ATR are brought to today's shares** with `split_ratios` and `split_today`. Never with `traded_volume / volume` or `traded_close / close`: they hold splits that never happened.
 - **`split_today` reads today's daily bar, so only its ratio may leave it**, and only once the market is open: a split is public by then, the rest of the bar is not.

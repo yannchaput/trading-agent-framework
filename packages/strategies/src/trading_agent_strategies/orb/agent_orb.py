@@ -6,6 +6,7 @@ entry for the first 20. `Desk` protects each fill with a stop; one minute before
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -41,8 +42,8 @@ SPLIT_MOVE = 0.02
 class OrbStrategy(OrderLoggingStrategy):
     """The article's rules on top of `Desk`; a backtest only, for now.
 
-    A backtest iterates once a day, at 09:35; its clock then moves by one minute, so that a filled entry gets its stop
-    before the next bar.
+    A backtest iterates once a day, at 09:35; its clock then moves by one minute until the exit, so that a filled entry
+    gets its stop before the next bar.
     """
 
     allow_short = True
@@ -77,13 +78,12 @@ class OrbStrategy(OrderLoggingStrategy):
     # --- lifecycle -------------------------------------------------------------------
 
     def initialize(self) -> None:
-        """Refuse a broker that cannot short, then set the pace of a backtest."""
+        """Refuse a broker that cannot short."""
         if (problem := self.broker.shorting_problem()) is not None:
             raise FatalStrategyError(problem)
         if self._data is None:
             raise FatalStrategyError("ORB only runs in a backtest for now")
         self.sleeptime = "1D"
-        self.clock.max_wait_slice = 60.0  # on this run's clock only
 
     def before_starting_trading(self) -> None:
         """Paper and live, at the open: close what a halt or an outage left from an earlier day."""
@@ -100,12 +100,16 @@ class OrbStrategy(OrderLoggingStrategy):
         except BacktestError as exc:  # missing data would make a quiet day of a failed download
             raise FatalStrategyError(str(exc)) from exc
         self.desk.enter(picks)
+        if self.is_backtesting:
+            self.clock.max_wait_slice = 60.0  # on this run's clock only
 
     def before_market_closes(self) -> None:
         """One minute before the close: cancel every order and close every position."""
         session = self.clock.next_session()  # the current one until its close
         if session is not None:
             self.desk.flatten(session.close)
+        if self.is_backtesting:
+            self.clock.max_wait_slice = math.inf  # each step keeps an equity sample in memory: none for nights and weekends
 
     def on_strategy_end(self) -> None:
         """Backtest: report a position that survived the last close, which no next morning can find."""

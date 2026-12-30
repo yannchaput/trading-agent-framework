@@ -16,6 +16,7 @@ from alpaca.data.requests import StockBarsRequest
 from tests.fakes import ET, FakeBroker, FakeClock, FakeTradingClient, et, make_alpaca_calendar
 from tests.strategies.common.all_stocks.all_stocks_helpers import daily_bars, stocks_with_bars, weekdays
 
+from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.runner import BacktestResult
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.entities.enums import OrderSide
@@ -362,3 +363,15 @@ def test_a_broker_that_does_not_short_is_refused(tmp_path: Path) -> None:
         OrbStrategy(broker, mode=TradingMode.PAPER, project_root=tmp_path).initialize()
 
     assert str(failure.value) == problem
+
+
+def test_the_clock_moves_by_the_minute_only_while_trades_are_open(rig: Rig) -> None:
+    """Every step of the clock leaves an equity sample in memory for the whole run, so none is spent on nights and weekends."""
+    friday, monday = date(2016, 3, 18), date(2016, 3, 21)
+    rig.trade_a_and_b(friday, monday)
+
+    rig.run(friday, monday)
+
+    assert rig.strategy is not None and isinstance(rig.strategy.broker, BacktestBroker)
+    minutes = 385  # from 09:35 to 16:00
+    assert 2 * minutes <= len(rig.strategy.broker.ledger.equity) < 2 * minutes + 20

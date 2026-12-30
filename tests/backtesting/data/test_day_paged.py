@@ -228,3 +228,19 @@ def test_with_one_kept_day_there_is_no_price_before_the_first_bar(tmp_path: Path
     source, _, _ = _source(tmp_path, keep_days=1)
 
     assert source.bars(AAA, _at(DAYS[1], "09:30") + timedelta(seconds=30), 1, "minute") is None
+
+
+def test_the_calendar_is_read_once_a_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The inner source scans its whole calendar at each call, and the broker asks for bars every minute."""
+    source, _, inner = _source(tmp_path, keep_days=1)
+    calls: list[tuple[datetime, datetime]] = []
+    sessions = inner.sessions
+    monkeypatch.setattr(inner, "sessions", lambda start, end: calls.append((start, end)) or sessions(start, end))
+
+    for day in DAYS[:2]:
+        for clock in ("09:31", "10:00", "13:00"):
+            for asset in (AAA, BBB):
+                bars = source.bars(asset, _at(day, clock), 1, "minute")
+                assert bars is not None and bars.df.index[-1] == _at(day, clock)
+
+    assert len(calls) == 2
