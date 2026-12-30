@@ -1,0 +1,547 @@
+"""ORB's order desk: the life of a trade in a backtest, then what a real broker can do wrong."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from decimal import Decimal as D
+from pathlib import Path
+
+import pytest
+from tests.fakes import FakeBroker, FakeClock, FrameDataSource, et, make_session, minute_ohlc
+
+from trading_agent_framework.backtesting.broker import BacktestBroker
+from trading_agent_framework.backtesting.clock import BacktestClock
+from trading_agent_framework.brokers.base import Broker
+from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.core import Strategy
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
+from trading_agent_framework.entities.order import Order
+from trading_agent_framework.entities.position import Position
+from trading_agent_framework.utils.clock import MarketClock
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, JanusRefusedError, OrderValidationError
+from trading_agent_strategies.orb.desk import Desk, OrbTrade
+from trading_agent_strategies.orb.parameters import OrbParameters
+from trading_agent_strategies.orb.signals import Pick
+
+DAY = date(2026, 9, 1)
+CLOSE = et(2026, 9, 1, 16, 0)
+LONG, SHORT = PositionSide.LONG, PositionSide.SHORT
+BUY, SELL = OrderSide.BUY, OrderSide.SELL
+
+Row = tuple[float, float, float, float, float]
+FLAT: Row = (100.0, 100.2, 99.8, 100.0, 1000.0)
+UP: Row = (100.0, 101.5, 100.0, 101.2, 1000.0)  # fills a long entry at 101
+HIGH: Row = (101.2, 101.4, 100.9, 101.2, 1000.0)
+DOWN: Row = (100.0, 100.0, 98.5, 98.8, 1000.0)  # fills a short entry at 99
+LOW: Row = (98.8, 99.1, 98.6, 98.8, 1000.0)
+
+LONG_PICK = Pick("AAA", LONG, D("101"), D("100.5"), D(4), 3.0, 5.0)
+SHORT_PICK = Pick("BBB", SHORT, D("99"), D("99.5"), D(4), 2.0, 5.0)
+
+
+class HookStrategy(Strategy):
+    """Forwards the order hooks to the desk, as the ORB strategy does."""
+
+    desk: Desk
+
+    def on_filled_order(self, position: Position | None, order: Order, price: D, quantity: D, multiplier: int) -> None:
+        self.desk.on_filled(order, price, quantity)
+
+    def on_canceled_order(self, order: Order) -> None:
+        self.desk.on_canceled(order)
+
+
+class Rig:
+    """A desk on a broker, with the executor delivering the order events while the strategy waits."""
+
+    def __init__(self, broker: Broker, mode: TradingMode, folder: Path) -> None:
+        self.strategy = HookStrategy(broker, mode=mode, project_root=folder)
+        broker.tracker.listeners.append(self.strategy.executor._events)
+        self.log = folder / "trades.jsonl"
+        self.desk = self.strategy.desk = Desk(self.strategy, OrbParameters(), lambda: self.log)
+
+    def rows(self) -> list[dict[str, str]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def trade(self, symbol: str) -> OrbTrade:
+        return self.desk.trades[symbol]
+
+
+class BacktestRig(Rig):
+    """Minute bars from 09:35 on, one step a minute. `start` is the simulated time when the desk enters."""
+
+    def __init__(self, folder: Path, frames: dict[str, list[Row]], *, start: datetime | None = None) -> None:
+        start = start or et(2026, 9, 1, 9, 35)
+        session = make_session(DAY)
+        source = FrameDataSource({(symbol, "minute"): minute_ohlc(start, rows) for symbol, rows in frames.items()}, [session])
+        clock = BacktestClock(start, [session])
+        self.broker = BacktestBroker("orb", data_source=source, clock=clock, sessions=[session], budget=D(10000), timestep="minute", allow_short=True)
+        clock.on_advance = self.broker.on_advance
+        super().__init__(self.broker, TradingMode.BACKTESTING, folder)
+
+    def minutes(self, count: int = 1) -> None:
+        for _ in range(count):
+            self.strategy.sleep(60)
+
+
+class LiveBroker(FakeBroker):
+    """A venue whose events the test sends: it can refuse orders, lose events and leave cancels unconfirmed."""
+
+    def __init__(self, clock: MarketClock) -> None:
+        super().__init__(clock, "orb")
+        self.allow_short = True
+        self.last_prices = {"AAA": D(100), "BBB": D(100)}
+        self.refuse: Callable[[Order], Exception | None] = lambda order: None
+        self.confirms_cancels = True
+        self.fills_markets = True
+        self.unborrowable: set[str] = set()
+
+    def is_shortable(self, symbol: str) -> bool:
+        return symbol not in self.unborrowable
+
+    def _submit_order(self, order: Order) -> Order:
+        if (error := self.refuse(order)) is not None:
+            raise error
+        super()._submit_order(order)
+        if order.order_type is OrderType.MARKET and self.fills_markets:
+            self.fill(order, D(100))
+        return order
+
+    def cancel_order(self, order: Order) -> None:
+        super().cancel_order(order)
+        if self.confirms_cancels:
+            self.tracker.process_trade_event(order, OrderEvent.CANCELED)
+
+    def fill(self, order: Order, price: D, quantity: D | None = None, *, moves_position: bool = True) -> None:
+        """Fill `quantity` more shares (default: the rest), and move the position unless the venue lags."""
+        assert order.quantity is not None
+        rest = order.quantity - order.filled_quantity
+        quantity = quantity or rest
+        order.avg_fill_price = price
+        if moves_position:
+            self.move(order, quantity)
+        self.tracker.process_trade_event(order, OrderEvent.FILLED if quantity == rest else OrderEvent.PARTIALLY_FILLED, price=price, filled_quantity=quantity)
+
+    def move(self, order: Order, quantity: D) -> None:
+        """Change the position by a fill; crossing zero is what the desk must never cause."""
+        old = next((p for p in self.positions if p.asset == order.asset), None)
+        held = D(0) if old is None else (old.quantity if old.side is LONG else -old.quantity)
+        new = held + (quantity if order.side is BUY else -quantity)
+        assert held * new >= 0, "the desk reversed a position"
+        self.positions = [p for p in self.positions if p.asset != order.asset]
+        if new:
+            self.positions.append(Position(strategy_name="orb", asset=order.asset, quantity=abs(new), side=LONG if new > 0 else SHORT, avg_fill_price=D(100)))
+
+    def lose_fill(self, order: Order, price: D) -> None:
+        """Fill the order at the venue only: no event reaches the tracker."""
+        assert order.quantity is not None
+        self.move(order, order.quantity)
+        self.remote_orders[order.identifier] = Order(
+            strategy_name="orb",
+            asset=order.asset,
+            side=order.side,
+            order_type=order.order_type,
+            quantity=order.quantity,
+            identifier=order.identifier,
+            status=OrderStatus.FILL,
+            filled_quantity=order.quantity,
+            avg_fill_price=price,
+        )
+
+
+class LiveRig(Rig):
+    def __init__(self, folder: Path, *, now: datetime | None = None) -> None:
+        self.clock = FakeClock(now or et(2026, 9, 1, 9, 35), [make_session(DAY), make_session(DAY + timedelta(days=1))])
+        self.broker = LiveBroker(self.clock)
+        super().__init__(self.broker, TradingMode.PAPER, folder)
+
+    def deliver(self) -> None:
+        """Run the hooks of the events that reached the tracker."""
+        self.strategy.executor._dispatch_events()
+
+    def order(self, identifier: str | None) -> Order:
+        assert identifier is not None
+        order = self.broker.get_tracked_order(identifier)
+        assert order is not None
+        return order
+
+    def open(self, pick: Pick) -> OrbTrade:
+        """Enter one stock, fill it at its level and let the desk protect it."""
+        self.desk.enter([pick])
+        self.broker.fill(self.order(self.trade(pick.symbol).entry_order_id), pick.entry)
+        self.deliver()
+        return self.trade(pick.symbol)
+
+    def markets(self) -> list[Order]:
+        return [order for order in self.broker.submitted if order.order_type is OrderType.MARKET]
+
+    def stops(self) -> list[Order]:
+        return [order for order in self.broker.submitted if order.order_type is OrderType.STOP and order.intent is OrderIntent.CLOSE]
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+
+
+# --- a day in a backtest ---------------------------------------------------------------
+
+
+def test_long_and_short_entries_are_stop_orders_with_intent_open(tmp_path: Path) -> None:
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT] * 3, "BBB": [FLAT] * 3})
+    rig.desk.enter([LONG_PICK, SHORT_PICK])
+    orders = rig.broker.tracker.get_active_orders()
+    assert [(o.asset.symbol, o.side, o.order_type, o.stop_price, o.quantity, o.intent) for o in orders] == [
+        ("AAA", BUY, OrderType.STOP, D("101"), D(4), OrderIntent.OPEN),
+        ("BBB", SELL, OrderType.STOP, D("99"), D(4), OrderIntent.OPEN),
+    ]
+    assert rig.trade("AAA").day == DAY
+
+
+def test_fill_places_the_protective_stop_on_the_other_side_with_intent_close(tmp_path: Path) -> None:
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT, UP, HIGH], "BBB": [FLAT, DOWN, LOW]})
+    rig.desk.enter([LONG_PICK, SHORT_PICK])
+    rig.minutes()
+    orders = rig.broker.tracker.get_active_orders()
+    assert [(o.asset.symbol, o.side, o.order_type, o.stop_price, o.quantity, o.intent) for o in orders] == [
+        ("AAA", SELL, OrderType.STOP, D("100.5"), D(4), OrderIntent.CLOSE),
+        ("BBB", BUY, OrderType.STOP, D("99.5"), D(4), OrderIntent.CLOSE),
+    ]
+    assert (rig.trade("AAA").held, rig.trade("AAA").entry_price) == (D(4), D("101"))
+
+
+def test_a_stop_crossed_inside_the_entry_bar_only_fills_on_a_later_bar(tmp_path: Path) -> None:
+    # The entry bar also trades at 100, below the stop: that price may be older than the entry, so it must not count.
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT, UP, HIGH, (100.4, 100.4, 100.0, 100.1, 1000.0)]})
+    rig.desk.enter([LONG_PICK])
+    rig.minutes(2)
+    assert rig.trade("AAA").held == D(4)
+    rig.minutes()
+    assert rig.desk.trades == {}
+    assert rig.rows()[0]["exit_price"] == "100.4"  # the bar opened below the stop
+
+
+def test_flatten_cancels_entries_and_stops_then_closes_both_sides(tmp_path: Path) -> None:
+    start = et(2026, 9, 1, 15, 58)
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT, UP, HIGH], "BBB": [FLAT, DOWN, LOW], "CCC": [FLAT] * 3}, start=start)
+    rig.desk.enter([LONG_PICK, SHORT_PICK, Pick("CCC", LONG, D("105"), D("104"), D(4), 1.5, 10.0)])
+    rig.minutes()
+    rig.desk.flatten(CLOSE)
+    assert rig.strategy.get_datetime() == et(2026, 9, 1, 15, 59)  # one pass, no waiting
+    assert [(o.asset.symbol, o.side, o.order_type, o.intent) for o in rig.broker.tracker.get_active_orders()] == [
+        ("AAA", SELL, OrderType.MARKET, OrderIntent.CLOSE),
+        ("BBB", BUY, OrderType.MARKET, OrderIntent.CLOSE),
+    ]
+    rig.minutes()
+    assert rig.broker.pull_positions() == [] and rig.desk.trades == {}
+    assert [row["exit_reason"] for row in rig.rows()] == ["close", "close"]
+
+
+def test_closed_trade_is_logged_with_side_and_pnl(tmp_path: Path) -> None:
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT, UP, (101.2, 101.2, 100.0, 100.2, 1000.0)], "BBB": [FLAT, DOWN, (98.8, 99.8, 98.8, 99.7, 1000.0)]})
+    rig.desk.enter([LONG_PICK, SHORT_PICK])
+    rig.minutes(2)
+    common = {"day": "2026-09-01", "quantity": "4", "exit_reason": "stop"}
+    assert rig.rows() == [
+        {**common, "symbol": "AAA", "side": "long", "entry_level": "101", "entry_price": "101", "exit_price": "100.5", "stop_price": "100.5", "pnl": "-2.0"},
+        {**common, "symbol": "BBB", "side": "short", "entry_level": "99", "entry_price": "99", "exit_price": "99.5", "stop_price": "99.5", "pnl": "-2.0"},
+    ]
+    assert rig.broker.get_account().cash == D(9996)
+
+
+# --- refusals --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("error", [BrokerError("down"), OrderValidationError("bad"), JanusRefusedError("another slice"), BacktestError("no data")])
+def test_refused_entry_is_logged_and_not_retried(tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception) -> None:
+    rig = LiveRig(tmp_path)
+    rig.broker.refuse = lambda order: error if order.asset.symbol == "AAA" else None
+    rig.desk.enter([LONG_PICK, SHORT_PICK])
+    assert list(rig.desk.trades) == ["BBB"]
+    assert any("AAA" in record.getMessage() and str(error) in record.getMessage() for record in caplog.records)
+    rig.broker.refuse = lambda order: None
+    rig.desk.reconcile()
+    assert [order.asset.symbol for order in rig.broker.submitted] == ["BBB"]
+
+
+def test_stock_that_cannot_be_borrowed_is_skipped_and_not_replaced(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.broker.unborrowable = {"AAA", "BBB"}  # matters for the short only
+    rig.desk.enter([SHORT_PICK, LONG_PICK])
+    assert [order.asset.symbol for order in rig.broker.submitted] == ["AAA"]
+
+
+def test_a_stock_already_in_the_book_is_not_entered_again(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    trade = rig.open(LONG_PICK)
+    rig.desk.enter([LONG_PICK])
+    assert rig.trade("AAA") is trade and len(rig.broker.submitted) == 2
+
+
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+def test_refused_protective_stop_closes_at_market(tmp_path: Path, pick: Pick) -> None:
+    rig = LiveRig(tmp_path)
+    rig.broker.refuse = lambda order: BrokerError("price passed") if order.order_type is OrderType.STOP and order.intent is OrderIntent.CLOSE else None
+    rig.desk.enter([pick])
+    rig.broker.fill(rig.order(rig.trade(pick.symbol).entry_order_id), pick.entry)
+    rig.deliver()
+    assert [(order.quantity, order.intent) for order in rig.markets()] == [(D(4), OrderIntent.CLOSE)]
+    assert rig.broker.positions == [] and rig.desk.trades == {}
+    assert rig.rows()[0]["exit_reason"] == "stop_refused"
+
+
+def test_stop_rejected_after_it_was_accepted_closes_at_market(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    trade = rig.open(LONG_PICK)
+    rig.broker.tracker.process_trade_event(rig.order(trade.stop_order_id), OrderEvent.ERROR)
+    rig.desk.reconcile()
+    rig.deliver()
+    assert len(rig.stops()) == 1 and rig.broker.positions == []
+
+
+def test_stop_refused_before_the_position_shows_is_retried_by_reconcile(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.order(rig.trade("AAA").entry_order_id)
+    rig.broker.fill(entry, D(101), moves_position=False)
+    rig.deliver()  # the stop is refused: nothing to close yet
+    trade = rig.trade("AAA")
+    assert (trade.held, trade.stop_order_id, trade.exit_order_id) == (D(4), None, None)
+    rig.desk.reconcile()
+    assert len(rig.broker.submitted) == 1
+    rig.broker.move(entry, D(4))
+    rig.desk.reconcile()
+    assert trade.stop_order_id == rig.stops()[0].identifier and rig.markets() == []
+
+
+def test_refused_close_is_retried_by_reconcile(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.broker.refuse = lambda order: BrokerError("down") if order.intent is OrderIntent.CLOSE else None
+    trade = rig.open(LONG_PICK)
+    assert (trade.held, trade.exit_order_id) == (D(4), None)
+    rig.broker.refuse = lambda order: None
+    rig.desk.reconcile()
+    rig.deliver()
+    assert len(rig.markets()) == 1 and rig.stops() == [] and rig.desk.trades == {}
+
+
+# --- cancels ---------------------------------------------------------------------------
+
+
+def _at_exit(tmp_path: Path) -> LiveRig:
+    """AAA held behind its stop at 15:59, with cancels nobody confirms."""
+    rig = LiveRig(tmp_path, now=et(2026, 9, 1, 15, 59))
+    rig.open(LONG_PICK)
+    rig.broker.confirms_cancels = False
+    return rig
+
+
+def test_stop_filled_during_its_cancel_sends_no_reverse_order(tmp_path: Path) -> None:
+    rig = _at_exit(tmp_path)
+    stop = rig.stops()[0]
+    rig.clock.on_wait = lambda: None if stop.is_filled() else rig.broker.fill(stop, D("100.5"))
+    rig.desk.flatten(CLOSE)
+    assert rig.markets() == [] and rig.broker.positions == []
+    assert [row["exit_reason"] for row in rig.rows()] == ["stop"]
+
+
+def test_stop_partly_filled_during_its_cancel_closes_the_rest(tmp_path: Path) -> None:
+    rig = _at_exit(tmp_path)
+    stop = rig.stops()[0]
+    rig.broker.fill(stop, D(99), D(1))
+    rig.broker.confirms_cancels = True
+    rig.desk.flatten(CLOSE)
+    assert [order.quantity for order in rig.markets()] == [D(3)]
+    row = rig.rows()[0]
+    assert (row["quantity"], row["exit_price"], row["pnl"]) == ("4", "99.75", "-5")
+
+
+def test_unconfirmed_cancel_is_retried_until_the_deadline_without_a_second_close(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = _at_exit(tmp_path)
+    rig.desk.flatten(CLOSE)
+    assert len(rig.broker.canceled) > 1
+    assert rig.markets() == []
+    assert et(2026, 9, 1, 15, 59, 40) <= rig.clock.now() <= CLOSE
+    assert "AAA" in rig.desk.trades and any("AAA" in error for error in _errors(caplog))
+
+
+def test_the_broker_is_asked_about_a_cancelled_order_only_after_20_seconds(tmp_path: Path) -> None:
+    # Alpaca shows `pending_cancel`, which reads as cancelled: asked too early, a live stop would look gone.
+    rig = _at_exit(tmp_path)
+    start = rig.clock.now()
+    asked: list[float] = []
+    stop = rig.stops()[0]
+
+    def refresh(order: Order) -> None:
+        asked.append((rig.clock.now() - start).total_seconds())
+        rig.broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
+
+    rig.broker.refresh_order = refresh  # the only read of the venue's status
+    rig.desk.flatten(CLOSE)
+    assert stop.is_canceled() and len(asked) == 1 and asked[0] >= 20
+    assert len(rig.markets()) == 1 and rig.broker.positions == [] and rig.desk.trades == {}
+
+
+def test_one_failing_stock_does_not_stop_the_others(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path, now=et(2026, 9, 1, 15, 59))
+    rig.open(LONG_PICK)
+    rig.open(SHORT_PICK)
+    rig.broker.refuse = lambda order: BrokerError("halted") if order.asset.symbol == "AAA" else None
+    rig.desk.flatten(CLOSE)
+    assert [position.asset.symbol for position in rig.broker.positions] == ["AAA"]
+    assert list(rig.desk.trades) == ["AAA"]
+
+
+def test_refused_close_is_retried_by_flatten(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path, now=et(2026, 9, 1, 15, 59))
+    rig.open(SHORT_PICK)
+    answers = [BrokerError("held for orders"), None]
+    rig.broker.refuse = lambda order: answers.pop(0)
+    rig.desk.flatten(CLOSE)
+    assert answers == [] and rig.broker.positions == [] and rig.desk.trades == {}
+
+
+def test_a_working_close_is_neither_cancelled_nor_sent_twice(tmp_path: Path) -> None:
+    rig = _at_exit(tmp_path)
+    rig.broker.confirms_cancels = True
+    rig.broker.fills_markets = False  # a halted stock
+    rig.desk.flatten(CLOSE)
+    assert len(rig.markets()) == 1 and [order.order_type for order in rig.broker.canceled] == [OrderType.STOP]
+
+
+def test_an_entry_filled_during_its_cancel_is_closed(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path, now=et(2026, 9, 1, 15, 59))
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.confirms_cancels = False
+    rig.clock.on_wait = lambda: None if entry.is_filled() else rig.broker.fill(entry, D(101))
+    rig.desk.flatten(CLOSE)
+    assert rig.stops() == [] and len(rig.markets()) == 1
+    assert rig.broker.positions == [] and rig.desk.trades == {}
+
+
+# --- the check of every minute ---------------------------------------------------------
+
+
+def test_partly_filled_entry_is_cancelled_then_protected_for_what_filled(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.remote_orders[entry.identifier] = entry
+    rig.broker.fill(entry, D(101), D(3))
+    rig.deliver()
+    assert rig.stops() == []  # Alpaca refuses a stop while the entry rests
+    rig.desk.reconcile()
+    assert rig.broker.canceled == [entry]
+    assert [stop.quantity for stop in rig.stops()] == [D(3)] and rig.trade("AAA").held == D(3)
+
+
+def test_unfilled_entry_is_left_working_and_dropped_once_cancelled(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    rig.desk.reconcile()
+    assert rig.broker.canceled == [] and "AAA" in rig.desk.trades
+    rig.broker.tracker.process_trade_event(rig.broker.submitted[0], OrderEvent.CANCELED)
+    rig.deliver()
+    assert rig.desk.trades == {} and rig.rows() == []
+
+
+def test_cancelled_entry_with_a_lost_partial_fill_is_still_protected(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.lose_fill(entry, D(101))
+    remote = rig.broker.remote_orders[entry.identifier]
+    remote.status = OrderStatus.CANCELED
+    rig.broker.tracker.process_trade_event(entry, OrderEvent.CANCELED)
+    rig.deliver()
+    assert [stop.quantity for stop in rig.stops()] == [D(4)]
+
+
+def test_reconcile_puts_back_a_missing_stop_and_books_a_missed_fill(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    trade = rig.open(LONG_PICK)
+    rig.desk.enter([SHORT_PICK])
+    rig.broker.lose_fill(rig.order(rig.trade("BBB").entry_order_id), D(99))
+    rig.broker.tracker.process_trade_event(rig.stops()[0], OrderEvent.CANCELED)  # cancelled outside the strategy
+    rig.deliver()
+    rig.desk.reconcile()
+    assert [(stop.asset.symbol, stop.side) for stop in rig.stops()] == [("AAA", SELL), ("AAA", SELL), ("BBB", BUY)]
+    assert trade.stop_order_id == rig.stops()[1].identifier
+    rig.broker.lose_fill(rig.stops()[1], D("100.4"))
+    rig.desk.reconcile()
+    assert list(rig.desk.trades) == ["BBB"] and rig.rows()[0]["exit_price"] == "100.4"
+    rig.desk.reconcile()  # nothing is missing: nothing is sent
+    assert len(rig.stops()) == 3
+
+
+def test_fill_reported_before_the_answer_to_the_order_is_still_booked(tmp_path: Path) -> None:
+    # Alpaca's stream can be faster than its answer to the submit, which then puts an older status back on the order.
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.fill(entry, D(101))
+    entry.status = OrderStatus.NEW
+    rig.deliver()
+    assert [stop.quantity for stop in rig.stops()] == [D(4)]
+
+
+# --- the next day ----------------------------------------------------------------------
+
+
+def _next_open(rig: LiveRig) -> None:
+    """The halted close expires, and the next session opens."""
+    for order in rig.broker.tracker.get_active_orders():
+        rig.broker.tracker.process_trade_event(order, OrderEvent.CANCELED)
+    rig.deliver()
+    rig.clock.advance((et(2026, 9, 2, 9, 30) - rig.clock.now()).total_seconds())
+
+
+def test_live_position_left_by_a_halt_is_closed_at_the_next_open(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    rig = _at_exit(tmp_path)
+    rig.broker.confirms_cancels = True
+    rig.broker.fills_markets = False
+    rig.desk.flatten(CLOSE)
+    assert any("AAA" in error for error in _errors(caplog))  # logged at the close
+    _next_open(rig)
+    assert len(rig.markets()) == 1  # nothing is sent after the close
+    rig.broker.fills_markets = True
+    rig.desk.close_leftovers()
+    rig.deliver()
+    assert len(rig.markets()) == 2 and rig.broker.positions == [] and rig.desk.trades == {}
+
+
+def test_leftover_stop_whose_expiry_was_lost_is_replaced_by_a_close(tmp_path: Path) -> None:
+    # An outage from before the exit to the next open: the desk still believes in yesterday's stop.
+    rig = LiveRig(tmp_path)
+    rig.open(LONG_PICK)
+    stop = rig.stops()[0]
+    rig.broker.refresh_order = lambda order: rig.broker.tracker.process_trade_event(order, OrderEvent.CANCELED) if order is stop else None
+    rig.broker.confirms_cancels = False  # an order that has ended cannot be cancelled
+    rig.clock.advance(24 * 3600)
+    rig.desk.close_leftovers()
+    rig.deliver()
+    assert len(rig.markets()) == 1 and rig.broker.positions == [] and rig.desk.trades == {}
+
+
+def test_leftover_whose_position_is_gone_is_dropped(tmp_path: Path) -> None:
+    rig = _at_exit(tmp_path)
+    rig.broker.confirms_cancels = True
+    rig.broker.fills_markets = False
+    rig.desk.flatten(CLOSE)
+    _next_open(rig)
+    rig.broker.positions = []
+    rig.desk.close_leftovers()
+    assert rig.desk.trades == {} and len(rig.markets()) == 1
+
+
+def test_close_leftovers_leaves_the_trades_of_today_and_unknown_positions(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    trade = rig.open(LONG_PICK)
+    rig.broker.positions.append(Position(strategy_name="orb", asset=Asset("ZZZ"), quantity=D(5), side=LONG))
+    rig.desk.close_leftovers()
+    assert rig.trade("AAA") is trade and trade.stop_order_id is not None
+    assert rig.broker.canceled == [] and rig.markets() == []
