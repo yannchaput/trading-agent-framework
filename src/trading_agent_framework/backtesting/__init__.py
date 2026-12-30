@@ -8,9 +8,15 @@ calling into a codepath that needs them does. Mirrors `brokers/__init__.py`.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from trading_agent_framework.backtesting.data.base import BacktestDataSource
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.utils import get_version
+
+if TYPE_CHECKING:
+    from trading_agent_framework.backtesting.data.day_cache import DayCache, DayFetch
+    from trading_agent_framework.backtesting.data.day_paged import DayPagedData
 
 __version__ = get_version("trading_agent_framework")
 
@@ -21,6 +27,9 @@ __all__ = [
     "BacktestDataSource",
     "BacktestResult",  # type: ignore
     "CachedDataSource",  # type: ignore
+    "DayCache",
+    "DayFetch",
+    "DayPagedData",
     "YahooBacktestData",  # type: ignore
     "run_backtest",  # type: ignore
     "backtest_window",
@@ -31,6 +40,9 @@ _LAZY = {
     "BacktestBroker": (".broker", "BacktestBroker"),
     "BacktestClock": (".clock", "BacktestClock"),
     "CachedDataSource": (".data.cache", "CachedDataSource"),
+    "DayCache": (".data.day_cache", "DayCache"),
+    "DayFetch": (".data.day_cache", "DayFetch"),
+    "DayPagedData": (".data.day_paged", "DayPagedData"),
     "YahooBacktestData": (".data.yahoo", "YahooBacktestData"),
     "AlpacaBacktestData": (".data.alpaca", "AlpacaBacktestData"),
     "run_backtest": (".runner", "run_backtest"),
