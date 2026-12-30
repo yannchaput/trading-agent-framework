@@ -17,11 +17,12 @@ from decimal import Decimal
 from typing import ClassVar
 
 from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.brokers.shorting import refusal
 from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderStatus
+from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -77,6 +78,9 @@ class Broker(ABC):
         for field_name, size in (("quantity", order.quantity), ("notional", order.notional)):
             if size is not None and size <= 0:
                 raise OrderValidationError(f"{field_name} must be positive, got {size}; the direction goes in `side`, not the sign")
+        # `Strategy.submit_order` checks shorts only when they are on, so an opening sale is stopped here when they are off.
+        if not self.allow_short and order.intent is OrderIntent.OPEN and order.side is OrderSide.SELL:
+            raise OrderValidationError(refusal(order, Decimal(0), Decimal(0), allow_short=False))
         order = self._conform_order(order)
         return self._submit_order(order)
 

@@ -283,6 +283,7 @@ class FakeTradingClient:
 
         self.activities: list[dict[str, Any]] = []
         self.get_calls: list[tuple[str, dict[str, Any]]] = []
+        self.assets: dict[str, Any] = {}  # raw `/assets/{symbol}` answers; an absent symbol is a 404
 
     def submit_order(self, order_data: OrderRequest) -> alpaca_models.Order:
         self.submitted.append(order_data)
@@ -369,6 +370,11 @@ class FakeTradingClient:
         params = dict(data) if isinstance(data, dict) else {}
         self.get_calls.append((path, params))
         self._maybe_raise("get")
+        if path.startswith("/assets/"):
+            symbol = path.removeprefix("/assets/")
+            if symbol not in self.assets:
+                raise make_api_error(404)
+            return self.assets[symbol]
         start = 0
         if "page_token" in params:
             start = next(i for i, item in enumerate(self.activities) if item["id"] == params["page_token"]) + 1

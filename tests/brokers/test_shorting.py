@@ -7,6 +7,7 @@ from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, short_value, signed_quantity
 from trading_agent_framework.entities import Asset, Order, OrderIntent, OrderSide, Position, PositionSide
+from trading_agent_framework.utils.errors import OrderValidationError
 
 OPEN, CLOSE = OrderIntent.OPEN, OrderIntent.CLOSE
 
@@ -98,3 +99,25 @@ def test_a_broker_that_allows_shorts_has_no_shorting_problem() -> None:
 
     assert broker.is_shortable("AAPL")
     assert broker.shorting_problem() is None
+
+
+def test_submit_order_refuses_to_open_a_short_when_shorting_is_off() -> None:
+    broker = FakeBroker(FakeClock(et(2026, 9, 1, 10)))
+
+    with pytest.raises(OrderValidationError, match="short selling is off"):
+        broker.submit_order(_order("sell", OPEN))
+
+    assert broker.submitted == []
+
+
+@pytest.mark.parametrize(
+    ("side", "intent", "allow_short"),
+    [("sell", None, False), ("sell", CLOSE, False), ("buy", OPEN, False), ("buy", None, False), ("sell", OPEN, True)],
+)
+def test_submit_order_sends_everything_else(side: str, intent: OrderIntent | None, allow_short: bool) -> None:
+    broker = FakeBroker(FakeClock(et(2026, 9, 1, 10)))
+    broker.allow_short = allow_short
+
+    broker.submit_order(_order(side, intent))
+
+    assert len(broker.submitted) == 1

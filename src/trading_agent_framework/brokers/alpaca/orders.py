@@ -123,7 +123,7 @@ class AlpacaTradingClient(Protocol):
         ...
 
     def get(self, path: str, data: dict[str, Any] | str | None = None, **kwargs: Any) -> Any:
-        """GET a raw trading API path (used for account activities, which have no typed SDK call)."""
+        """GET a raw trading API path (account activities, which have no typed SDK call, and assets, whose SDK model is out of date)."""
         ...
 
 
@@ -493,7 +493,7 @@ def parse_broker_position(response: object, strategy_name: str) -> Position:
     return Position(
         strategy_name=strategy_name,
         asset=Asset(symbol=from_alpaca_symbol(cast(str, _field(response, "symbol"))), asset_type=AssetType.STOCK),
-        quantity=quantity,
+        quantity=abs(quantity),  # Alpaca signs a short's quantity; `side` carries the direction
         side=PositionSide(_normalize_key(_field(response, "side"))),
         avg_fill_price=_to_decimal(_field(response, "avg_entry_price")),
         current_price=_to_decimal(_field(response, "current_price")),

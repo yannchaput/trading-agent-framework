@@ -27,6 +27,7 @@ class TradingMode(StrEnum):
 TRADING_MODES: frozenset[str] = frozenset(mode.value for mode in TradingMode)
 
 _FALSE_PAPER_VALUES = frozenset({"false", "0", "no"})
+_DATA_FEEDS = ("iex", "sip")
 
 # Old name -> new name. Still present = a stale env file: fail loudly, no alias.
 _RENAMED_VARIABLES = {"ALPACA_IS_PAPER": "BROKER_API_IS_PAPER"}
@@ -118,6 +119,23 @@ def _int_setting(source: Mapping[str, str], name: str, default: int) -> int:
         raise ConfigurationError(f"{name} must be an integer, got {raw!r}") from None
 
 
+def alpaca_data_feed(env: Mapping[str, str] | None = None) -> str:
+    """The Alpaca stock feed of paper and live (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan."""
+    source = env if env is not None else os.environ
+    feed = (source.get("ALPACA_DATA_FEED") or "iex").strip().lower()
+    if feed not in _DATA_FEEDS:
+        raise ConfigurationError(f"ALPACA_DATA_FEED must be iex or sip, got {feed!r}")
+    return feed
+
+
+def _allow_short(raw: str | None) -> bool:
+    """Short selling is opt-in: unset means off, and only `true` or `false` are accepted."""
+    value = (raw or "false").strip().lower()
+    if value not in ("true", "false"):
+        raise ConfigurationError(f"BROKER_ALLOW_SHORT must be true or false, got {raw!r}")
+    return value == "true"
+
+
 class BrokerKind(StrEnum):
     """Which broker trades in paper/live mode (`BROKER`).
 
@@ -132,10 +150,11 @@ class BrokerKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class BrokerSettings:
-    """Which broker to use and whether its account is paper."""
+    """Which broker to use, whether its account is paper, and whether it may sell short."""
 
     kind: BrokerKind
     is_paper: bool
+    allow_short: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> BrokerSettings:
@@ -148,7 +167,7 @@ class BrokerSettings:
         except ValueError:
             valid = ", ".join(k.value for k in BrokerKind)
             raise ConfigurationError(f"Unknown BROKER {raw_kind!r}; expected one of: {valid}") from None
-        return cls(kind=kind, is_paper=_is_paper(source.get("BROKER_API_IS_PAPER")))
+        return cls(kind=kind, is_paper=_is_paper(source.get("BROKER_API_IS_PAPER")), allow_short=_allow_short(source.get("BROKER_ALLOW_SHORT")))
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,6 +21,7 @@ def _build_alpaca(strategy_name: str, settings: BrokerSettings, env: Mapping[str
 
     return AlpacaBroker.from_credentials(
         strategy_name,
+        **({"allow_short": True} if settings.allow_short else {}),
         trading=AlpacaCredentials.for_trading(env),
         data=AlpacaCredentials.for_data(env),
         news=lambda: AlpacaCredentials.for_news(env),
@@ -61,9 +62,12 @@ def build_broker(strategy_name: str, *, env: Mapping[str, str] | None = None) ->
 
     Raises:
         ConfigurationError: The settings name the Tastytrade sandbox, which clears trades and positions every 24 hours
-            (the manual smoke scripts build their sandbox client themselves), or a broker without a builder.
+            (the manual smoke scripts build their sandbox client themselves), a broker without a builder, or short
+            selling asked of a broker other than Alpaca.
     """
     settings = BrokerSettings.from_env(env)
+    if settings.allow_short and settings.kind is not BrokerKind.ALPACA:
+        raise ConfigurationError(f"BROKER_ALLOW_SHORT=true is supported with BROKER=alpaca only, not {settings.kind.value}")
     if settings.kind is BrokerKind.TASTYTRADE and settings.is_paper:
         raise ConfigurationError(
             "BROKER=tastytrade with BROKER_API_IS_PAPER=true is the Tastytrade sandbox, which clears trades and positions "

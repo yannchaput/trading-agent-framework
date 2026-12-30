@@ -117,3 +117,38 @@ def test_the_tastytrade_builder_passes_settings_and_alpaca_data_credentials(monk
     settings = captured["settings"]
     assert (settings.account_number, settings.is_paper) == ("5WT00001", False)
     assert captured["data"].api_key == "dk"
+
+
+@pytest.mark.parametrize("kind", ["ibkr", "tastytrade"])
+def test_build_broker_refuses_shorting_outside_alpaca(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    monkeypatch.setitem(factory.BUILDERS, BrokerKind(kind), lambda *a: pytest.fail("a broker was built"))
+    env = {"BROKER": kind, "BROKER_API_IS_PAPER": "false", "BROKER_ALLOW_SHORT": "true"}
+
+    with pytest.raises(ConfigurationError, match="BROKER_ALLOW_SHORT"):
+        factory.build_broker("s", env=env)
+
+
+@pytest.mark.parametrize("kind", ["alpaca", "ibkr", "tastytrade"])
+def test_build_broker_accepts_shorting_off_for_every_broker(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    monkeypatch.setitem(factory.BUILDERS, BrokerKind(kind), lambda name, settings, env: _fake_broker(name))
+
+    broker = factory.build_broker("s", env={"BROKER": kind, "BROKER_API_IS_PAPER": "false", "BROKER_ALLOW_SHORT": "false"})
+
+    assert broker.strategy_name == "s"
+
+
+def test_the_alpaca_builder_passes_allow_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
+
+    captured: dict[str, object] = {}
+
+    def fake_from_credentials(cls, strategy_name, **kwargs):
+        captured.update(kwargs)
+        return _fake_broker(strategy_name)
+
+    monkeypatch.setattr(AlpacaBroker, "from_credentials", classmethod(fake_from_credentials))
+    env = {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s", "ALPACA_DATA_API_KEY": "dk", "ALPACA_DATA_API_SECRET": "ds", "BROKER_ALLOW_SHORT": "true"}
+
+    factory.build_broker("s", env=env)
+
+    assert captured["allow_short"] is True

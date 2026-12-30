@@ -279,3 +279,104 @@ def test_pull_dividends_wraps_errors() -> None:
     client.raises["get"] = make_api_error(500)
     with pytest.raises(BrokerError, match="dividend"):
         _broker(client).pull_dividends(None)
+
+
+def test_from_credentials_with_allow_short_switches_shorting_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_agent_framework.brokers.alpaca import data as data_module
+
+    client = FakeTradingClient()
+    client.account_configuration_response = make_alpaca_account_configuration(max_margin_multiplier="4")
+    monkeypatch.setattr(broker_module, "build_trading_client", lambda creds: client)
+    monkeypatch.setattr(data_module, "build_trading_client", lambda creds: FakeTradingClient())
+    monkeypatch.setattr(data_module, "build_stock_data_client", lambda creds: object())
+    creds = AlpacaCredentials(api_key="k", api_secret="s")
+
+    broker = AlpacaBroker.from_credentials("orb", trading=creds, data=creds, with_stream=False, allow_short=True)
+
+    [pushed] = client.set_account_configuration_calls
+    assert pushed.no_shorting is False
+    assert pushed.max_margin_multiplier == "1"
+    assert broker.allow_short is True
+
+
+def _short_broker(client: FakeTradingClient) -> AlpacaBroker:
+    broker = _broker(client)
+    broker.allow_short = True
+    return broker
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ({"shortable": True, "borrow_status": "easy_to_borrow"}, True),
+        ({"shortable": True, "borrow_status": "hard_to_borrow"}, False),
+        ({"shortable": False, "borrow_status": "easy_to_borrow"}, False),
+        ({"shortable": True}, False),
+        ({"borrow_status": "easy_to_borrow"}, False),
+        ([], False),
+    ],
+)
+def test_is_shortable_reads_the_raw_asset(answer: object, expected: bool) -> None:
+    client = FakeTradingClient()
+    client.assets["AAPL"] = answer
+
+    assert _short_broker(client).is_shortable("AAPL") is expected
+    assert [path for path, _ in client.get_calls] == ["/assets/AAPL"]
+
+
+def test_is_shortable_asks_with_alpacas_share_class_symbol() -> None:
+    client = FakeTradingClient()
+    client.assets["BRK.B"] = {"shortable": True, "borrow_status": "easy_to_borrow"}
+
+    assert _short_broker(client).is_shortable("BRK-B") is True
+
+
+def test_is_shortable_is_false_for_an_unknown_asset() -> None:
+    assert _short_broker(FakeTradingClient()).is_shortable("NOPE") is False
+
+
+@pytest.mark.parametrize("status", [401, 403, 500, None])
+def test_is_shortable_surfaces_other_failures(status: int | None) -> None:
+    client = FakeTradingClient()
+    client.raises["get"] = make_api_error(status)
+
+    with pytest.raises(BrokerError, match="AAPL"):
+        _short_broker(client).is_shortable("AAPL")
+
+
+def test_is_shortable_makes_no_call_when_shorting_is_off() -> None:
+    client = FakeTradingClient()
+
+    assert _broker(client).is_shortable("AAPL") is False
+    assert client.get_calls == []
+
+
+def test_shorting_problem_is_none_when_the_account_may_short() -> None:
+    client = FakeTradingClient()
+    client.account_response = make_alpaca_account(shorting_enabled=True)
+
+    assert _short_broker(client).shorting_problem() is None
+
+
+def test_shorting_problem_names_the_equity_and_the_minimum() -> None:
+    client = FakeTradingClient()
+    client.account_response = make_alpaca_account(shorting_enabled=False, equity="1500")
+
+    problem = _short_broker(client).shorting_problem()
+
+    assert problem is not None
+    assert "1500" in problem and "$2,000" in problem
+
+
+def test_shorting_problem_names_the_switch_when_shorting_is_off() -> None:
+    problem = _broker(FakeTradingClient()).shorting_problem()
+
+    assert problem is not None and "BROKER_ALLOW_SHORT=true" in problem
+
+
+def test_shorting_problem_wraps_client_errors() -> None:
+    client = FakeTradingClient()
+    client.raises["get_account"] = make_api_error(500)
+
+    with pytest.raises(BrokerError, match="account"):
+        _short_broker(client).shorting_problem()
