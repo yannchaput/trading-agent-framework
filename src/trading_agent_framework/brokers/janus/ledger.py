@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS dividend_shares (
     strategy TEXT NOT NULL,
     amount TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS short_strategies (
+    strategy TEXT PRIMARY KEY
+);
 """
 
 _ORDER_COLUMNS = "identifier, strategy, symbol, side, quantity, notional, limit_price, status, filled_quantity, avg_fill_price, created_at, filled_at"
@@ -294,16 +297,22 @@ class JanusLedger:
             total += value if order.side == OrderSide.SELL else -value
         return total
 
-    def holdings(self, strategy: str, *, short: bool = False) -> dict[str, Holding]:
+    def record_short_strategy(self, strategy: str) -> None:
+        """Remember for good that a strategy was allowed to short, so its past sales are always read as such."""
+        self._execute("INSERT OR IGNORE INTO short_strategies (strategy) VALUES (?)", (strategy,))
+
+    def is_short_strategy(self, strategy: str) -> bool:
+        """Whether the strategy was ever allowed to short, whatever its config says today."""
+        return bool(self._execute("SELECT 1 FROM short_strategies WHERE strategy = ?", (strategy,)))
+
+    def holdings(self, strategy: str) -> dict[str, Holding]:
         """A slice's shares per symbol at average cost; a closing fill removes shares at the average cost.
 
-        Symbols with no shares left are dropped.
-
-        Args:
-            strategy: The slice.
-            short: Whether the slice may short: a sale beyond the held shares then opens a short, held as a negative
-                quantity at a positive average cost (the average sale price). Without it those shares are ignored.
+        Symbols with no shares left are dropped. For a strategy that was ever allowed to short
+        (`record_short_strategy`), a sale beyond the held shares opens a short, held as a negative quantity at a
+        positive average cost (the average sale price); for any other, those shares are ignored.
         """
+        short = self.is_short_strategy(strategy)
         quantities: dict[str, Decimal] = {}
         costs: dict[str, Decimal] = {}  # negative for a short, like the quantity
         for order in self.filled_orders(strategy):

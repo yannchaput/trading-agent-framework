@@ -191,6 +191,7 @@ def test_supervise_janus_values_a_short_slice_with_its_shares_owed(tmp_path: Pat
     data["strategies"][0]["allow_short"] = True
     path.write_text(json.dumps(data))
     ledger = JanusLedger(ledger_path(tmp_path, MODE))
+    ledger.record_short_strategy("orb")
     now = et(2026, 12, 9, 10)
     ledger.record_order("orb", Order(strategy_name="orb", asset=Asset("AAPL"), side=OrderSide.SELL, quantity=Decimal(100), identifier="o1"), now)
     with ledger.write_lock():

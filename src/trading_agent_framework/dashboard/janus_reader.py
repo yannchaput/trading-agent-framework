@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client, build_trading_client
-from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets, load_short_strategies
+from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets
 from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger
 from trading_agent_framework.config.env import AlpacaCredentials, TradingMode
 from trading_agent_framework.dashboard import account_reader
@@ -46,14 +46,20 @@ def slice_dividends(ledger: JanusLedger, strategy: str) -> list[Dividend]:
     return [Dividend(day=day, amount=float(amount)) for day, amount in ledger.dividends(strategy)]
 
 
-def _read_ledger(strategy: str, mode: str, project_root: Path, short: bool) -> tuple[list[Fill], list[Dividend], dict[str, Holding], float]:
-    """The slice's fills, dividends, holdings and cash flow; all empty when the ledger file does not exist."""
+def _read_ledger(strategy: str, mode: str, project_root: Path) -> tuple[list[Fill], list[Dividend], dict[str, Holding], float, bool]:
+    """The slice's fills, dividends, holdings, cash flow and whether it ever could short; all empty when the ledger file does not exist."""
     path = ledger_path(project_root, TradingMode(mode))
     if not path.exists():
-        return [], [], {}, 0.0
+        return [], [], {}, 0.0, False
     ledger = JanusLedger(path)
     try:
-        return slice_fills(ledger, strategy), slice_dividends(ledger, strategy), ledger.holdings(strategy, short=short), float(ledger.cash_flow(strategy))
+        return (
+            slice_fills(ledger, strategy),
+            slice_dividends(ledger, strategy),
+            ledger.holdings(strategy),
+            float(ledger.cash_flow(strategy)),
+            ledger.is_short_strategy(strategy),
+        )
     finally:
         ledger.close()
 
@@ -72,9 +78,7 @@ def _position(symbol: str, holding: Holding, closes: dict[date, float], latest: 
 
 def _slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> tuple[AccountPnl, float]:
     """The slice's P&L and its cash flow (money in minus money out since the budget)."""
-    config = config_path(project_root, TradingMode(mode))
-    short = config.exists() and strategy in load_short_strategies(config)
-    fills, dividends, holdings, cash_flow = _read_ledger(strategy, mode, project_root, short)
+    fills, dividends, holdings, cash_flow, short = _read_ledger(strategy, mode, project_root)
     closes: dict[str, dict[date, float]] = {}
     if fills:
         first_day = min(market_day(fill.time) for fill in fills)

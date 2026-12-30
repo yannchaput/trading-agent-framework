@@ -248,6 +248,7 @@ def test_shorting_questions_are_forwarded_to_the_real_broker(orb: JanusBroker, m
 
 
 def test_a_short_left_in_a_slice_without_the_option_is_warned_about(make: MakeBroker, ledger: JanusLedger, caplog: pytest.LogCaptureFixture) -> None:
+    ledger.record_short_strategy("bull_bear")  # it had the option before
     _book(ledger, "bull_bear", SELL, 5)
     _book(ledger, "bull_bear", BUY, 5, symbol="MSFT")
 
@@ -500,9 +501,8 @@ def test_a_changed_budget_counts_the_shorts(orb: JanusBroker, ledger: JanusLedge
     real = _real(orb)
     real.last_prices["AAPL"] = Decimal(120)  # slice worth 900: 1000 + 500 - 600
     real.account = AccountBalances(cash=Decimal(3500), portfolio_value=Decimal(2950), buying_power=Decimal(3500))
-    shorts = frozenset({"orb"})
-    assert slice_values(real, ledger, BUDGETS, shorts) == {"orb": Decimal(900), "bull_bear": Decimal(1000)}
-    assert unallocated(real, ledger, BUDGETS, shorts=shorts) == Decimal(1050)
+    assert slice_values(real, ledger, BUDGETS) == {"orb": Decimal(900), "bull_bear": Decimal(1000)}
+    assert unallocated(real, ledger, BUDGETS) == Decimal(1050)
 
     _write_config(config, orb_budget=1100)  # 1000 + 1000 + 1000 = 3000, 50 above the account
     with pytest.raises(JanusRefusedError, match=r"exceed the account by \$50"):
@@ -513,6 +513,7 @@ def test_a_changed_budget_counts_the_shorts(orb: JanusBroker, ledger: JanusLedge
 
 
 def test_dividend_is_split_between_longs_only_and_a_short_is_warned_about(bull_bear: JanusBroker, ledger: JanusLedger, dividends: list[DividendActivity], caplog: pytest.LogCaptureFixture) -> None:
+    ledger.record_short_strategy("orb")
     _book(ledger, "bull_bear", BUY, 2)
     _book(ledger, "orb", BUY, 1)  # a first buy, so only its short keeps orb out of the split
     _book(ledger, "orb", SELL, 6)
@@ -527,3 +528,74 @@ def test_dividend_is_split_between_longs_only_and_a_short_is_warned_about(bull_b
     assert record.levelname == "WARNING"
     assert "orb" in record.getMessage()
     assert "AAPL" in record.getMessage()
+
+
+# --- a strategy that shorted before ----------------------------------------------------
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["option-off", "removed-from-config"])
+def test_a_covered_short_leaves_no_phantom_shares(make: MakeBroker, ledger: JanusLedger, config: Path, dividends: list[DividendActivity], removed: bool) -> None:
+    orb = make("orb")
+    _book(ledger, "orb", SELL, 5)
+    _book(ledger, "orb", BUY, 5)
+    _book(ledger, "bull_bear", BUY, 5)
+    _write_config(config, shorts=())
+    if removed:  # the running process stays, a new one could not start
+        entries = json.loads(config.read_text())["strategies"]
+        config.write_text(json.dumps({"strategies": [entry for entry in entries if entry["name"] != "orb"]}))
+    else:
+        orb = make("orb")
+    bull_bear = make("bull_bear")
+    for broker in (orb, bull_bear):
+        _account_holds(broker, 5)
+    dividends.append(DividendActivity("div-1", "AAPL", date(2026, 12, 9), Decimal(10)))
+
+    bull_bear.get_account()
+
+    assert ledger.dividends("bull_bear") == [(date(2026, 12, 9), Decimal(10))]
+    assert ledger.dividends("orb") == []
+    assert ledger.holdings("orb") == {}
+    assert orb.pull_positions() == []
+    assert slice_values(_real(orb), ledger, BUDGETS)["orb"] == Decimal(1000)
+    with pytest.raises(JanusRefusedError):
+        orb.submit_order(_order(SELL, 5))
+    assert _real(orb).submitted == []
+
+
+def _orb_left_short(make: MakeBroker, ledger: JanusLedger, config: Path, quantity: int) -> JanusBroker:
+    """orb restarted with its option off, no other strategy allowed to short, and `quantity` AAPL still short."""
+    _short(make("orb"), ledger, quantity)
+    _write_config(config, shorts=())
+    orb = make("orb")
+    _account_holds(orb, -quantity)
+    return orb
+
+
+def test_an_open_short_is_still_counted_with_the_option_off(make: MakeBroker, ledger: JanusLedger, config: Path) -> None:
+    orb = _orb_left_short(make, ledger, config, 5)
+
+    [position] = orb.pull_positions()
+    assert (position.side, position.quantity) == (PositionSide.SHORT, Decimal(5))
+    assert orb.get_account() == AccountBalances(cash=Decimal(1500), portfolio_value=Decimal(1000), buying_power=Decimal(500))
+    with pytest.raises(JanusRefusedError, match="short selling is off"):
+        orb.submit_order(_order(SELL, 1, OPEN))
+    with pytest.raises(JanusRefusedError, match="550"):  # its proceeds are still not money to spend
+        orb.submit_order(_order(BUY, 11, asset=MSFT))
+    with pytest.raises(JanusRefusedError, match="cross zero"):
+        orb.submit_order(_order(BUY, 8))
+
+
+def test_an_open_short_can_be_covered_with_the_option_off(make: MakeBroker, ledger: JanusLedger, config: Path) -> None:
+    orb = _orb_left_short(make, ledger, config, 10)
+    _real(orb).last_prices["AAPL"] = Decimal(300)  # more than the slice is worth
+
+    cover = orb.close_position(AAPL)
+
+    assert cover is not None
+    assert (cover.side, cover.quantity, cover.intent) == (BUY, Decimal(10), CLOSE)
+
+
+def test_only_a_strategy_with_the_option_is_recorded_as_short(orb: JanusBroker, bull_bear: JanusBroker, ledger: JanusLedger) -> None:
+    bull_bear.submit_order(_order(BUY, 1))
+
+    assert ledger._execute("SELECT strategy FROM short_strategies") == [("orb",)]

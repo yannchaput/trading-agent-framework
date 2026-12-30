@@ -58,24 +58,23 @@ def slice_balances(
     return AccountBalances(cash=cash, portfolio_value=cash + sum(values, Decimal(0)), buying_power=free_cash(cash, shorts))
 
 
-def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], shorts: frozenset[str]) -> dict[str, Decimal]:
+def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> dict[str, Decimal]:
     """Every configured slice's `portfolio_value`, its shares at the real broker's last price.
 
     Args:
         real: The real broker of the shared account.
         ledger: The Janus ledger.
         budgets: Strategy -> budget, from the Janus config.
-        shorts: The strategies that may short (`load_short_strategies`): their short shares count against them.
 
     Returns:
         Strategy -> slice value, in the order of `budgets`.
     """
-    holdings = {name: ledger.holdings(name, short=name in shorts) for name in budgets}
+    holdings = {name: ledger.holdings(name) for name in budgets}
     prices = _last_prices(real, {symbol for held in holdings.values() for symbol in held})
     return {name: slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()}
 
 
-def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], account: AccountBalances | None = None, shorts: frozenset[str] = frozenset()) -> Decimal:
+def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], account: AccountBalances | None = None) -> Decimal:
     """The real account's value that no configured slice owns; negative means the budgets do not fit.
 
     Args:
@@ -83,13 +82,12 @@ def unallocated(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], 
         ledger: The Janus ledger.
         budgets: Strategy -> budget, from the Janus config.
         account: The real account's balances when the caller already read them; read from `real` when None.
-        shorts: The strategies that may short (see `slice_values`).
 
     Returns:
         The account's `portfolio_value` minus every configured slice's `portfolio_value`.
     """
     account_value = (account or real.get_account()).portfolio_value
-    return account_value - sum(slice_values(real, ledger, budgets, shorts).values(), Decimal(0))
+    return account_value - sum(slice_values(real, ledger, budgets).values(), Decimal(0))
 
 
 def _last_prices(real: Broker, symbols: Iterable[str]) -> dict[str, Decimal | None]:
@@ -146,8 +144,10 @@ class JanusBroker(Broker):
         self._verified_budget = self._budget()  # `supervise` checked that the budgets fit the account
         self._shorts = self._read_shorts()
         self.allow_short = self.strategy_name in self._shorts
-        if not self.allow_short:
-            self._warn_of_shorts()
+        if self.allow_short:
+            self.ledger.record_short_strategy(self.strategy_name)  # before any order: the ledger must read its sales as shorts for good
+        elif left := self._open_shorts():
+            logger.warning("Janus: %s is short %s without `allow_short` in the config: these shorts are counted, but it may not open new ones.", self.strategy_name, ", ".join(left))
 
     # --- the slice ---------------------------------------------------------------------
 
@@ -185,23 +185,17 @@ class JanusBroker(Broker):
             raise JanusRefusedError(f"Janus refused: {exc}") from exc
 
     def _refresh_shorts(self) -> None:
-        """Re-read which other strategies may short; this one keeps its own option until it restarts, as its holdings are replayed with it."""
+        """Re-read which other strategies may short; this one keeps its own option until it restarts."""
         others = self._read_shorts() - {self.strategy_name}
         self._shorts = others | {self.strategy_name} if self.allow_short else others
 
-    def _warn_of_shorts(self) -> None:
-        """Warn when this slice, which may not short, was left with shorts: it neither counts nor covers them."""
-        left = sorted(symbol for symbol, holding in self.ledger.holdings(self.strategy_name, short=True).items() if holding.quantity < 0)
-        if left:
-            logger.warning("Janus: %s has no `allow_short` in the config but its slice is short %s; these shorts are ignored.", self.strategy_name, ", ".join(left))
-
-    def _holdings(self, strategy: str) -> dict[str, Holding]:
-        """The signed holdings of any slice."""
-        return self.ledger.holdings(strategy, short=strategy in self._shorts)
+    def _open_shorts(self) -> list[str]:
+        """The stocks this slice is short, sorted; it may be left with some after its option was switched off."""
+        return sorted(symbol for symbol, holding in self.ledger.holdings(self.strategy_name).items() if holding.quantity < 0)
 
     def _held(self, strategy: str, symbol: str) -> Decimal:
         """The signed shares a slice holds in one stock."""
-        holding = self._holdings(strategy).get(symbol)
+        holding = self.ledger.holdings(strategy).get(symbol)
         return Decimal(0) if holding is None else holding.quantity
 
     def _sync_fills_locked(self) -> None:
@@ -263,7 +257,7 @@ class JanusBroker(Broker):
             return
         # Read once: booking a dividend changes no order, so neither the holdings nor the first fills move in the loop.
         strategies = self.ledger.strategies()
-        holdings = {strategy: self._holdings(strategy) for strategy in strategies}
+        holdings = {strategy: self.ledger.holdings(strategy) for strategy in strategies}
         paid = {activity.symbol for activity in activities}
         first_fills = {(strategy, symbol): self.ledger.first_fill_day(strategy, symbol) for strategy in strategies for symbol in paid}
         for activity in activities:
@@ -284,7 +278,7 @@ class JanusBroker(Broker):
     def _synced_holdings(self) -> dict[str, Holding]:
         """Sync fills and dividends, then return this slice's holdings."""
         self._sync()
-        return self._holdings(self.strategy_name)
+        return self.ledger.holdings(self.strategy_name)
 
     def get_account(self) -> AccountBalances:
         """This strategy's slice as an account (see `slice_balances`), after syncing fills.
@@ -327,13 +321,13 @@ class JanusBroker(Broker):
         Raises:
             JanusRefusedError: The order does not fit the slice (cash or shares) or the account's buying power,
                 or it is a notional sell, or the config no longer lists this strategy. When a strategy of the
-                config may short, also: see `_check_with_shorts`.
+                config may short, or this slice still holds a short, also: see `_check_with_shorts`.
             BrokerError: The real broker failed to send it.
         """
         self._sync()
         with self.ledger.write_lock():
             self._sync_fills_locked()  # again: a fill may have landed since
-            if self._shorts:
+            if self._shorts or self._open_shorts():
                 self._check_with_shorts(order)
             elif order.side == OrderSide.SELL:
                 self._check_sell(order)
@@ -383,13 +377,13 @@ class JanusBroker(Broker):
         """Refuse when the budget changed since it was last verified and no longer fits in the account with the others."""
         if budget != self._verified_budget:
             # A budget edited at runtime must still fit in the account, as `supervise` checks at startup.
-            short = -unallocated(self.real, self.ledger, self._budgets(), account, self._shorts)
+            short = -unallocated(self.real, self.ledger, self._budgets(), account)
             if short > 0:
                 raise self._refused(order, f"its budget in the Janus config {self.config} is now ${budget} and the budgets exceed the account by ${short}.")
             self._verified_budget = budget
 
     def _check_with_shorts(self, order: Order) -> None:
-        """The checks when a strategy of the config may short, for every slice of the account.
+        """The checks when a strategy of the config may short, for every slice, or when this slice still holds a short.
 
         An order opens or closes, never both. A closing one must fit in the slice's shares and in the account's
         real position (Alpaca no longer refuses an oversell); money, the config and the other slices never stop it.
@@ -475,7 +469,7 @@ class JanusBroker(Broker):
 
     def _free_money(self, budget: Decimal, side: OrderSide) -> Decimal:
         """What the slice may spend on an opening order of `side`: its free cash minus its open opening orders."""
-        holdings = self._holdings(self.strategy_name)
+        holdings = self.ledger.holdings(self.strategy_name)
         shorts = {symbol: holding for symbol, holding in holdings.items() if holding.quantity < 0}
         free = slice_balances(self.ledger.cash_flow(self.strategy_name), budget, shorts, _last_prices(self.real, shorts)).buying_power
         opening = []
@@ -541,7 +535,7 @@ class JanusBroker(Broker):
         with self.ledger.write_lock():
             self._sync_fills_locked()  # again: a fill may have landed since
             old_limit = order.limit_price
-            if self._shorts:
+            if self._shorts or self._open_shorts():
                 self._check_modify_with_shorts(order, limit_price, stop_price)
             elif order.side == OrderSide.BUY and limit_price is not None and old_limit is not None and limit_price > old_limit:
                 extra = ((order.quantity or Decimal(0)) - order.filled_quantity) * (limit_price - old_limit)
@@ -590,7 +584,7 @@ class JanusBroker(Broker):
         if holding is None:
             return None
         side = OrderSide.SELL if holding.quantity > 0 else OrderSide.BUY
-        intent = OrderIntent.CLOSE if self.allow_short else None
+        intent = OrderIntent.CLOSE if self.allow_short or holding.quantity < 0 else None
         return self.submit_order(Order(strategy_name=self.strategy_name, asset=asset, side=side, quantity=abs(holding.quantity) * fraction, intent=intent))
 
     def close_all_positions(self, cancel_orders: bool = True) -> list[Order]:
