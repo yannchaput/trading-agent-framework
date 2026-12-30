@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import (
     ACTIVE_ORDER_STATUSES,
+    OrderIntent,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -81,6 +82,7 @@ class Order:
     created_at: datetime | None = None
     updated_at: datetime | None = None
     error_message: str | None = None
+    intent: OrderIntent | None = None  # None: a buy opens, a sell closes
     raw: Any = None
 
     def __post_init__(self) -> None:

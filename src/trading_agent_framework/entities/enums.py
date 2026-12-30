@@ -18,6 +18,13 @@ class OrderSide(StrEnum):
     SELL = "sell"
 
 
+class OrderIntent(StrEnum):
+    """Whether an order opens a position or closes one (short selling needs it said)."""
+
+    OPEN = "open"
+    CLOSE = "close"
+
+
 class OrderType(StrEnum):
     """Order execution style (market, limit, stop, stop-limit, trailing stop)."""
 

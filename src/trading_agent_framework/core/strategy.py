@@ -30,6 +30,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.entities.enums import (
     ACTIVE_ORDER_STATUSES,
+    OrderIntent,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -556,8 +557,12 @@ class Strategy:
         trail_price: Number | None = None,
         trail_percent: Number | None = None,
         time_in_force: TimeInForce | str = TimeInForce.DAY,
+        intent: OrderIntent | None = None,
     ) -> Order:
-        """Build (not submit) an order; the type follows from the prices given (a trail makes a trailing stop)."""
+        """Build (not submit) an order; the type follows from the prices given (a trail makes a trailing stop).
+
+        `intent` says whether the order opens or closes a position; None means a buy opens and a sell closes.
+        """
         limit = _to_optional_decimal(limit_price)
         stop = _to_optional_decimal(stop_price)
         trail = _to_optional_decimal(trail_price)
@@ -587,6 +592,7 @@ class Strategy:
             stop_limit_price=limit if is_stop_limit else None,
             trail_price=trail,
             trail_percent=trail_pct,
+            intent=intent,
         )
 
     def spendable_cash(self, account: AccountBalances | None = None) -> Decimal:

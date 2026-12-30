@@ -59,6 +59,17 @@ class Broker(ABC):
         self.tracker = tracker if tracker is not None else OrderTracker()
         self.clock = clock
         self.is_paper = is_paper
+        self.allow_short = False
+
+    def is_shortable(self, symbol: str) -> bool:
+        """Whether `symbol` may be sold short now; a venue with its own easy-to-borrow list narrows this."""
+        return self.allow_short
+
+    def shorting_problem(self) -> str | None:
+        """Why this broker cannot short, as a sentence naming the setting to change; None when it can."""
+        if self.allow_short:
+            return None
+        return "Short selling is off: set BROKER_ALLOW_SHORT=true, or the `allow_short` option in the Janus config."
 
     def submit_order(self, order: Order) -> Order:
         """Validate, conform and submit `order`, then return it as tracked by the broker."""

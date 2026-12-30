@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
+from tests.fakes import FakeBroker, FakeClock, et
 
+from trading_agent_framework.core import Strategy
+from trading_agent_framework.entities.enums import OrderIntent
 from trading_agent_framework.utils.helpers import fractional_qty, parse_insufficient_buying_power
 
 
@@ -50,3 +54,10 @@ def test_parse_insufficient_buying_power_reads_the_brokers_real_figure() -> None
 )
 def test_parse_insufficient_buying_power_is_none_for_any_other_error(body: str) -> None:
     assert parse_insufficient_buying_power(Exception(body)) is None
+
+
+def test_create_order_carries_the_intent_and_has_none_by_default(tmp_path: Path) -> None:
+    strategy = Strategy(FakeBroker(FakeClock(et(2026, 9, 1, 10))), project_root=tmp_path)
+
+    assert strategy.create_order("AAPL", 1, "sell", intent=OrderIntent.OPEN).intent is OrderIntent.OPEN
+    assert strategy.create_order("AAPL", 1, "sell").intent is None
