@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from pathlib import Path
@@ -126,3 +126,55 @@ def cached_universe(cache_dir: Path, history: UniverseHistory, first: date, last
         pd.DataFrame({**dict.fromkeys(["open", "high", "low", "close", "traded_close"], price), "volume": 1e7, "traded_volume": 1e7}).to_parquet(cache_dir / "bars" / f"{ticker}.parquet")
         listings.append(Listing(ticker, ticker, ticker, None, ticker, first, end))
     return AllStocks(history, listings, cache_dir, {"live": len(listings) - len(ended), "dead": len(ended)})
+
+
+class FakeIntradayClient:
+    """Answers `get_stock_bars` with one bar per time step of the request, high and low 1 dollar around `price(symbol, asof)`; no bar when it gives None.
+
+    `hidden_by` gives the ticker beside which another one is left out of the answer (DOW beside DD).
+    """
+
+    def __init__(self, price: Callable[[str, str | None], float | None]) -> None:
+        self.price = price
+        self.requests: list[StockBarsRequest] = []
+        self.error: Exception | None = None
+        self.hidden_by: dict[str, str] = {}
+
+    def get_stock_bars(self, request_params: StockBarsRequest) -> alpaca_data_models.BarSet:
+        self.requests.append(request_params)
+        if self.error is not None:
+            raise self.error
+        assert request_params.start is not None and request_params.end is not None
+        step = f"{request_params.timeframe.amount_value}min"
+        stamps = [stamp.tz_localize(UTC).isoformat() for stamp in pd.date_range(request_params.start, request_params.end, freq=step)]
+        payload = {}
+        for symbol in request_params.symbol_or_symbols:
+            price = self.price(symbol, request_params.asof)
+            if price is not None and self.hidden_by.get(symbol) not in request_params.symbol_or_symbols:
+                payload[symbol] = [bar_payload(stamp, price) for stamp in stamps]
+        return alpaca_data_models.BarSet(payload)
+
+    def get_stock_latest_trade(self, request_params: object) -> dict[str, alpaca_data_models.Trade]:
+        raise AssertionError("a backtest reads bars only")
+
+    def get_stock_latest_quote(self, request_params: object) -> dict[str, alpaca_data_models.Quote]:
+        raise AssertionError("a backtest reads bars only")
+
+    def requested(self) -> list[tuple[list[str], str | None]]:
+        """The symbols and `asof` of each request."""
+        return [(list(request.symbol_or_symbols), request.asof) for request in self.requests]
+
+
+def stocks_with_bars(cache_dir: Path, bars: Mapping[Listing, pd.DataFrame]) -> AllStocks:
+    """A built universe of these listings, each with its daily price file; its monthly lists are empty."""
+    (cache_dir / "bars").mkdir(parents=True)
+    for listing, frame in bars.items():
+        frame.to_parquet(cache_dir / "bars" / f"{listing.file}.parquet")
+    return AllStocks(UniverseHistory(date(2026, 1, 1), date(2026, 1, 1), 0, 0.0, 0.0, 63, {}), list(bars), cache_dir, {})
+
+
+def daily_bars(days: Sequence[date], traded: float, *, volume: float = 1000.0, split: float = 1.0) -> pd.DataFrame:
+    """Daily bars at one price, high and low 1 dollar around it; `split` is what the adjusted prices are divided by."""
+    index = pd.DatetimeIndex([session.close for session in market_sessions(days)], name="timestamp")
+    columns = {"open": traded / split, "high": (traded + 1) / split, "low": (traded - 1) / split, "close": traded / split, "volume": volume * split}
+    return pd.DataFrame({**columns, "traded_close": traded, "traded_volume": volume}, index=index)

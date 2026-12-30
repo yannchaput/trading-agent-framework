@@ -265,3 +265,9 @@ def test_parse_renames_keeps_only_changes_of_ticker() -> None:
 
     assert parse_renames(response) == [("FB", "META", date(2022, 6, 9))]
     assert parse_renames(CorporateActionsSet({})) == []
+
+
+def test_bars_request_can_ask_for_bars_of_several_minutes() -> None:
+    request = build_bars_request([Asset("AAPL")], "minute", datetime(2026, 9, 9, tzinfo=ET), _END, minutes=5)
+
+    assert request.timeframe.value == "5Min"

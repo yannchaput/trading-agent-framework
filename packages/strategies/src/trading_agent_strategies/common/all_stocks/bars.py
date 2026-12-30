@@ -31,9 +31,12 @@ AROUND_FIRST_BAR = timedelta(days=15)  # enough sessions on each side to compare
 SAME_STOCK_JUMP = 1.5  # a larger move is new shares after a bankruptcy, or a change Alpaca does not adjust for (CDLR's receipts): a false gain or loss
 
 
-def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
-    """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`."""
-    frame = pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
+def read_bars(cache_dir: Path, key: str, columns: list[str] | None = None) -> pd.DataFrame:
+    """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`.
+
+    `columns` limits what is read; it must hold `traded_close`.
+    """
+    frame = pd.read_parquet(cache_dir / "bars" / f"{key}.parquet", columns=columns)
     if "traded_close" not in frame:
         raise UniverseHistoryError(f"{key} was cached from Yahoo by an earlier version: move {cache_dir} away to download every price again")
     return frame

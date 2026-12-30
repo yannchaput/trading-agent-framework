@@ -1,0 +1,107 @@
+"""ORB's backtest data: opening bars, minute bars, and the split of the day."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from alpaca.data.enums import DataFeed
+from tests.fakes import ET, FakeTradingClient, make_alpaca_calendar
+from tests.strategies.common.all_stocks.all_stocks_helpers import FakeIntradayClient, daily_bars, stocks_with_bars, weekdays
+
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.orb.data import OrbData, orb_data, split_today
+
+AAPL = Asset("AAPL")
+DAYS = weekdays(date(2020, 8, 3), date(2020, 9, 4))
+LISTING = Listing("AAPL", "AAPL", "AAPL", None, "AAPL", DAYS[0], DAYS[-1])
+SPLIT_DAY = date(2020, 8, 31)
+
+
+def _at(hour: int, minute: int, day: date = SPLIT_DAY) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=ET)
+
+
+@pytest.fixture
+def client() -> FakeIntradayClient:
+    return FakeIntradayClient(lambda symbol, asof: 100.0)
+
+
+@pytest.fixture
+def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeIntradayClient) -> OrbData:
+    trading = FakeTradingClient()
+    trading.calendar_response = [make_alpaca_calendar(day.isoformat()) for day in DAYS]
+    monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: trading)
+    monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
+    monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
+    monkeypatch.setenv("ALPACA_DATA_FEED", "iex")  # paper and live only
+    stocks = stocks_with_bars(tmp_path / "universe", {LISTING: daily_bars(DAYS, 100.0)})
+    return orb_data(_at(0, 0, DAYS[0]), _at(0, 0, DAYS[-1]), stocks=stocks, client=client, cache_dir=tmp_path / "cache")
+
+
+def test_the_opening_bar_is_unknown_before_it_closes(data: OrbData) -> None:
+    assert data.opening.day_bars(SPLIT_DAY, [AAPL], _at(9, 34)) == {}
+
+    assert list(data.opening.day_bars(SPLIT_DAY, [AAPL], _at(9, 35))[AAPL].index) == [_at(9, 35)]
+
+
+def test_both_use_sip_and_folders_any_strategy_can_share(data: OrbData, client: FakeIntradayClient, tmp_path: Path) -> None:
+    data.opening.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))
+    data.prices.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))
+
+    assert [(request.feed, request.timeframe.value) for request in client.requests] == [(DataFeed.SIP, "5Min"), (DataFeed.SIP, "1Min")]
+    files = sorted(path.relative_to(tmp_path / "cache").as_posix() for path in (tmp_path / "cache").rglob("*.parquet"))
+    assert files == ["intraday/sip/1min_0930-1600/2020-08-31.parquet", "intraday/sip/5min_0930-0935/2020-08-31.parquet"]
+
+
+def test_prices_hold_the_whole_session_of_one_day(data: OrbData) -> None:
+    bars = data.prices.bars(AAPL, _at(10, 0), 1000, "minute")
+
+    assert bars is not None and (bars.df.index[0], bars.df.index[-1], len(bars.df)) == (_at(9, 31), _at(10, 0), 30)
+
+
+def test_prices_add_the_flat_bars(data: OrbData, client: FakeIntradayClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    whole_day = client.get_stock_bars
+
+    def first_two_minutes(request):  # the last trade is at 09:32
+        request.end = request.start + timedelta(minutes=1)
+        return whole_day(request)
+
+    monkeypatch.setattr(client, "get_stock_bars", first_two_minutes)
+
+    index = data.prices.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))[AAPL].index
+
+    assert list(index) == [_at(9, 31), _at(9, 32), _at(9, 35), _at(15, 59), _at(16, 0)]
+
+
+def test_days_kept_in_memory(data: OrbData) -> None:
+    for day in DAYS[:16]:
+        data.opening.day_bars(day, [AAPL], _at(16, 0, day))
+        data.prices.day_bars(day, [AAPL], _at(16, 0, day))
+
+    assert (sorted(data.opening._pages), list(data.prices._pages)) == (DAYS[1:16], [DAYS[15]])
+
+
+def test_daily_bars_come_from_the_universe(data: OrbData, client: FakeIntradayClient) -> None:
+    bars = data.prices.bars(AAPL, _at(16, 0), 1, "day")
+
+    assert bars is not None and bars.df["traded_close"].tolist() == [100.0]
+    assert client.requests == []
+
+
+def test_split_today_is_the_ratio_of_the_days_split(tmp_path: Path) -> None:
+    before, after = [day for day in DAYS if day < SPLIT_DAY], [day for day in DAYS if day >= SPLIT_DAY]
+    bars = pd.concat([daily_bars(before, 499.23, volume=46_907_479.0, split=4.0), daily_bars(after, 129.04, volume=225_702_688.0)])
+    bars.loc["2020-09-02", ["volume", "traded_volume"]] = 0.0
+    old = Listing("AAPL@2020-08-05", "AAPL", "AAPL", None, "AAPL", DAYS[0], date(2020, 8, 5))
+    new = Listing("AAPL", "AAPL", "AAPL", None, "AAPL", date(2020, 8, 6), DAYS[-1])
+    stocks = stocks_with_bars(tmp_path, {old: bars, new: bars})
+
+    assert split_today(stocks, "AAPL", SPLIT_DAY) == pytest.approx(4.0)
+    assert split_today(stocks, "AAPL", date(2020, 8, 28)) == 1.0
+    assert split_today(stocks, "AAPL", date(2020, 8, 6)) == 1.0  # the day before is another company's
+    assert split_today(stocks, "AAPL", date(2020, 9, 2)) == split_today(stocks, "AAPL", date(2020, 9, 3)) == 1.0  # no volume
+    assert split_today(stocks, "AAPL", date(2020, 9, 7)) == split_today(stocks, "SPY", SPLIT_DAY) == 1.0  # no bar

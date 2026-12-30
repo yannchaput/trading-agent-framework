@@ -23,7 +23,7 @@ from alpaca.data.requests import (
     StockLatestQuoteRequest,
     StockLatestTradeRequest,
 )
-from alpaca.data.timeframe import TimeFrame
+from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 from trading_agent_framework.brokers.alpaca.orders import _field, _to_decimal
 from trading_agent_framework.brokers.alpaca.symbols import from_alpaca_symbol, to_alpaca_symbol
@@ -150,18 +150,20 @@ _FEEDS = {"iex": DataFeed.IEX, "sip": DataFeed.SIP}
 _ADJUSTMENTS = {"all": ADJUSTMENT, "raw": Adjustment.RAW}
 
 
-def build_bars_request(assets: Sequence[Asset], timestep: str, start: datetime, end: datetime, *, feed: str = "iex", adjustment: str = "all", asof: date | None = None) -> StockBarsRequest:
+def build_bars_request(
+    assets: Sequence[Asset], timestep: str, start: datetime, end: datetime, *, feed: str = "iex", adjustment: str = "all", asof: date | None = None, minutes: int = 1
+) -> StockBarsRequest:
     """A bars request for the assets.
 
     `feed` is `"iex"` (one exchange, real time) or `"sip"` (all exchanges, but never data under 15 minutes old). `adjustment`
     is `"all"` (splits and dividends) or `"raw"` (the prices paid then). `asof` reads each ticker as the company that used it
-    on that day: without it Alpaca answers for the company using it today.
+    on that day: without it Alpaca answers for the company using it today. `minutes` is the length of a `"minute"` bar.
     """
     if feed not in _FEEDS:
         raise ValueError(f"unknown feed {feed!r}: expected one of {sorted(_FEEDS)}")
     return StockBarsRequest(
         symbol_or_symbols=_symbols(assets),
-        timeframe=parse_timestep(timestep),
+        timeframe=TimeFrame(minutes, cast(TimeFrameUnit, TimeFrameUnit.Minute)) if timestep == "minute" else parse_timestep(timestep),
         start=start,
         end=end,
         feed=_FEEDS[feed],
