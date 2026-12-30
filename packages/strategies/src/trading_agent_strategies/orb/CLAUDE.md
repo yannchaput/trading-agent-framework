@@ -20,6 +20,9 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **`split_today` reads today's daily bar, so only its ratio may leave it**, and only once the market is open: a split is public by then, the rest of the bar is not.
 - **A past opening volume counts only on a day the company has a daily bar**: before that, the ticker was another company's.
 - **Flat bars** (`add_flat_bars`) at 09:35 and in the last two minutes: the backtest broker fills nothing without a bar, and a stock without a late trade must still be closed that day, at its last price.
+- **What an order did is asked at the broker (`pull_order`), never deduced from messages**: Alpaca does not send a lost one again. Behind Janus the same answer corrects the slice, so the desk needs no rule of its own for it.
+- **A submit that failed without a refusal from the broker may have been accepted**: the order is looked for by its client order id, not by comparing positions with the picks, so shares of the same stock that belong to someone else are never taken over. Nothing else is sent for the stock while the broker cannot answer.
+- **The exit finishes even when the run is asked to stop**; only a second Ctrl-C leaves positions open.
 - **One strategy per stock under Janus**: while ORB is in a stock, no other slice may open it, and ORB skips a stock another slice holds.
 
 ## Known optimism of the backtest

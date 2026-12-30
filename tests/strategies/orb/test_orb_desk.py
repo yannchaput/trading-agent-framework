@@ -103,6 +103,7 @@ class LiveBroker(FakeBroker):
         self.allow_short = True
         self.last_prices = {"AAA": D(100), "BBB": D(100)}
         self.refuse: Callable[[Order], Exception | None] = lambda order: None
+        self.lose_answer: Callable[[Order], BaseException | None] = lambda order: None  # accepted, but the desk gets this error
         self.confirms_cancels = True
         self.fills_markets = True
         self.unborrowable: set[str] = set()
@@ -112,11 +113,17 @@ class LiveBroker(FakeBroker):
         return symbol not in self.unborrowable
 
     def _submit_order(self, order: Order) -> Order:
+        order.client_order_id = f"orb:{order.identifier}"
         if (error := self.refuse(order)) is not None:
             raise error
         if any(pending.asset == order.asset for pending in self.pending_cancels):
             raise BrokerError("an order is still open in this stock")
         super()._submit_order(order)
+        if (error := self.lose_answer(order)) is not None:
+            self.tracker.untrack(order)
+            accepted = dataclasses.replace(order, identifier=f"venue-{order.identifier}", status=OrderStatus.NEW)
+            self.remote_orders[accepted.identifier] = accepted
+            raise error
         if order.order_type is OrderType.MARKET and self.fills_markets:
             self.fill(order, D(100))
         return order
@@ -215,6 +222,17 @@ class LiveRig(Rig):
 
     def stops(self) -> list[Order]:
         return [order for order in self.broker.submitted if order.order_type is OrderType.STOP and order.intent is OrderIntent.CLOSE]
+
+
+def behind_janus(rig: LiveRig, folder: Path) -> JanusLedger:
+    """Put a real Janus between the desk of `rig` and its venue; the caller closes the ledger."""
+    config = folder / "janus.json"
+    config.write_text(json.dumps({"strategies": [{"name": "orb", "budget": 9000, "allow_short": True}]}))
+    ledger = JanusLedger(folder / "ledger.db")
+    venue = rig.broker
+    Rig.__init__(rig, JanusBroker(venue, ledger, config, lambda after: []), TradingMode.PAPER, folder)
+    rig.broker = venue
+    return ledger
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -955,8 +973,19 @@ class RandomVenue(LiveBroker):
         self.cancel_ends: dict[str, datetime] = {}
         self.shown: list[Position] = []  # what a position read answers until `late_until`
         self.late_until = clock.now()
+        self.loses_answers = False  # to the orders it accepts and to the reads, now and then
+
+    def _fails(self) -> bool:
+        return self.loses_answers and self.luck.random() < 0.05
+
+    def pull_orders(self, limit: int = 100) -> list[Order]:
+        if self._fails():
+            raise BrokerError("unavailable")
+        return [order for submitted in self.submitted if (order := self.pull_order(submitted.identifier)) is not None]
 
     def pull_positions(self) -> list[Position]:
+        if self._fails():
+            raise BrokerError("unavailable")
         return list(self.shown if self.clock.now() < self.late_until else self.positions)
 
     def working(self) -> list[Order]:
@@ -976,7 +1005,11 @@ class RandomVenue(LiveBroker):
             assert order.quantity is not None
             if self.working() or 0 < held < order.quantity or (order.order_type is OrderType.STOP and self.luck.random() < 0.1):
                 raise BrokerError("refused")
-        return super()._submit_order(order)
+        super()._submit_order(order)
+        if self._fails():
+            self.tracker.untrack(order)
+            raise BrokerError("timed out")
+        return order
 
     def cancel_order(self, order: Order) -> None:
         if order.identifier in self.ended or order.identifier in self.cancel_ends:
@@ -1011,22 +1044,29 @@ class RandomVenue(LiveBroker):
                     self.send(order, OrderEvent.CANCELED)
 
 
+@pytest.mark.parametrize("janus", [False, True])
+@pytest.mark.parametrize("loses_answers", [False, True])
 @pytest.mark.parametrize("first_seed", range(0, 400, 100))
-def test_random_days_never_break_the_rules(tmp_path: Path, first_seed: int) -> None:
+def test_random_days_never_break_the_rules(tmp_path: Path, first_seed: int, loses_answers: bool, janus: bool) -> None:
     logging.disable(logging.CRITICAL)
     try:
         for seed in range(first_seed, first_seed + 100):
-            _random_day(tmp_path, seed)
+            folder = tmp_path / str(seed)
+            folder.mkdir()
+            _random_day(folder, seed, janus=janus, loses_answers=loses_answers)
     finally:
         logging.disable(logging.NOTSET)
 
 
-def _random_day(folder: Path, seed: int) -> None:
+def _random_day(folder: Path, seed: int, *, janus: bool, loses_answers: bool) -> None:
     """One trade from 09:35 to the next morning. `move` fails on a reversed position, the rest is checked here."""
     luck = random.Random(seed)
     rig = LiveRig(folder)
     venue = rig.broker = RandomVenue(rig.clock, luck)
-    Rig.__init__(rig, venue, TradingMode.PAPER, folder)
+    ledger = behind_janus(rig, folder) if janus else None
+    if ledger is None:
+        Rig.__init__(rig, venue, TradingMode.PAPER, folder)
+    venue.loses_answers = loses_answers
     venue.fills_markets = False
     rig.clock.on_wait = venue.live
     pick = dataclasses.replace(luck.choice([LONG_PICK, SHORT_PICK]), quantity=D(6))
@@ -1063,3 +1103,6 @@ def _random_day(folder: Path, seed: int) -> None:
         rig.desk.reconcile()
         check()
     assert not venue.positions and not rig.desk.trades, f"seed {seed}: never closed"
+    if ledger is not None:
+        assert rig.strategy.get_positions() == [], f"seed {seed}: the slice still counts shares"
+        ledger.close()
