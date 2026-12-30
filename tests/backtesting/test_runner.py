@@ -798,6 +798,32 @@ def test_run_backtest_defaults_warmup_trading_days_to_zero_in_settings(tmp_path:
     assert settings["warmup_trading_days"] == 0
 
 
+class ShortingIdleStrategy(IdleStrategy):
+    allow_short = True
+
+
+@pytest.mark.parametrize(("strategy_cls", "expected"), [(IdleStrategy, False), (ShortingIdleStrategy, True)])
+def test_run_backtest_passes_allow_short_to_the_broker_and_the_settings(tmp_path: Path, strategy_cls: type[Strategy], expected: bool) -> None:
+    source, sessions = _four_session_source()
+    start = sessions[0].open - timedelta(hours=1)
+    strategy = _placeholder_strategy(strategy_cls, tmp_path, start)
+
+    result = run_backtest(
+        strategy,
+        start=start,
+        end=sessions[-1].close,
+        budget=Decimal(10000),
+        data_source=source,
+        benchmark="SPY",
+        timestep="day",
+        slippage=Decimal(0),
+        risk_free_rate=0.0,
+    )
+
+    assert strategy.broker.allow_short is expected
+    assert json.loads((result.run_dir / "settings.json").read_text())["allow_short"] is expected
+
+
 def test_run_backtest_rejects_negative_warmup_trading_days_with_value_error(tmp_path: Path) -> None:
     """A negative `warmup_trading_days` must raise `ValueError` (from
     `warmup_calendar_days`'s own validation), not get wrapped into a `BacktestError`

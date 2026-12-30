@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, ClassVar, cast
 from uuid import uuid4
@@ -27,12 +27,13 @@ from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord,
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, short_value, signed_quantity
 from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.config.env import find_project_root
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
+from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -40,6 +41,9 @@ from trading_agent_framework.utils.clock import MARKET_TZ, MarketClock, MarketSe
 from trading_agent_framework.utils.errors import BacktestDataError, BacktestError, BrokerError, OrderValidationError
 
 logger = logging.getLogger(__name__)
+
+_STOP_TYPES = (OrderType.STOP, OrderType.STOP_LIMIT, OrderType.TRAIL)
+_VERBS = {OrderSide.BUY: "buying", OrderSide.SELL: "selling"}
 
 
 @dataclass
@@ -113,6 +117,7 @@ class BacktestBroker(Broker):
         tracker: OrderTracker | None = None,
         news_source: NewsProvider | None = None,
         endings: Callable[[str, date, str | None], Ending] | None = None,
+        allow_short: bool = False,
     ) -> None:
         """Create a simulated broker over a historical data source.
 
@@ -129,8 +134,10 @@ class BacktestBroker(Broker):
             news_source: News provider served to the agent's news tool; an Alpaca provider is built lazily when omitted.
             endings: Answers how a stock that stopped trading ended, from its symbol, last session and SEC company id; an
                 `EndingLookup` is built lazily when omitted.
+            allow_short: Whether stocks may be sold short; every stock is then shortable, at no borrowing cost.
         """
         super().__init__(strategy_name, tracker, clock=clock, is_paper=True)
+        self.allow_short = allow_short
         self._data_source = data_source
         self._timestep = timestep
         self._fees = fees
@@ -277,7 +284,7 @@ class BacktestBroker(Broker):
 
     @_tripwire(write=False)
     def get_account(self) -> AccountBalances:
-        """Balances, with `buying_power` net of orders still pending.
+        """Balances, with `buying_power` net of orders still pending and of the shorts (`shorting.free_cash`).
 
         `cash` and `portfolio_value` stay the settled, raw values: `Strategy.get_cash()`
         reads `cash`, and `cross_momentum.rebalance` adds its *own* estimate of pending sell
@@ -321,14 +328,17 @@ class BacktestBroker(Broker):
 
     @_tripwire(write=True)
     def close_position(self, asset: Asset, fraction: Decimal = Decimal(1)) -> Order | None:
-        """Sell `fraction` of the position in `asset` at market; `None` when flat."""
+        """Close `fraction` of the position in `asset` at market (a short is bought back); `None` when flat."""
         position = self._positions.get(asset)
         if position is None:
             return None
-        quantity = (position.quantity * fraction).copy_abs()
+        return self.submit_order(self._closing_order(position, (position.quantity * fraction).copy_abs()))
+
+    def _closing_order(self, position: Position, quantity: Decimal) -> Order:
+        """The market order that closes `quantity` shares of `position`."""
         side = OrderSide.SELL if position.side is PositionSide.LONG else OrderSide.BUY
-        order = Order(strategy_name=self.strategy_name, asset=asset, side=side, quantity=quantity)
-        return self.submit_order(order)
+        intent = OrderIntent.CLOSE if self.allow_short else None
+        return Order(strategy_name=self.strategy_name, asset=position.asset, side=side, quantity=quantity, intent=intent)
 
     @_tripwire(write=True)
     def close_all_positions(self, cancel_orders: bool = True) -> list[Order]:
@@ -499,6 +509,13 @@ class BacktestBroker(Broker):
         bar = self._latest_bar(asset, cutoff)
         return bar.close if bar is not None else (position.avg_fill_price or Decimal(0))
 
+    def _free_cash(self, cutoff: datetime) -> Decimal:
+        """Cash that may be spent, the shorts valued at the latest bars up to `cutoff`."""
+        shorts = {asset: position for asset, position in self._positions.items() if position.side is PositionSide.SHORT}
+        quantities = {asset.symbol: signed_quantity(position) for asset, position in shorts.items()}
+        prices = {asset.symbol: self._holding_price(asset, position, cutoff) for asset, position in shorts.items()}
+        return free_cash(self._cash, short_value(quantities, prices))
+
     # --- pending-order projection -------------------------------------------------------
 
     def _estimated_price(self, order: Order, cutoff: datetime) -> Decimal | None:
@@ -506,8 +523,11 @@ class BacktestBroker(Broker):
 
         A limit price is the bound the fill engine itself honours; everything else is
         estimated at the latest close, read through `_source_bars` so the no-look-ahead
-        gate governs this path exactly like every other price read.
+        gate governs this path exactly like every other price read. With `allow_short`, a stop
+        entry is priced at its stop.
         """
+        if self.allow_short and is_opening(order) and order.stop_price is not None:
+            return order.stop_price
         if order.limit_price is not None:
             return order.limit_price
         bar = self._latest_bar(order.asset, cutoff)
@@ -520,8 +540,11 @@ class BacktestBroker(Broker):
         rebalance that submits its sells before its buys really is funded by those sells (the
         reason the hard check lives at fill time in the first place). An order whose price can't
         be estimated contributes its quantity but no cash; `_rejection_reason` remains the net.
+
+        With `allow_short`, cash means free cash: opening costs the order's value on both sides, closing gives it
+        back (a cover spends it once and frees it twice), and a closing stop gives nothing as it may never trigger.
         """
-        cash = self._cash
+        cash = self._free_cash(cutoff) if self.allow_short else self._cash
         pending_sells: dict[Asset, Decimal] = {}
         for pending in self._pending.values():
             order = pending.order
@@ -529,11 +552,13 @@ class BacktestBroker(Broker):
                 continue
             if order.side is OrderSide.SELL:
                 pending_sells[order.asset] = pending_sells.get(order.asset, Decimal(0)) + order.quantity
+            if self.allow_short and not is_opening(order) and order.order_type in _STOP_TYPES:
+                continue
             price = self._estimated_price(order, cutoff)
             if price is None:
                 continue
             _, fee, notional = self._execution_terms(order, price)
-            if order.side is OrderSide.BUY:
+            if is_opening(order):
                 cash -= notional + fee
             else:
                 cash += notional - fee
@@ -551,7 +576,13 @@ class BacktestBroker(Broker):
         symbol = order.asset.symbol
         now = self.clock.now()
         projection = self._projection(now)
-        if order.side is OrderSide.SELL:
+        if self.allow_short or order.intent is not None:
+            # A position never crosses zero, so any open order on the closing side is a closing one.
+            open_closing = sum((p.order.quantity or Decimal(0) for p in self._pending.values() if p.asset == order.asset and p.order.side is order.side), Decimal(0))
+            refused = refusal(order, signed_quantity(self._positions.get(order.asset)), open_closing, allow_short=self.allow_short)
+            if refused is not None or not is_opening(order):
+                return refused
+        elif order.side is OrderSide.SELL:
             existing = self._positions.get(order.asset)
             held = existing.quantity if existing is not None and existing.side is PositionSide.LONG else Decimal(0)
             available = held - projection.pending_sells.get(order.asset, Decimal(0))
@@ -565,7 +596,7 @@ class BacktestBroker(Broker):
         _, fee, notional = self._execution_terms(order, price)
         needed = notional + fee
         if needed > projection.cash:
-            return f"insufficient buying power: buying {order.quantity} {symbol} needs about {needed} (fees included), buying power is {projection.cash}"
+            return f"insufficient buying power: {_VERBS[order.side]} {order.quantity} {symbol} needs about {needed} (fees included), buying power is {projection.cash}"
         return None
 
     # --- fills: called by BacktestClock.on_advance --------------------------------------
@@ -610,14 +641,14 @@ class BacktestBroker(Broker):
                 self._close_stopped(position, last_close, now)
 
     def _close_stopped(self, position: Position, last_close: datetime, now: datetime) -> None:
-        """Sell a holding of a stock that stopped trading at its last price times the payout, without fee or slippage."""
+        """Close a holding of a stock that stopped trading at its last price times the payout, without fee or slippage."""
         if self._endings is None:
             self._endings = EndingLookup(find_project_root())
         asset, last_session = position.asset, last_close.astimezone(MARKET_TZ).date()
         # Read at the last bar, not at `now`: another company can already own the ticker.
         ending = self._endings(asset.symbol, last_session, self._data_source.company_id(asset, last_close))
         price = self._holding_price(asset, position, last_close) * ending.payout
-        order = Order(strategy_name=self.strategy_name, asset=asset, side=OrderSide.SELL, quantity=position.quantity)
+        order = self._closing_order(position, position.quantity)
         self._register(order)
         self._book(order, price, fee=Decimal(0), slippage=Decimal(0), time=now, event_kind=f"delisting: {ending.reason}")
         logger.info("%s stopped trading on %s (%s): %s shares closed for %s", asset.symbol, last_session, ending.reason, position.quantity, position.quantity * price)
@@ -714,9 +745,9 @@ class BacktestBroker(Broker):
             return True
         if result is None:
             return False  # still doesn't touch the trigger; retried on the next bar
-        rejection = self._rejection_reason(order, result.price)
+        rejection = self._rejection_reason(order, result.price, bar_time)
         if rejection is not None:
-            # Long-only cash account: the fill would overdraw cash or sell what isn't held. Like a
+            # The fill would overdraw cash, sell what isn't held or cross zero. Like a
             # real broker's rejection, the order fails whole and nothing (cash, positions, ledger) moves.
             logger.warning("Rejected order %s at %s: %s", order.identifier, bar_time.isoformat(), rejection)
             order.set_error(BrokerError(rejection))
@@ -743,15 +774,22 @@ class BacktestBroker(Broker):
             return self._fees.fees(buy_shares=quantity, sell_shares=zero, buy_value=notional, sell_value=zero).buy
         return self._fees.fees(buy_shares=zero, sell_shares=quantity, buy_value=zero, sell_value=notional).sell
 
-    def _rejection_reason(self, order: Order, raw_price: Decimal) -> str | None:
-        """Why filling `order` at `raw_price` is impossible for a long-only cash account, else `None`."""
+    def _rejection_reason(self, order: Order, raw_price: Decimal, bar_time: datetime) -> str | None:
+        """Why filling `order` at `raw_price` in the bar closing at `bar_time` is impossible, else `None`."""
         assert order.quantity is not None
         symbol = order.asset.symbol
         _, fee, notional = self._execution_terms(order, raw_price)
-        if order.side is OrderSide.BUY:
+        cash = self._cash
+        if self.allow_short or order.intent is not None:
+            refused = refusal(order, signed_quantity(self._positions.get(order.asset)), Decimal(0), allow_short=self.allow_short)
+            if refused is not None or not is_opening(order):
+                return refused
+            # The fill happens before its bar closes: the shorts are valued at the bars closed before that.
+            cash = self._free_cash(bar_time - timedelta(microseconds=1))
+        if is_opening(order):
             needed = notional + fee
-            if needed > self._cash:
-                return f"insufficient cash: buying {order.quantity} {symbol} needs {needed} (fees included), cash is {self._cash}"
+            if needed > cash:
+                return f"insufficient cash: {_VERBS[order.side]} {order.quantity} {symbol} needs {needed} (fees included), cash is {cash}"
             return None
         existing = self._positions.get(order.asset)
         held = existing.quantity if existing is not None and existing.side is PositionSide.LONG else Decimal(0)
@@ -795,25 +833,25 @@ class BacktestBroker(Broker):
     def _apply_to_position(self, asset: Asset, side: OrderSide, quantity: Decimal, price: Decimal) -> None:
         """Update the held quantity and average price after a fill."""
         existing = self._positions.get(asset)
-        held = existing.quantity if existing is not None else Decimal(0)
+        held = signed_quantity(existing)
         new_quantity = held + quantity if side is OrderSide.BUY else held - quantity
-        assert new_quantity >= 0  # long-only: `_rejection_reason` never lets a sell exceed the holding
+        assert held * new_quantity >= 0  # `_rejection_reason` never lets a fill take a position across zero
         if new_quantity == 0:
             self._positions.pop(asset, None)
             return
-        # `avg_fill_price` is the position's average cost, as the live brokers report it: a buy averages in at the
-        # fill price (fees excluded), a sell leaves the cost of what remains unchanged.
-        if side is OrderSide.BUY:
+        # `avg_fill_price` is the position's average cost, as the live brokers report it: a fill that adds averages in
+        # at its price (fees excluded), one that reduces leaves the cost of what remains unchanged.
+        if abs(new_quantity) > abs(held):
             previous = existing.avg_fill_price if existing is not None and existing.avg_fill_price is not None else price
-            average_cost = (held * previous + quantity * price) / new_quantity
+            average_cost = (abs(held) * previous + quantity * price) / abs(new_quantity)
         else:
-            assert existing is not None  # a sell leaves a remainder, so something was held
+            assert existing is not None  # a reducing fill leaves a remainder, so something was held
             average_cost = existing.avg_fill_price
         self._positions[asset] = Position(
             strategy_name=self.strategy_name,
             asset=asset,
-            quantity=new_quantity,
-            side=PositionSide.LONG,
+            quantity=abs(new_quantity),
+            side=PositionSide.LONG if new_quantity > 0 else PositionSide.SHORT,
             avg_fill_price=average_cost,
         )
 

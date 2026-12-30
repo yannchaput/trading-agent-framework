@@ -264,6 +264,7 @@ def _run(
         fees=fees,
         slippage=slippage,
         news_source=news_source,
+        allow_short=strategy.allow_short,
     )
     clock.on_advance = broker.on_advance
 
@@ -336,6 +337,7 @@ def _run(
         "sleeptime": strategy.sleeptime,
         "fees": _fee_totals(broker.ledger.fills, fees),
         "slippage": float(slippage),
+        "allow_short": strategy.allow_short,
         "warmup_trading_days": warmup_trading_days,
         "benchmark_symbol": benchmark,
         "framework_version": __version__,

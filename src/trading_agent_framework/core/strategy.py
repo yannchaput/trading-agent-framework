@@ -128,6 +128,8 @@ class Strategy:
     # per-instance copy, so the class-level dict is never mutated.
     parameters: dict[str, Any] = {}
 
+    # Whether a backtest lets this strategy sell short; in paper and live the broker's own settings decide.
+    allow_short: bool = False
     # backtesting defaults (Strategy.run_backtesting()), overridable per call. The call's argument wins, then
     # `parameters["backtesting_start"|"backtesting_end"|"budget"|"benchmark_symbol"|"slippage"|"warmup_trading_days"]`,
     # then these. Strategies set their window, budget and warmup in `parameters`; slippage is 5 bps per side unless

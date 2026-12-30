@@ -20,7 +20,7 @@ from trading_agent_framework.backtesting.data.base import BacktestDataSource
 from trading_agent_framework.backtesting.data.yahoo import YahooBacktestData
 from trading_agent_framework.backtesting.delistings import BANKRUPTCY, LOOKUP_FAILED, MERGER, UNKNOWN, Ending
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType
+from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import OrderValidationError
 
@@ -105,6 +105,31 @@ def test_the_close_has_no_slippage_and_reaches_the_tracker_as_a_filled_sell() ->
     assert (fill.side, fill.price, fill.trade_cost, fill.trade_slippage) == (OrderSide.SELL, Decimal(100), Decimal(0), Decimal(0))
     order = broker.tracker.get_tracked_order(fill.identifier)
     assert order is not None and order.status is OrderStatus.FILL
+
+
+@pytest.mark.parametrize(("payout", "gain"), [(Decimal(0), 1000), (Decimal(1), 0)])
+def test_a_stopped_short_is_bought_back_at_the_ending_price(payout: Decimal, gain: int) -> None:
+    clock = BacktestClock(start=SESSIONS[0].close, sessions=SESSIONS)
+    broker = BacktestBroker(
+        "orb",
+        data_source=_fake_source(list(range(LAST + 1))),
+        clock=clock,
+        budget=Decimal(10000),
+        sessions=SESSIONS,
+        endings=_Endings(Ending("test", payout)),
+        allow_short=True,
+    )
+    clock.on_advance = broker.on_advance
+    broker.submit_order(Order(strategy_name="orb", asset=BIG, side=OrderSide.SELL, quantity=Decimal(10), intent=OrderIntent.OPEN))
+
+    _advance_to(broker, LAST + 1)
+
+    assert broker.pull_positions() == []
+    assert broker.get_account().cash == 10000 + gain
+    fill = broker.ledger.fills[-1]
+    assert (fill.side, fill.event_kind) == (OrderSide.BUY, "delisting: test")
+    order = broker.tracker.get_tracked_order(fill.identifier)
+    assert order is not None and order.intent is OrderIntent.CLOSE
 
 
 def test_nothing_happens_before_the_last_bar_closed() -> None:
