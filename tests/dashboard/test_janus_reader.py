@@ -202,3 +202,30 @@ def test_janus_overview_refuses_a_config_without_credentials(tmp_path: Path, mon
 
     with pytest.raises(ConfigurationError, match="needs a `credentials` object"):
         janus_reader.janus_overview("paper", root, TODAY)
+
+
+def test_load_slice_pnl_of_a_short(tmp_path: Path) -> None:
+    root = janus_project(tmp_path, {"orb": 1000})
+    config = root / "data" / "janus" / "janus_config-paper.json"
+    data = json.loads(config.read_text())
+    data["strategies"][0]["allow_short"] = True
+    config.write_text(json.dumps(data))
+    ledger = JanusLedger(root / "data" / "janus" / "janus_ledger-paper.db")
+    filled(ledger, "orb", "s1", OrderSide.SELL, "5", "100", MONDAY)
+    ledger.close()
+    market = closes()  # Monday closes at 110, Tuesday at 130
+    market.trades = {"AAA": make_alpaca_trade("AAA", price=90.0)}
+
+    pnl = janus_reader.load_slice_pnl("orb", "paper", root, market, TODAY)
+
+    (position,) = pnl.positions
+    assert (position.qty, position.avg_entry_price, position.unrealized_pl) == (-5.0, 100.0, 50.0)
+    assert position.unrealized_plpc == pytest.approx(0.1)
+    assert pnl.unrealized_now == 50.0
+    assert janus_reader.slice_equity_closes(1000.0, pnl) == {
+        date(2026, 10, 4): 1000.0,
+        date(2026, 10, 5): 950.0,
+        date(2026, 10, 6): 850.0,
+        date(2026, 10, 7): 1050.0,
+    }
+    assert pnl.mismatches == []

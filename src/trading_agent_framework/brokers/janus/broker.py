@@ -56,18 +56,19 @@ def slice_balances(
     return AccountBalances(cash=cash, portfolio_value=cash + shares, buying_power=cash)
 
 
-def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal]) -> dict[str, Decimal]:
+def slice_values(real: Broker, ledger: JanusLedger, budgets: dict[str, Decimal], shorts: frozenset[str] = frozenset()) -> dict[str, Decimal]:
     """Every configured slice's `portfolio_value`, its shares at the real broker's last price.
 
     Args:
         real: The real broker of the shared account.
         ledger: The Janus ledger.
         budgets: Strategy -> budget, from the Janus config.
+        shorts: The strategies that may short (`load_short_strategies`): their short shares count against them.
 
     Returns:
         Strategy -> slice value, in the order of `budgets`.
     """
-    holdings = {name: ledger.holdings(name) for name in budgets}
+    holdings = {name: ledger.holdings(name, short=name in shorts) for name in budgets}
     prices = _last_prices(real, {symbol for held in holdings.values() for symbol in held})
     return {name: slice_balances(ledger.cash_flow(name), budget, holdings[name], prices).portfolio_value for name, budget in budgets.items()}
 

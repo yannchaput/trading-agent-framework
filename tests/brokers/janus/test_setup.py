@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,13 @@ from tests.fakes import FakeBroker, FakeClock, FakeTradingClient, et, make_alpac
 from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.janus.broker import JanusBroker
-from trading_agent_framework.brokers.janus.config import config_path
+from trading_agent_framework.brokers.janus.config import config_path, ledger_path
+from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.brokers.janus.setup import supervise
 from trading_agent_framework.config.env import TradingMode
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.enums import OrderSide, OrderStatus
+from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import ConfigurationError
 
 MODE = TradingMode.PAPER
@@ -159,3 +164,42 @@ def test_supervise_janus_refuses_budgets_above_account(tmp_path: Path) -> None:
     assert "25000.25" in message
     assert "bull_bear $20000" in message
     assert "other $6000" in message
+
+
+@pytest.mark.parametrize("strategy", ["orb", "bull_bear"])
+@pytest.mark.parametrize(("allow_short", "expected"), [(False, "false"), (True, "true")])
+def test_supervise_janus_config_alone_decides_shorting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, strategy: str, allow_short: bool, expected: str) -> None:
+    path = _write_config(tmp_path, {"orb": 1000, "bull_bear": 1000})
+    data = json.loads(path.read_text())
+    data["strategies"][0]["allow_short"] = allow_short
+    path.write_text(json.dumps(data))
+    monkeypatch.setenv("BROKER_ALLOW_SHORT", "false" if allow_short else "true")  # the opposite of the config
+    build = Builder()
+
+    broker = supervise(build, strategy, MODE, janus=True, project_root=tmp_path)
+    broker.ledger.close()
+
+    [env] = build.envs
+    assert env is not None
+    assert env["BROKER_ALLOW_SHORT"] == expected
+
+
+def test_supervise_janus_values_a_short_slice_with_its_shares_owed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The account is worth $25,000.25; orb sold 100 AAPL short at $100, still there: worth $10,000, not $20,000.
+    path = _write_config(tmp_path, {"orb": 10000, "bull_bear": 15000})
+    data = json.loads(path.read_text())
+    data["strategies"][0]["allow_short"] = True
+    path.write_text(json.dumps(data))
+    ledger = JanusLedger(ledger_path(tmp_path, MODE))
+    now = et(2026, 12, 9, 10)
+    ledger.record_order("orb", Order(strategy_name="orb", asset=Asset("AAPL"), side=OrderSide.SELL, quantity=Decimal(100), identifier="o1"), now)
+    with ledger.write_lock():
+        ledger.update_order("o1", OrderStatus.FILL, Decimal(100), Decimal(100), now)
+    ledger.close()
+    real = _alpaca()
+    monkeypatch.setattr(real, "get_last_prices", lambda assets: {asset: Decimal(100) for asset in assets})
+
+    broker = supervise(Builder(real), "bull_bear", MODE, janus=True, project_root=tmp_path)
+
+    assert isinstance(broker, JanusBroker)
+    broker.ledger.close()

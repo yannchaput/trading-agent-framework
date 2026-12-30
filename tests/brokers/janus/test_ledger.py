@@ -201,3 +201,35 @@ def test_multi_statement_writes_require_write_lock(ledger: JanusLedger, call: Ca
         call(ledger)
     with ledger.write_lock():
         call(ledger)
+
+
+def test_short_holdings_are_negative_at_a_positive_average_cost(ledger: JanusLedger) -> None:
+    _filled(ledger, "o1", OrderSide.SELL, "5", "100")
+    assert ledger.holdings("a", short=True) == {"AAPL": Holding(Decimal(-5), Decimal(100))}
+
+    _filled(ledger, "o2", OrderSide.SELL, "5", "110")
+    assert ledger.holdings("a", short=True) == {"AAPL": Holding(Decimal(-10), Decimal(105))}
+
+    _filled(ledger, "o3", OrderSide.BUY, "4", "90")
+    assert ledger.holdings("a", short=True) == {"AAPL": Holding(Decimal(-6), Decimal(105))}
+
+    _filled(ledger, "o4", OrderSide.BUY, "6", "120")
+    assert ledger.holdings("a", short=True) == {}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [(OrderSide.BUY, OrderSide.SELL, Holding(Decimal(-3), Decimal(120))), (OrderSide.SELL, OrderSide.BUY, Holding(Decimal(3), Decimal(120)))],
+    ids=["long-to-short", "short-to-long"],
+)
+def test_fill_crossing_zero_closes_then_opens_at_the_fill_price(ledger: JanusLedger, first: OrderSide, second: OrderSide, expected: Holding) -> None:
+    _filled(ledger, "o1", first, "5", "100")
+    _filled(ledger, "o2", second, "8", "120")
+
+    assert ledger.holdings("a", short=True) == {"AAPL": expected}
+
+
+def test_holdings_without_short_ignore_a_sale_of_shares_not_held(ledger: JanusLedger) -> None:
+    _filled(ledger, "o1", OrderSide.SELL, "5", "100")
+
+    assert ledger.holdings("a") == {}

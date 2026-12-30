@@ -47,19 +47,22 @@ def _read_json(path: Path) -> dict[str, Any]:
 def janus_trading_env(path: Path, mode: TradingMode) -> dict[str, str]:
     """The trading entries of the env a Janus broker is built from: the config's Alpaca keys and the file's mode.
 
-    Every Janus process of a mode reads the same keys, so they all trade the same account. The entries replace
-    the strategy's own `BROKER`, `BROKER_API_IS_PAPER` and `ALPACA_API_*`; messages never print a key.
+    Every Janus process of a mode reads the same keys and the same `allow_short` options, so they all trade the
+    same account with the same setting. The entries replace the strategy's own `BROKER`, `BROKER_API_IS_PAPER`,
+    `BROKER_ALLOW_SHORT` and `ALPACA_API_*`; messages never print a key.
 
     Args:
         path: The mode's Janus config (`config_path`).
         mode: The trading mode the file belongs to; it picks the paper or live endpoint.
 
     Returns:
-        `BROKER`, `BROKER_API_IS_PAPER`, `ALPACA_API_KEY` and `ALPACA_API_SECRET`.
+        `BROKER`, `BROKER_API_IS_PAPER`, `BROKER_ALLOW_SHORT` ("true" when any listed strategy may short),
+        `ALPACA_API_KEY` and `ALPACA_API_SECRET`.
 
     Raises:
         ConfigurationError: The file is unreadable, or its `credentials` object is missing, empty, holds an unknown
-            name, a blank or non-text value, an incomplete key set or both brokers' keys, or Tastytrade keys.
+            name, a blank or non-text value, an incomplete key set or both brokers' keys, or Tastytrade keys; or its
+            `strategies` are invalid (`load_short_strategies`).
     """
     credentials = _read_json(path).get("credentials")
     if not isinstance(credentials, dict) or not credentials:
@@ -77,7 +80,9 @@ def janus_trading_env(path: Path, mode: TradingMode) -> dict[str, str]:
         if not isinstance(value, str) or not value.strip():
             raise ConfigurationError(f"Janus config {path}: `{name}` is missing or blank.")
     is_paper = "true" if mode is TradingMode.PAPER else "false"
-    return {"BROKER": "alpaca", "BROKER_API_IS_PAPER": is_paper, **{name: credentials[name] for name in ALPACA_KEYS}}
+    allow_short = "true" if load_short_strategies(path) else "false"
+    keys = {name: credentials[name] for name in ALPACA_KEYS}
+    return {"BROKER": "alpaca", "BROKER_API_IS_PAPER": is_paper, "BROKER_ALLOW_SHORT": allow_short, **keys}
 
 
 def load_budgets(path: Path) -> dict[str, Decimal]:
@@ -117,3 +122,26 @@ def load_budgets(path: Path) -> dict[str, Decimal]:
             raise ConfigurationError(f"Janus config {path}: budget of {name!r} must be a positive number, got {budget!r}.")
         budgets[name] = amount
     return budgets
+
+
+def load_short_strategies(path: Path) -> frozenset[str]:
+    """The strategies whose Janus config entry has `"allow_short": true` (absent means false).
+
+    Args:
+        path: The JSON config file.
+
+    Returns:
+        Their names.
+
+    Raises:
+        ConfigurationError: The file is refused by `load_budgets`, or an `allow_short` is not a JSON boolean.
+    """
+    load_budgets(path)  # validates the entries and their names
+    shorts = set()
+    for entry in _read_json(path)["strategies"]:
+        allow_short = entry.get("allow_short", False)
+        if not isinstance(allow_short, bool):
+            raise ConfigurationError(f"Janus config {path}: `allow_short` of {entry['name']!r} must be true or false, got {allow_short!r}.")
+        if allow_short:
+            shorts.add(entry["name"])
+    return frozenset(shorts)
