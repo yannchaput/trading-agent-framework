@@ -88,7 +88,7 @@ class OrderTracker:
         self.canceled: SafeList[Order] = SafeList()
         self.error: SafeList[Order] = SafeList()
         self.listeners: list[Callable[[Order, OrderEvent], None]] = []
-        self._transition_lock = threading.RLock()
+        self.lock = threading.RLock()  # hold it to look an order up and change it as one step
 
     def _buckets(self) -> tuple[SafeList[Order], ...]:
         """Every status bucket, in lifecycle order."""
@@ -123,7 +123,7 @@ class OrderTracker:
 
     def untrack(self, order: Order) -> None:
         """Remove `order` from every bucket, e.g. to roll back a submission that failed."""
-        with self._transition_lock:
+        with self.lock:
             self._remove_from_all_buckets(order)
 
     def get_all_tracked_orders(self) -> list[Order]:
@@ -147,7 +147,7 @@ class OrderTracker:
         No listener fires: the stream's own `replaced` event for `old` maps to
         MODIFIED (a no-op), and `new` reports its own events once tracked.
         """
-        with self._transition_lock:
+        with self.lock:
             self._process_canceled(old)
             self.unprocessed.append(new)
 
@@ -207,16 +207,21 @@ class OrderTracker:
         *,
         price: Decimal | None = None,
         filled_quantity: Decimal | None = None,
+        total_filled: Decimal | None = None,
     ) -> None:
         """Apply a broker trade event to `order`, updating buckets and status.
+
+        `total_filled`, when the venue gives it, is every share filled so far: it replaces the sum of the events
+        received, which is wrong once one is lost or sent twice.
 
         Validation happens before any bucket is touched: a FILLED or
         PARTIALLY_FILLED event missing `price` or `filled_quantity` raises
         `OrderEventError` and leaves all bucket state untouched.
         """
-        with self._transition_lock:
+        with self.lock:
             if event in (OrderEvent.FILLED, OrderEvent.PARTIALLY_FILLED) and (price is None or filled_quantity is None):
                 raise OrderEventError(f"{event} event for order {order.identifier} requires both price and filled_quantity")
+            filled_before = order.filled_quantity
 
             if event == OrderEvent.MODIFIED:
                 logger.info("Order %s modified; no bucket change", order.identifier)
@@ -241,4 +246,6 @@ class OrderTracker:
             else:
                 raise OrderEventError(f"Unhandled order event: {event}")
 
+            if total_filled is not None:
+                order.filled_quantity = max(filled_before, total_filled)  # an older event may come late
             self._notify_listeners(order, event)

@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 # What a venue may report for an order that will not change again (UNKNOWN is a gap in our mapping, not an outcome).
 _SETTLED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
+_LOST_ORDER_LIMIT = 500  # recent orders searched for a lost one: the most Alpaca returns in one request
 
 
 class Broker(ABC):
@@ -105,8 +106,35 @@ class Broker(ABC):
         if real is None or real is order or real.status not in _SETTLED:
             return
         logger.warning("%s %s is %s at the broker: no event was received", order.side, order.asset.symbol, real.status)
+        with self.tracker.lock:  # a stream event of the same fill comes wholly before (overwritten) or after (ignored)
+            order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+            self.tracker.untrack(order)
+
+    def find_lost_order(self, order: Order) -> Order | None:
+        """Look for an order whose submit failed: the venue may have accepted it although its answer was lost.
+
+        Found by its client order id, `order` takes the venue's identifier, status and fills, and is tracked again
+        while it can still fill.
+
+        Args:
+            order: The order `submit_order` raised for.
+
+        Returns:
+            `order`, or None when the venue does not know it (it may still be on its way just after the failure).
+
+        Raises:
+            BrokerError: the lookup failed; the outcome is still unknown.
+        """
+        if order.client_order_id is None:  # refused before it was sent
+            return None
+        real = next((o for o in self.pull_orders(limit=_LOST_ORDER_LIMIT) if o.client_order_id == order.client_order_id), None)
+        if real is None:
+            return None
+        order.set_identifier(real.identifier)
         order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
-        self.tracker.untrack(order)
+        if real.status not in _SETTLED and self.get_tracked_order(order.identifier) is None:
+            self.tracker.track_unprocessed(order)
+        return order
 
     def news_provider(self) -> NewsProvider | None:
         """This broker's news source, or `None` when it has none (`news_tools` then reports an error)."""

@@ -21,6 +21,10 @@ class BrokerUncertainError(BrokerError):
     """A broker write whose outcome is unknown (timeout, transport failure, 5xx): it may or may not have happened."""
 
 
+class BrokerRefusedError(BrokerError):
+    """The venue answered that it refuses an order: the order does not exist, so it need not be looked for."""
+
+
 class OrderValidationError(BrokerError, ValueError):
     """Raised when an order fails validation before submission."""
 

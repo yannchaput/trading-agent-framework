@@ -66,29 +66,31 @@ class AlpacaTradeStream:
             logger.debug("ignoring event %r for order %s", raw_event, identifier)
             return False
 
-        stored = self._tracker.get_tracked_order(identifier)
-        if stored is None:
-            # The stream can report an order's "new" event before this order's own
-            # submit_order() call has learned its broker-assigned id (a network race
-            # between the REST response and the websocket push) -- fall back to the
-            # client_order_id we always know before submission, then promote it.
-            client_order_id = orders._field(raw_order, "client_order_id")
-            if client_order_id:
-                stored = self._tracker.get_tracked_order_by_client_order_id(str(client_order_id))
-                if stored is not None:
-                    stored.set_identifier(identifier)
-        if stored is None:
-            logger.debug("untracked order %s (event %r)", identifier, raw_event)
-            return False
+        with self._tracker.lock:  # `refresh_order` must not copy this fill between the look-up and its booking
+            stored = self._tracker.get_tracked_order(identifier)
+            if stored is None:
+                # The stream can report an order's "new" event before this order's own
+                # submit_order() call has learned its broker-assigned id (a network race
+                # between the REST response and the websocket push) -- fall back to the
+                # client_order_id we always know before submission, then promote it.
+                client_order_id = orders._field(raw_order, "client_order_id")
+                if client_order_id:
+                    stored = self._tracker.get_tracked_order_by_client_order_id(str(client_order_id))
+                    if stored is not None:
+                        stored.set_identifier(identifier)
+            if stored is None:
+                logger.debug("untracked order %s (event %r)", identifier, raw_event)
+                return False
 
-        avg_fill_price = orders._to_decimal(orders._field(raw_order, "filled_avg_price"))
-        if avg_fill_price is not None:
-            stored.avg_fill_price = avg_fill_price
+            avg_fill_price = orders._to_decimal(orders._field(raw_order, "filled_avg_price"))
+            if avg_fill_price is not None:
+                stored.avg_fill_price = avg_fill_price
 
-        price = orders._to_decimal(orders._field(trade_update, "price"))
-        filled_quantity = orders._to_decimal(orders._field(trade_update, "qty"))
-        self._tracker.process_trade_event(stored, event, price=price, filled_quantity=filled_quantity)
-        return True
+            price = orders._to_decimal(orders._field(trade_update, "price"))
+            filled_quantity = orders._to_decimal(orders._field(trade_update, "qty"))
+            total_filled = orders._to_decimal(orders._field(raw_order, "filled_qty"))
+            self._tracker.process_trade_event(stored, event, price=price, filled_quantity=filled_quantity, total_filled=total_filled)
+            return True
 
     def start(self, connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS) -> None:
         """Subscribe the handler, run the websocket loop in a daemon thread, and block until the connect/auth/subscribe handshake actually completes.

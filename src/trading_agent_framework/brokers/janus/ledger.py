@@ -274,6 +274,11 @@ class JanusLedger:
             self._execute("UPDATE orders SET status = 'replaced' WHERE identifier = ?", (old_identifier,))
             self.record_order(rows[0][0], new, now)
 
+    def order(self, strategy: str, identifier: str) -> LedgerOrder | None:
+        """One order of a strategy, or None when the ledger has none of that strategy under this identifier."""
+        rows = self._execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE identifier = ? AND strategy = ?", (identifier, strategy))
+        return _to_ledger_order(rows[0]) if rows else None
+
     def open_orders(self, strategy: str) -> list[LedgerOrder]:
         """One strategy's orders that can still fill, oldest first."""
         placeholders = ", ".join("?" for _ in _CLOSED_STATUSES)

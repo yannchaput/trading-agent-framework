@@ -599,3 +599,23 @@ def test_only_a_strategy_with_the_option_is_recorded_as_short(orb: JanusBroker, 
     bull_bear.submit_order(_order(BUY, 1))
 
     assert ledger._execute("SELECT strategy FROM short_strategies") == [("orb",)]
+
+
+def test_a_stock_shorted_by_a_slice_whose_option_is_off_stays_closed_to_the_others(make: MakeBroker, ledger: JanusLedger, config: Path) -> None:
+    _orb_left_short(make, ledger, config, 5)
+    bull_bear = make("bull_bear")
+    _account_holds(bull_bear, -5)
+    with pytest.raises(JanusRefusedError, match="of another strategy"):
+        bull_bear.submit_order(_order(BUY, 2))
+    bull_bear.submit_order(_order(BUY, 2, asset=MSFT))
+
+
+def test_an_order_with_an_intent_follows_it_when_no_slice_may_short(make: MakeBroker, config: Path) -> None:
+    _write_config(config, shorts=())
+    bull_bear = make("bull_bear")
+    with pytest.raises(JanusRefusedError, match="nothing to close"):
+        bull_bear.submit_order(_order(BUY, 2, CLOSE))
+    with pytest.raises(JanusRefusedError, match="short selling is off"):
+        bull_bear.submit_order(_order(SELL, 2, OPEN))
+    assert _real(bull_bear).submitted == []
+    bull_bear.submit_order(_order(BUY, 2, OPEN))

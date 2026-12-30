@@ -127,3 +127,21 @@ def test_refresh_order_lets_a_failed_lookup_raise_and_changes_nothing(monkeypatc
         broker.refresh_order(order)
 
     assert order.status == OrderStatus.UNPROCESSED and broker.get_tracked_order(order.identifier) is order
+
+
+def test_a_lost_order_without_a_client_id_was_never_sent_so_nothing_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)))
+    monkeypatch.setattr(broker, "pull_orders", lambda limit: pytest.fail("no request is needed"))
+    assert broker.find_lost_order(_limit_order()) is None
+
+
+@pytest.mark.parametrize(("status", "tracked"), [(OrderStatus.PARTIAL_FILL, True), (OrderStatus.FILL, False), (OrderStatus.CANCELED, False)])
+def test_a_lost_order_found_at_the_venue_is_the_same_order_and_is_tracked_while_it_works(status: OrderStatus, tracked: bool) -> None:
+    broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)))
+    order = _limit_order()
+    order.client_order_id = "momentum:1"
+    order.set_error("timed out")
+    broker.remote_orders["theirs"] = dataclasses.replace(order, identifier="theirs", status=status, filled_quantity=Decimal(1), avg_fill_price=Decimal(101))
+    assert broker.find_lost_order(order) is order
+    assert (order.identifier, order.status, order.filled_quantity, order.avg_fill_price) == ("theirs", status, Decimal(1), Decimal(101))
+    assert (broker.get_tracked_order("theirs") is order) is tracked

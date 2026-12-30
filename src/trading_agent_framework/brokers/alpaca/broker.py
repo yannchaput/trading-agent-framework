@@ -39,7 +39,7 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.clock import MarketClock
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
 
 if TYPE_CHECKING:
     from alpaca.trading.stream import TradingStream
@@ -49,6 +49,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 _ACTIVITY_PAGE_SIZE = 100  # Alpaca's largest activities page
+
+
+def _is_refusal(error: Exception) -> bool:
+    """Whether Alpaca answered that it refuses an order; without such an answer it may have accepted it."""
+    if not isinstance(error, APIError) or error.status_code is None:
+        return False
+    # A client order id already used: an earlier try of the SDK was accepted.
+    return 400 <= error.status_code < 500 and error.status_code != 408 and "client_order_id" not in str(error)
 
 
 class AlpacaBroker(Broker):
@@ -186,7 +194,7 @@ class AlpacaBroker(Broker):
             self.tracker.untrack(order)
             # set_error BEFORE raising -- lumibot's contract. Wrapped so callers catching BrokerError (the Rebalancer)
             # don't abort half way; the message stays Alpaca's own body, which parse_insufficient_buying_power reads.
-            raise BrokerError(str(exc)) from exc
+            raise (BrokerRefusedError if _is_refusal(exc) else BrokerError)(str(exc)) from exc
         order.set_identifier(response.id)
         order.status = orders.map_status(response.status)
         order.update_raw(response)
