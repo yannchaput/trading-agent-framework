@@ -634,6 +634,7 @@ class FakeBroker(Broker):
         return list(self.remote_orders.values())[:limit]
 
     def pull_positions(self) -> list[Position]:
+        self.calls.append("pull_positions")
         return list(self.positions)
 
     def get_account(self) -> AccountBalances:
