@@ -24,6 +24,7 @@ from trading_agent_framework.utils.errors import BacktestError, FatalStrategyErr
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
+from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Candidate
 
@@ -39,6 +40,7 @@ A_MINUTES: dict[str, Bar] = {
     "09:36": (100.8, 100.9, 100.7, 100.9, 500.0),
     "09:37": (100.9, 101.3, 100.9, 101.2, 500.0),
     "09:38": (101.2, 101.6, 100.9, 101.5, 500.0),
+    "15:58": (102.0, 102.5, 101.9, 102.4, 500.0),  # with it, an order sent one minute early would fill at 15:59
     "15:59": (103.0, 103.6, 102.9, 103.5, 500.0),
     "16:00": (104.0, 104.5, 103.8, 104.2, 500.0),
 }
@@ -237,10 +239,37 @@ def test_a_split_changes_neither_the_relative_volume_nor_the_atr(rig: Rig, split
     assert (candidates["SPLIT"].relative_volume, candidates["SPLIT"].atr) == pytest.approx((3.0, 2.0))
 
 
+def test_the_usual_volume_is_the_mean_of_the_14_previous_opening_bars(rig: Rig) -> None:
+    """The 14th opening bar back has 15,000 shares, the 15th 100,000 and the 13 last ones 1,000 each.
+
+    Mean of 14: (13 x 1000 + 15000) / 14 = 2000, so 3,000 shares today make 1.5 (with 13 bars it would be 3).
+    """
+    today = DAYS.index(DAY)
+    rig.market.opening |= {("AAA", DAYS[today - 14]): (100.0, 101.0, 99.0, 100.0, 15_000.0), ("AAA", DAYS[today - 15]): (100.0, 101.0, 99.0, 100.0, 100_000.0)}
+    rig.market.opening["AAA", DAY] = UP
+
+    rig.run()
+
+    assert rig.candidates[0]["AAA"].relative_volume == pytest.approx(1.5)
+
+
+def test_the_atr_still_feels_the_ranges_of_two_months_ago(rig: Rig) -> None:
+    """51 daily bars before the day (20 in January, 21 in February, 10 in March), so 50 true ranges: 14 of 16 dollars, then 36 of 2.
+
+    Wilder starts at 16, their mean, and each later day keeps 13/14 of the distance to 2: 2 + 14 x (13/14)^36 = 2.9716.
+    """
+    bars = daily_bars(DAYS, 100.0)
+    rig.list_stocks({"AAA": pd.concat([_wide(bars.iloc[:15], 8.0), bars.iloc[15:]])})  # the first bar has no true range
+
+    rig.run()
+
+    assert rig.candidates[0]["AAA"].atr == pytest.approx(2.9716, abs=0.0001)
+
+
 def test_an_early_close_is_flattened_one_minute_before(rig: Rig) -> None:
     rig.closes[DAY] = "13:00"
     rig.trade_a_and_b(DAY)
-    rig.market.minutes["AAA", DAY] = {**A_MINUTES, "12:59": (103.0, 103.0, 103.0, 103.0, 1.0), "13:00": (102.0, 102.0, 102.0, 102.0, 1.0)}
+    rig.market.minutes["AAA", DAY] = {**A_MINUTES, "12:58": (104.0, 104.0, 104.0, 104.0, 1.0), "12:59": (103.0, 103.0, 103.0, 103.0, 1.0), "13:00": (102.0, 102.0, 102.0, 102.0, 1.0)}
 
     result = rig.run(strategy=WatchedOrb)
 
@@ -323,6 +352,53 @@ def test_a_failed_download_ends_the_run(rig: Rig, timeframe: str) -> None:
         rig.run(DAY, second)
 
     assert isinstance(failure.value.__cause__, FatalStrategyError)
+
+
+@pytest.mark.parametrize("damage", [Path.unlink, lambda path: path.write_bytes(b"not a parquet file")], ids=["missing", "corrupt"])
+def test_a_price_file_that_cannot_be_read_ends_the_run(rig: Rig, monkeypatch: pytest.MonkeyPatch, damage: Callable[[Path], object]) -> None:
+    rig.trade_a_and_b(DAY)
+    ranked = agent_orb.backtest_lists
+
+    def damaged_once_ranked(*args: Any) -> Any:
+        lists = ranked(*args)
+        damage(rig.folder / "universe" / "bars" / "BBB.parquet")
+        return lists
+
+    monkeypatch.setattr(agent_orb, "backtest_lists", damaged_once_ranked)
+
+    with pytest.raises(BacktestError, match="arquet") as failure:
+        rig.run()
+
+    fatal = failure.value.__cause__
+    assert isinstance(fatal, FatalStrategyError) and isinstance(fatal.__cause__, (OSError, ValueError))
+
+
+def test_an_unexpected_error_while_sending_entries_ends_a_backtest(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.trade_a_and_b(DAY)
+    steps: list[float] = []
+
+    def fails(desk: Desk, picks: object) -> None:
+        assert rig.strategy is not None
+        steps.append(rig.strategy.clock.max_wait_slice)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(Desk, "enter", fails)
+
+    with pytest.raises(BacktestError, match="boom") as failure:
+        rig.run()
+
+    assert isinstance(failure.value.__cause__, FatalStrategyError)
+    assert steps == [60.0]  # already by the minute when the first entry is sent
+
+
+def test_an_unexpected_error_is_not_fatal_on_paper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(strategy: OrbStrategy) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(OrbStrategy, "_picks", fails)
+
+    with pytest.raises(RuntimeError, match="boom"):  # the executor logs it and goes on to the next minute
+        OrbStrategy(FakeBroker(FakeClock(et(2026, 9, 14, 10)), "orb"), mode=TradingMode.PAPER, project_root=tmp_path).on_trading_iteration()
 
 
 def test_a_new_month_uses_its_own_list_from_its_first_day(rig: Rig) -> None:

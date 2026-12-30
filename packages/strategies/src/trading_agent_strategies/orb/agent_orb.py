@@ -24,7 +24,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BacktestError, FatalStrategyError
+from trading_agent_framework.utils.errors import FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.universe_history import market_day
@@ -91,17 +91,20 @@ class OrbStrategy(OrderLoggingStrategy):
             self.desk.close_leftovers()
 
     def on_trading_iteration(self) -> None:
-        """09:35: pick the day's stocks and send their entries."""
+        """09:35: pick the day's stocks and send their entries. In a backtest any failure ends the run."""
+        if not self.is_backtesting:
+            self.desk.enter(self._picks())
+            return
         # Only this hook can end a run, so what survived a close is found the next morning.
-        if self.is_backtesting and (held := self._held()):
+        if held := self._held():
             raise FatalStrategyError(f"positions held overnight, although ORB closes everything: {held}")
+        self.clock.max_wait_slice = 60.0  # on this run's clock only, and before the first entry is sent
         try:
-            picks = self._picks()
-        except BacktestError as exc:  # missing data would make a quiet day of a failed download
-            raise FatalStrategyError(str(exc)) from exc
-        self.desk.enter(picks)
-        if self.is_backtesting:
-            self.clock.max_wait_slice = 60.0  # on this run's clock only
+            self.desk.enter(self._picks())
+        except FatalStrategyError:
+            raise
+        except Exception as exc:  # the executor would log it and go on: a failed day would look like a quiet one
+            raise FatalStrategyError(f"{type(exc).__name__}: {exc}") from exc
 
     def before_market_closes(self) -> None:
         """One minute before the close: cancel every order and close every position."""
