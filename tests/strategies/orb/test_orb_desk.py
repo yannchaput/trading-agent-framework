@@ -720,6 +720,36 @@ def test_a_refused_entry_cancel_does_not_keep_the_stop_alive(tmp_path: Path, mon
     assert "AAA" in rig.desk.trades and "never confirmed" in _errors(caplog)[-1]
 
 
+def _stop_read_as_cancelled(tmp_path: Path) -> tuple[LiveRig, Order]:
+    """AAA: 4 shares; `flatten` believed the unconfirmed cancel of the stop, but every close was refused as it still works."""
+    rig = _at_exit(tmp_path)
+    stop = rig.stops()[0]
+    rig.broker.confirms_cancels = False
+    rig.desk.flatten(CLOSE)
+    assert rig.markets() == [] and rig.trade("AAA").stop_order_id is None
+    return rig, stop
+
+
+def test_shares_a_stop_sold_after_it_read_as_cancelled_are_not_closed_again(tmp_path: Path) -> None:
+    rig, stop = _stop_read_as_cancelled(tmp_path)
+    rig.broker.remote_orders[stop.identifier].filled_quantity = D(3)  # no event, and the position read still shows 4
+    rig.broker.pending_cancels.clear()
+    rig.broker.fills_markets = False
+    rig.desk.reconcile()
+    assert [order.quantity for order in rig.markets()] == [D(1)]
+
+
+def test_a_stop_that_works_again_is_cancelled_again_before_the_close(tmp_path: Path) -> None:
+    rig, stop = _stop_read_as_cancelled(tmp_path)
+    rig.broker.pending_cancels.clear()
+    rig.broker.remote_orders[stop.identifier].status = OrderStatus.NEW
+    rig.broker.confirms_cancels = True
+    cancels = len(rig.broker.canceled)
+    rig.desk.reconcile()
+    assert len(rig.broker.canceled) == cancels + 1
+    assert [order.quantity for order in rig.markets()] == [D(4)] and rig.broker.positions == []
+
+
 def _one_share_shown_late(tmp_path: Path) -> LiveRig:
     """AAA: 4 shares filled, but the broker showed 3 for so long that the stop covers 3; now it shows 4."""
     rig = LiveRig(tmp_path)
@@ -853,7 +883,7 @@ def test_leftover_finished_while_another_is_cancelled_is_not_booked_twice(tmp_pa
 
 
 class RandomVenue(LiveBroker):
-    """A venue with bad luck: partial fills, lost or doubled events, slow or rejected cancels, new shares shown late.
+    """A venue with bad luck: partial fills, lost or doubled events, cancels that come late, never or are rejected, position reads that come late.
 
     `traded` and `ended` are the truth. As on Alpaca, a close is refused while another order is open in the stock or above
     the position, but one sent on a flat account is accepted and would open a position the other way.
@@ -893,7 +923,7 @@ class RandomVenue(LiveBroker):
     def cancel_order(self, order: Order) -> None:
         if order.identifier in self.ended or order.identifier in self.cancel_ends:
             raise BrokerError("not cancelable")
-        self.cancel_ends[order.identifier] = self.clock.now() + timedelta(seconds=self.luck.choice([0, 3, 15, 40, 200]))
+        self.cancel_ends[order.identifier] = self.clock.now() + timedelta(seconds=self.luck.choice([0, 3, 15, 40, 200, 100_000]))
 
     def send(self, order: Order, event: OrderEvent, quantity: D | None = None) -> None:
         """Report an event once, or never, or twice for a partial fill."""
@@ -909,7 +939,7 @@ class RandomVenue(LiveBroker):
             if self.luck.random() < (0.7 if order.order_type is OrderType.MARKET else 0.12):
                 quantity = D(self.luck.randint(1, int(order.quantity - self.traded.get(identifier, D(0)))))
                 self.shown = self.positions
-                self.late_until = self.clock.now() + timedelta(seconds=self.luck.choice([0, 0, 5, 30, 90]) if order.intent is OrderIntent.OPEN else 0)
+                self.late_until = self.clock.now() + timedelta(seconds=self.luck.choice([0, 0, 5, 30, 90]))
                 self.move(order, quantity)
                 self.traded[identifier] = self.traded.get(identifier, D(0)) + quantity
                 complete = self.traded[identifier] == order.quantity

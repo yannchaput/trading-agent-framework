@@ -9,20 +9,22 @@ working. The order hooks, the check of every minute (`reconcile`, paper and live
 that failed is simply tried again by the next caller.
 
 Order events can be lost or sent twice, so what an order filled is read at the broker, except for a complete fill.
+One rule covers the entry, the stop and the close: an order that reads as cancelled although no event said so may still
+fill. The desk goes on without it, but reads it again before each new order, until its end is confirmed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from trading_agent_framework.brokers.shorting import signed_quantity
-from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, PositionSide
+from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestError, BrokerError
@@ -45,8 +47,8 @@ _DEADLINE_MARGIN = timedelta(seconds=10)
 class OrbTrade:
     """One stock's trade of the day, updated in place.
 
-    `held` and `entry_price` are set once the entry's fills are booked. An order id is cleared once what it filled is booked.
-    An `exit_reason` means that the trade must be closed at market, no longer protected.
+    `entry_price` is set once the entry's fills are booked. `stop_order_id` and `exit_order_id` are the closing order at
+    work, None once it has ended. An `exit_reason` means that the trade must be closed at market, no longer protected.
     """
 
     symbol: str
@@ -57,12 +59,21 @@ class OrbTrade:
     entry_order_id: str
     stop_order_id: str | None = None
     exit_order_id: str | None = None
-    held: Decimal = Decimal(0)
+    entered: Decimal = Decimal(0)  # shares the entry filled
     entry_price: Decimal | None = None
-    exit_value: Decimal = Decimal(0)  # dollars of the shares already closed
-    exited: Decimal = Decimal(0)  # shares already closed
+    exits: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # shares and dollars closed by each stop or close sent
     exit_reason: str | None = None
     day: date
+
+    @property
+    def exited(self) -> Decimal:
+        """Shares already closed."""
+        return sum((shares for shares, _ in self.exits.values()), Decimal(0))
+
+    @property
+    def held(self) -> Decimal:
+        """Shares still to close."""
+        return self.entered - self.exited
 
 
 class Desk:
@@ -80,7 +91,7 @@ class Desk:
         self._strategy = strategy
         self._params = params
         self._trade_log = RunLog(trade_log, what="trade log")
-        self._cancelled_at: dict[str, datetime] = {}  # when the cancel of an order was first sent; removed once it has ended
+        self._cancelled_at: dict[str, datetime] = {}  # orders cancelled, or read as such, whose end is not confirmed: since when
         self._fewer_since: dict[str, datetime] = {}  # when the broker first showed fewer shares than the desk counts
 
     # --- entries -------------------------------------------------------------------------
@@ -154,7 +165,7 @@ class Desk:
             with self._one_stock(trade.symbol):
                 self._advance(trade)
                 # Shares while the entry still works: Alpaca refuses a stop until the rest of the entry is cancelled.
-                if (trade.symbol in held and self._entry_is_open(trade)) or self._stop_is_too_small(trade):
+                if (trade.symbol in held and self._entry_is_open(trade)) or self._stop_is_to_cancel(trade):
                     self._cancel_and_advance(trade)
 
     def flatten(self, deadline: datetime) -> None:
@@ -201,6 +212,7 @@ class Desk:
         """Book the orders that ended, then send the trade's next order unless one is still working."""
         self._settle(trade)
         # Judged on what was booked: an order's status can change under us, on the stream's thread.
+        # What stays open: an order that read as cancelled can still fill between the read above and the order below.
         if trade.entry_price is None or trade.held <= 0 or trade.stop_order_id or trade.exit_order_id:
             return
         if trade.exit_reason is None:
@@ -209,66 +221,72 @@ class Desk:
             self._close(trade)
 
     def _settle(self, trade: OrbTrade) -> None:
-        """Book what the trade's ended orders filled, and take the trade out of the book when no share is left."""
+        """Book what the trade's orders filled, and take the trade out of the book when no share is left."""
         if trade.entry_price is None or trade.entry_order_id in self._cancelled_at:
             self._settle_entry(trade)
         if trade.entry_price is None:
             return
-        if trade.stop_order_id is not None:
-            stop, ended = self._read(trade.stop_order_id, trust_cancelled=not self._just_cancelled(trade.stop_order_id))
-            if ended:
-                self._book_exit(trade, stop)
-                trade.stop_order_id = None
-                if trade.held <= 0 or (stop is not None and stop.is_filled()):
-                    trade.exit_reason = "stop"  # shares it did not cover are closed: the price is past the stop
-                elif stop is not None and stop.status is OrderStatus.ERROR:
-                    trade.exit_reason = trade.exit_reason or "stop_refused"
-        if trade.exit_order_id is not None:
-            close, ended = self._read(trade.exit_order_id, trust_cancelled=True)
-            if ended:
-                self._book_exit(trade, close)
-                trade.exit_order_id = None
-        if trade.held <= 0 and trade.entry_order_id not in self._cancelled_at:
+        for identifier in list(trade.exits):
+            if identifier in (trade.stop_order_id, trade.exit_order_id) or identifier in self._cancelled_at:
+                self._settle_exit(trade, identifier)
+        if trade.held <= 0 and not (trade.stop_order_id or trade.exit_order_id or trade.entry_order_id in self._cancelled_at):
             self._finish(trade)
 
     def _settle_entry(self, trade: OrbTrade) -> None:
         """Book what the entry filled, or forget the trade when the entry ended without a fill.
 
-        An entry that only reads as cancelled may still fill until its event says it ended, or its day is over. Its
-        shares are booked, but the trade is kept, and read again at every step.
+        The trade is kept until the end of its entry is confirmed, or its day is over.
         """
-        identifier = trade.entry_order_id
-        entry, ended = self._read(identifier, trust_cancelled=trade.day < self._today())
-        filled = _filled(entry)
-        if not ended:
-            if trade.entry_price is None:
-                if entry is None or entry.status is not OrderStatus.CANCELED or self._just_cancelled(identifier):
-                    return
-                self._cancelled_at.setdefault(identifier, self._strategy.get_datetime())
-                filled = max(filled, min(self._shares_at_broker(trade), trade.quantity))
-        else:
-            self._cancelled_at.pop(identifier, None)
-        filled = max(filled, trade.held + trade.exited)
+        entry, ended = self._read(trade.entry_order_id)
+        if trade.day < self._today():
+            self._cancelled_at.pop(trade.entry_order_id, None)
+            ended = True
+        if not ended and trade.entry_price is None:
+            return
+        filled = max(_filled(entry), trade.entered)
+        confirmed = trade.entry_order_id not in self._cancelled_at
+        if trade.entry_price is None and not confirmed:
+            filled = max(filled, min(self._shares_at_broker(trade), trade.quantity))
         if filled > 0:
             trade.entry_price = (entry.avg_fill_price if entry is not None else None) or trade.entry_price or trade.entry_level
-            trade.held = filled - trade.exited
-        elif ended:
+            trade.entered = filled
+        elif confirmed:
             self._strategy.log_info(f"[orb] {trade.symbol}: the entry ended without a fill")
             del self.trades[trade.symbol]
 
-    def _book_exit(self, trade: OrbTrade, order: Order | None) -> None:
-        """Take the shares an ended stop or close has traded out of the trade."""
-        if order is None:
-            return
-        self._cancelled_at.pop(order.identifier, None)
-        trade.held -= _filled(order)
-        trade.exited += _filled(order)
-        trade.exit_value += _filled(order) * (order.avg_fill_price or trade.stop_price)
+    def _settle_exit(self, trade: OrbTrade, identifier: str) -> None:
+        """Book what a stop or a close filled; one that works again after it read as cancelled is the trade's order again."""
+        order, ended = self._read(identifier)
+        if order is not None:
+            trade.exits[identifier] = (_filled(order), _filled(order) * (order.avg_fill_price or trade.stop_price))
+        if ended:
+            tracked = self._strategy.broker.get_tracked_order(identifier)
+            if tracked is not None and tracked.status not in _ENDED:
+                self._strategy.broker.refresh_order(tracked)  # the event was lost: the money and share checks must know too
+            if identifier == trade.stop_order_id:
+                trade.stop_order_id = None
+                if trade.held <= 0 or (order is not None and order.is_filled()):
+                    trade.exit_reason = "stop"  # shares it did not cover are closed: the price is past the stop
+                elif order is not None and order.status is OrderStatus.ERROR:
+                    trade.exit_reason = trade.exit_reason or "stop_refused"
+            elif identifier == trade.exit_order_id:
+                trade.exit_order_id = None
+        elif order is not None and order.status not in _ENDED and not (trade.stop_order_id or trade.exit_order_id):
+            if order.order_type is OrderType.STOP:
+                trade.stop_order_id = identifier
+            else:
+                trade.exit_order_id = identifier
 
     def _finish(self, trade: OrbTrade) -> None:
         """Log a trade that is out of the market, and forget it. The P&L leaves the fees out."""
+        if trade.held < 0:
+            self._strategy.log_error(f"[orb] {trade.symbol}: {-trade.held} shares too many were closed, check the position at the broker")
+        trade.exit_reason = trade.exit_reason or "stop"  # a stop that filled after it had read as cancelled
+        for identifier in trade.exits:
+            self._cancelled_at.pop(identifier, None)
         assert trade.entry_price is not None  # a trade is only finished after its entry was booked
-        gain = trade.exit_value - trade.entry_price * trade.exited
+        exit_value = sum((dollars for _, dollars in trade.exits.values()), Decimal(0))
+        gain = exit_value - trade.entry_price * trade.exited
         pnl = gain if trade.side is PositionSide.LONG else -gain
         self._trade_log.append(
             {
@@ -278,7 +296,7 @@ class Desk:
                 "quantity": trade.exited,
                 "entry_level": trade.entry_level,
                 "entry_price": trade.entry_price,
-                "exit_price": trade.exit_value / trade.exited,
+                "exit_price": exit_value / trade.exited,
                 "stop_price": trade.stop_price,
                 "exit_reason": trade.exit_reason,
                 "pnl": pnl,
@@ -292,13 +310,14 @@ class Desk:
         try:
             order = self._strategy.create_order(trade.symbol, quantity, _closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
             trade.stop_order_id = self._strategy.submit_order(order).identifier
+            trade.exits[trade.stop_order_id] = (Decimal(0), Decimal(0))
             self._fewer_since.pop(trade.symbol, None)
         except _ERRORS as exc:
             shares = self._shares_to_close(trade)
             if shares >= quantity:
                 self._strategy.log_error(f"[orb] {trade.symbol}: stop refused, closing at market: {exc}")
                 trade.exit_reason = "stop_refused"
-                self._close(trade)
+                self._advance(trade)
             elif not self._fewer_for_long(trade):
                 self._strategy.log_warning(f"[orb] {trade.symbol}: stop refused, the broker shows {shares} of {quantity} shares; to be sent again: {exc}")
             elif shares == 0:
@@ -317,6 +336,7 @@ class Desk:
         try:
             order = self._strategy.create_order(trade.symbol, shares, _closing_side(trade), intent=OrderIntent.CLOSE)
             trade.exit_order_id = self._strategy.submit_order(order).identifier
+            trade.exits[trade.exit_order_id] = (Decimal(0), Decimal(0))
         except _ERRORS as exc:  # caught here so that `reconcile` still cancels an entry that may be the reason
             self._strategy.log_error(f"[orb] {trade.symbol}: close refused, to be tried again: {exc}")
 
@@ -365,33 +385,31 @@ class Desk:
 
     def _entry_is_open(self, trade: OrbTrade) -> bool:
         """Whether the entry is still to be cancelled: not booked yet, or working again after a cancel nobody confirmed."""
-        if trade.entry_price is None:
-            return True
-        if trade.entry_order_id not in self._cancelled_at:
-            return False
-        entry = self._strategy.broker.pull_order(trade.entry_order_id)
-        return entry is not None and entry.status not in _ENDED
+        return trade.entry_price is None or (trade.entry_order_id in self._cancelled_at and self._works(trade.entry_order_id))
 
-    def _read(self, identifier: str, *, trust_cancelled: bool) -> tuple[Order | None, bool]:
-        """An order with its fills as the broker has them, and whether it has ended.
+    def _works(self, identifier: str) -> bool:
+        """Whether the broker shows the order as working."""
+        order = self._strategy.broker.pull_order(identifier)
+        return order is not None and order.status not in _ENDED
 
-        Args:
-            identifier: The order's id.
-            trust_cancelled: Whether an order the broker calls cancelled has ended although no event said so.
+    def _read(self, identifier: str) -> tuple[Order | None, bool]:
+        """An order with its fills as the broker has them, and whether the desk may go on without it.
 
-        Returns:
-            The order, None when the broker does not know it, and whether it can no longer fill.
+        An order that reads as cancelled with no event to confirm it stays in `_cancelled_at`: to be read again.
         """
         tracked = self._strategy.broker.get_tracked_order(identifier)
         if tracked is not None and tracked.is_filled():
+            self._cancelled_at.pop(identifier, None)
             return tracked, True
         event_said_so = tracked is not None and tracked.status in _ENDED  # looked at before the fills are read
         order = self._strategy.broker.pull_order(identifier) or tracked
-        if order is None or event_said_so:
+        if order is None or event_said_so or order.status in _ENDED - {OrderStatus.CANCELED}:
+            self._cancelled_at.pop(identifier, None)
             return order, True
-        ended = order.status in _ENDED and (trust_cancelled or order.status is not OrderStatus.CANCELED)
-        if ended and tracked is not None:
-            self._strategy.broker.refresh_order(tracked)  # the event was lost: the money and share checks must know too
+        if order.status is not OrderStatus.CANCELED:
+            return order, False
+        ended = not self._just_cancelled(identifier)
+        self._cancelled_at.setdefault(identifier, self._strategy.get_datetime())
         return order, ended
 
     def _just_cancelled(self, identifier: str) -> bool:
@@ -399,12 +417,15 @@ class Desk:
         cancelled_at = self._cancelled_at.get(identifier)
         return cancelled_at is not None and self._strategy.get_datetime() - cancelled_at < _SETTLE_TIME
 
-    def _stop_is_too_small(self, trade: OrbTrade) -> bool:
-        """Whether more shares filled, or show at the broker, than when the working stop was sent."""
+    def _stop_is_to_cancel(self, trade: OrbTrade) -> bool:
+        """Whether the stop works although the trade must be closed, or covers fewer shares than now show at the broker."""
         stop = self._strategy.get_order(trade.stop_order_id) if trade.stop_order_id is not None else None
-        if stop is None or stop.quantity is None or stop.quantity >= trade.held:
+        if stop is None or stop.quantity is None:
             return False
-        return stop.quantity < self._shares_to_close(trade)
+        if trade.exit_reason is not None:
+            return self._works(stop.identifier)
+        covered = stop.quantity - trade.exits[stop.identifier][0]
+        return covered < trade.held and covered < self._shares_to_close(trade)
 
     def _fewer_for_long(self, trade: OrbTrade) -> bool:
         """Whether the broker has shown fewer shares than the desk counts for too long to be a late read."""
@@ -423,7 +444,7 @@ class Desk:
     def _trade_of(self, order: Order) -> OrbTrade | None:
         """The trade an order belongs to, None for an order of no trade."""
         trade = self.trades.get(order.asset.symbol)
-        if trade is None or order.identifier not in (trade.entry_order_id, trade.stop_order_id, trade.exit_order_id):
+        if trade is None or order.identifier not in (trade.entry_order_id, *trade.exits):
             return None
         return trade
 
