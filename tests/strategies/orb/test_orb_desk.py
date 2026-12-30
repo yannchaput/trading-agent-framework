@@ -17,6 +17,8 @@ from tests.fakes import FakeBroker, FakeClock, FrameDataSource, et, make_session
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.clock import BacktestClock
 from trading_agent_framework.brokers.base import Broker
+from trading_agent_framework.brokers.janus.broker import JanusBroker
+from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core import Strategy
 from trading_agent_framework.entities.asset import Asset
@@ -718,6 +720,62 @@ def test_a_refused_entry_cancel_does_not_keep_the_stop_alive(tmp_path: Path, mon
     rig.desk.flatten(CLOSE)
     assert rig.stops()[0].is_canceled() and rig.broker.positions == []
     assert "AAA" in rig.desk.trades and "never confirmed" in _errors(caplog)[-1]
+
+
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+def test_entry_whose_fill_event_is_lost_is_protected_and_closed_behind_janus(tmp_path: Path, pick: Pick) -> None:
+    # Janus counts the shares of its slice from what the tracker knows of each order.
+    rig = LiveRig(tmp_path)
+    config = tmp_path / "janus.json"
+    config.write_text(json.dumps({"strategies": [{"name": "orb", "budget": 5000, "allow_short": True}]}))
+    ledger = JanusLedger(tmp_path / "ledger.db")
+    janus = JanusBroker(rig.broker, ledger, config, lambda after: [])
+    Rig.__init__(rig, janus, TradingMode.PAPER, tmp_path)
+    rig.desk.enter([pick])
+    rig.broker.lose_fill(rig.broker.submitted[0], pick.entry)
+    rig.desk.reconcile()
+    assert [stop.quantity for stop in rig.stops() if stop.is_active()] == [D(4)]
+    rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
+    rig.desk.flatten(CLOSE)
+    assert rig.broker.positions == [] and rig.desk.trades == {}
+    _next_open(rig)
+    rig.desk.close_leftovers()
+    assert rig.broker.positions == [] and janus.pull_positions() == []
+    ledger.close()
+
+
+def test_the_tracker_learns_of_an_entry_whose_fill_event_is_lost(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.lose_fill(entry, D(101))
+    rig.desk.reconcile()
+    assert entry.is_filled() and entry not in rig.broker.tracker.get_active_orders()
+
+
+def test_the_tracker_learns_of_a_lost_fill_at_the_next_check_when_the_broker_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.lose_fill(entry, D(101))
+
+    def fail(order: Order) -> None:
+        raise BrokerError("unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.broker, "refresh_order", fail)
+        rig.desk.reconcile()
+    rig.desk.reconcile()
+    assert entry.is_filled() and [stop.quantity for stop in rig.stops()] == [D(4)]
+
+
+def test_the_tracker_learns_of_an_unconfirmed_entry_once_its_day_is_over(tmp_path: Path) -> None:
+    rig, entry = _entry_never_confirmed(tmp_path)
+    rig.desk.flatten(CLOSE)
+    assert entry in rig.broker.tracker.get_active_orders()  # its cancel may still be rejected
+    rig.clock.advance((et(2026, 9, 2, 9, 30) - rig.clock.now()).total_seconds())
+    rig.desk.close_leftovers()
+    assert entry.is_canceled() and entry not in rig.broker.tracker.get_active_orders()
 
 
 def _stop_read_as_cancelled(tmp_path: Path) -> tuple[LiveRig, Order]:

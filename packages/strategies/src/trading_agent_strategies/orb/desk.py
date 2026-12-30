@@ -1,8 +1,8 @@
 """Every order ORB sends: stop entries, protective stops, market closes.
 
 The life of a trade: `enter` sends a stop entry; once it has filled a stop on the other side protects it; the stop
-fills, or `flatten` cancels it and closes at market. At any moment a trade has at most one order working, so two orders
-can never close the same shares.
+fills, or `flatten` cancels it and closes at market. At any moment a trade has at most one stop or close working, so two
+orders can never close the same shares. Its entry can work beside the stop: one whose cancel is rejected works again.
 
 Everything goes through `_advance`: it books what the ended orders filled, then sends the next order if none is
 working. The order hooks, the check of every minute (`reconcile`, paper and live) and `flatten` all call it, so a step
@@ -239,7 +239,7 @@ class Desk:
         """
         entry, ended = self._read(trade.entry_order_id)
         if trade.day < self._today():
-            self._cancelled_at.pop(trade.entry_order_id, None)
+            self._confirm_end(trade.entry_order_id)
             ended = True
         if not ended and trade.entry_price is None:
             return
@@ -260,9 +260,7 @@ class Desk:
         if order is not None:
             trade.exits[identifier] = (_filled(order), _filled(order) * (order.avg_fill_price or trade.stop_price))
         if ended:
-            tracked = self._strategy.broker.get_tracked_order(identifier)
-            if tracked is not None and tracked.status not in _ENDED:
-                self._strategy.broker.refresh_order(tracked)  # the event was lost: the money and share checks must know too
+            self._tell_tracker(identifier)  # even unconfirmed: the next closing order needs these shares
             if identifier == trade.stop_order_id:
                 trade.stop_order_id = None
                 if trade.held <= 0 or (order is not None and order.is_filled()):
@@ -399,18 +397,29 @@ class Desk:
         """
         tracked = self._strategy.broker.get_tracked_order(identifier)
         if tracked is not None and tracked.is_filled():
-            self._cancelled_at.pop(identifier, None)
+            self._confirm_end(identifier)
             return tracked, True
         event_said_so = tracked is not None and tracked.status in _ENDED  # looked at before the fills are read
         order = self._strategy.broker.pull_order(identifier) or tracked
         if order is None or event_said_so or order.status in _ENDED - {OrderStatus.CANCELED}:
-            self._cancelled_at.pop(identifier, None)
+            self._confirm_end(identifier)
             return order, True
         if order.status is not OrderStatus.CANCELED:
             return order, False
         ended = not self._just_cancelled(identifier)
         self._cancelled_at.setdefault(identifier, self._strategy.get_datetime())
         return order, ended
+
+    def _confirm_end(self, identifier: str) -> None:
+        """The order can no longer fill: it needs no other read. The tracker comes first, so that a failure is tried again."""
+        self._tell_tracker(identifier)
+        self._cancelled_at.pop(identifier, None)
+
+    def _tell_tracker(self, identifier: str) -> None:
+        """Give the tracker the end of an order whose event was lost: Janus and the money checks count from it."""
+        tracked = self._strategy.broker.get_tracked_order(identifier)
+        if tracked is not None and tracked.status not in _ENDED:
+            self._strategy.broker.refresh_order(tracked)
 
     def _just_cancelled(self, identifier: str) -> bool:
         """Whether the desk cancelled this order too recently to believe a broker that calls it cancelled."""
