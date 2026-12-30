@@ -1077,7 +1077,8 @@ def _random_day(folder: Path, seed: int, *, janus: bool, loses_answers: bool) ->
         closes = [order for order in venue.working() if order.intent is OrderIntent.CLOSE]
         assert len(closes) <= 1, f"seed {seed}: two closes"
         assert all(position.side is side for position in venue.positions), f"seed {seed}: a reversed position"
-        assert not venue.positions or rig.desk.trades, f"seed {seed}: a position the desk forgot"
+        # An entry without an answer has no trade yet, but the desk still looks for it.
+        assert not venue.positions or rig.desk.trades or rig.desk._unanswered, f"seed {seed}: a position the desk forgot"
 
     bare = 0
     for _ in range(12):
