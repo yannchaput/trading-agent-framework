@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderType, PositionSide
@@ -41,6 +42,22 @@ class OrbState:
     trades: dict[str, OrbTrade] = field(default_factory=dict)
     sent: list[SentOrder] = field(default_factory=list)
     cancelled_at: dict[str, datetime] = field(default_factory=dict)
+
+
+def lock_state(path: Path) -> IO[str]:
+    """Keep every other process away from this state file until the handle returned is closed, or this process dies.
+
+    Raises:
+        FatalStrategyError: Another process holds it: both would send every entry.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = path.with_suffix(".lock").open("w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        handle.close()
+        raise FatalStrategyError(f"another ORB process is running with {path} and follows its trades: stop it before you start this one") from exc
+    return handle
 
 
 class StateFile:

@@ -14,7 +14,7 @@ import math
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import IO, Any, cast
 
 import pandas as pd
 
@@ -28,24 +28,26 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
-from trading_agent_framework.utils.errors import FatalStrategyError
+from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, AllStocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.data import ATR_BARS, FEED, OrbData, orb_data, split_ratios, split_today
 from trading_agent_strategies.orb.desk import Desk
-from trading_agent_strategies.orb.live_data import LiveData, Morning, split_this_morning
+from trading_agent_strategies.orb.live_data import LiveData, Morning, split_this_morning, still_changing
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Candidate, Pick, relative_volume, select, wilder_atr
-from trading_agent_strategies.orb.state import OrbState, StateFile
+from trading_agent_strategies.orb.state import OrbState, StateFile, lock_state
 from trading_agent_strategies.orb.universe import backtest_lists, orb_stocks
 
 # `split_ratios` only counts a split that moved the opening price by half of it or more, so below this move a missed one is at most 4%.
 SPLIT_MOVE = 0.02
-# Paper and live: Alpaca may show the opening bars of some stocks a few seconds late.
+# Paper and live: Alpaca may show an opening bar a few seconds late, or before its last trades are in it.
 READ_AGAIN_EVERY = 5.0  # seconds
 READ_AGAIN_FOR = timedelta(seconds=30)
+PREPARE_AGAIN_AFTER = timedelta(minutes=1)
+PREPARE_TRIES = 5  # before the open; then again at 09:35
 
 
 class OrbStrategy(OrderLoggingStrategy):
@@ -82,6 +84,7 @@ class OrbStrategy(OrderLoggingStrategy):
         # Set by `initialize` in paper and live.
         self._state = OrbState()
         self._state_file: StateFile | None = None
+        self._lock: IO[str] | None = None  # held until the process dies
         self._live: LiveData | None = None
         self._morning: Morning | None = None
         # Set by `run_backtesting`.
@@ -93,11 +96,30 @@ class OrbStrategy(OrderLoggingStrategy):
 
     def initialize(self) -> None:
         """Refuse a broker that cannot short; in paper and live, take over what an earlier process left."""
-        if (problem := self.broker.shorting_problem()) is not None:
-            raise FatalStrategyError(problem)
         if self.is_backtesting:
+            self._refuse_without_shorts()
             self.sleeptime = "1D"
             return
+        self._lock = lock_state(self.state_file())
+        try:
+            # First, so that whatever stops the start can name the trades still open.
+            self._state_file = StateFile(self.state_file(), self._log)
+            self._state = self._state_file.load()
+            self.desk.restore(self._state)
+            self._start_paper_or_live()
+        except BaseException:  # Ctrl-C included: `on_strategy_end` does not run after it
+            self.desk.report_unfinished("ORB did not start", "nobody watches it until the next start")
+            self._lock.close()
+            raise
+
+    def _refuse_without_shorts(self) -> None:
+        """End the run when the broker cannot short."""
+        if (problem := self.broker.shorting_problem()) is not None:
+            raise FatalStrategyError(problem)
+
+    def _start_paper_or_live(self) -> None:
+        """The checks and the data client of paper and live, once the state is loaded."""
+        self._refuse_without_shorts()
         self.minutes_before_closing = self.settings.exit_minutes_before_close
         feed = alpaca_data_feed()
         client = cast(AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data()))
@@ -105,18 +127,33 @@ class OrbStrategy(OrderLoggingStrategy):
         if feed == "iex":
             self.log_warning("opening volumes come from IEX, a small part of the market: the picks differ from a backtest's, which reads SIP. This run tests the orders, not the returns")
         self.log_warning("without Janus, ORB needs an account of its own: it sizes its trades on the whole account")
-        self._state_file = StateFile(self.state_file(), self._log)
-        self._state = self._state_file.load()
-        self.desk.restore(self._state)
         for trade in self.desk.trades.values():
             self.log_info(f"{trade.symbol}: following the trade of {trade.day} again, {trade.held} shares {trade.side}")
-        if strangers := [position.asset.symbol for position in self.get_positions() if position.asset.symbol not in self.desk.trades]:
+        try:
+            strangers = [position.asset.symbol for position in self.get_positions() if position.asset.symbol not in self.desk.trades]
+        except BrokerError as exc:
+            self.log_warning(f"the positions cannot be read, so those that no saved trade explains are not named: {exc}")
+            return
+        if strangers:
             self.log_warning(f"positions that no saved trade explains, never touched: {', '.join(sorted(strangers))}")
 
     def before_market_opens(self) -> None:
         """Paper and live: read what the selection needs. The first iteration does it when this failed, or was not called."""
-        if not self.is_backtesting:
-            self._prepare()
+        if self.is_backtesting:
+            return
+        session = self.clock.next_session()
+        for _ in range(PREPARE_TRIES - 1):
+            try:
+                self._prepare()
+                return
+            except Exception as exc:  # whatever it is, as the executor does
+                self.log_warning(f"the preparation failed, to be tried again: {type(exc).__name__}: {exc}")
+            if session is None or self.clock.now() + PREPARE_AGAIN_AFTER >= session.open:
+                return
+            self.sleep(PREPARE_AGAIN_AFTER.total_seconds())
+            if self.executor.stopped:
+                return
+        self._prepare()
 
     def before_starting_trading(self) -> None:
         """Paper and live, at the open: close what a halt or an outage left from an earlier day."""
@@ -218,9 +255,7 @@ class OrbStrategy(OrderLoggingStrategy):
             self.log_warning(f"it is past {deadline:%H:%M}: no entry today")
             picks = []
         self._state.day = today
-        if not self._save_state():
-            self.log_error("the state file cannot be written: no entry today")
-            return
+        self._save_state()
         self.desk.enter(picks, until=deadline)
 
     def _prepare(self) -> Morning:
@@ -240,13 +275,15 @@ class OrbStrategy(OrderLoggingStrategy):
         assert self._live is not None
         morning = self._prepare()
         limit = self.settings.max_missing_iex if alpaca_data_feed() == "iex" else self.settings.max_missing_sip
-        end = self.clock.now() + READ_AGAIN_FOR
-        opening = self._live.opening_bars(morning)
-        while self.clock.now() < end and not self.executor.stopped:
+        begun = self.clock.now()
+        opening, changing = self._live.opening_bars(morning), 0
+        while self.clock.now() < begun + READ_AGAIN_FOR and not self.executor.stopped:
             self.sleep(READ_AGAIN_EVERY)
-            before, opening = len(opening), self._live.opening_bars(morning)
-            if len(opening) == before and self._enough(len(opening), len(morning.tickers), limit):
+            before, opening = opening, self._live.opening_bars(morning)
+            changing = still_changing(before, opening)
+            if not changing and self._enough(len(opening), len(morning.tickers), limit):
                 break  # nothing more comes: the others did not trade
+        self.log_info(f"opening bars read for {(self.clock.now() - begun).total_seconds():.0f} s: {len(opening)} of {len(morning.tickers)} stocks, {changing} stocks still changed at the last reading")
         if not self._enough(len(opening), len(morning.tickers), limit):
             self.log_error(f"no opening bar for {len(morning.tickers) - len(opening)} of {len(morning.tickers)} stocks, no trade today")
             return []

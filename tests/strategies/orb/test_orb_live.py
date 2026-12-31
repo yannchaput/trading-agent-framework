@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import subprocess
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -31,18 +33,19 @@ from trading_agent_framework.entities.enums import ACTIVE_ORDER_STATUSES, OrderI
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketSession
-from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, FatalStrategyError
+from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.live_data import daily_frames, live_list
+from trading_agent_strategies.orb.live_data import daily_frames, live_list, still_changing
 from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.state import OrbState, StateFile
+from trading_agent_strategies.orb.state import OrbState, StateFile, lock_state
 from trading_agent_strategies.orb.trades import OrbTrade
 
 NEXT_DAY = date(2016, 3, 16)
 OPEN, CLOSED = OrderIntent.OPEN, OrderIntent.CLOSE
 _ledgers: list[JanusLedger] = []  # opened by the running test
+_processes: list[OrbStrategy] = []  # started by the running test, and not dead yet
 
 
 class Killed(BaseException):
@@ -149,6 +152,7 @@ class LiveDay:
 
     def start(self, at: datetime) -> OrbStrategy:
         """A new process at this time: the venue keeps its positions and orders, everything else is new."""
+        end_processes()
         self.clock = ScriptedClock(at, [session for session in self.sessions if session.open.date() <= self.last_day])
         old, self.venue = self.venue, LiveBroker(self.clock)
         self.venue.last_prices = {"AAA": D(100), "BBB": D(50)}
@@ -183,6 +187,7 @@ class LiveDay:
             broker = JanusBroker(self.venue, _ledgers[-1], config, lambda after: [])
         self.strategy = OrbStrategy(broker, mode=TradingMode.PAPER, project_root=self.folder, settings=self.settings)
         self.strategy.run_id = "run"
+        _processes.append(self.strategy)
         return self.strategy
 
     def run(self, at: datetime) -> None:
@@ -224,6 +229,13 @@ class LiveDay:
         return [order.asset.symbol for _, order in self.sent if order.intent is OPEN]
 
 
+def end_processes() -> None:
+    """What the system does when a process dies: its files are closed."""
+    while _processes:
+        if (lock := _processes.pop()._lock) is not None:
+            lock.close()
+
+
 @pytest.fixture
 def day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LiveDay:
     day = LiveDay(tmp_path, monkeypatch)
@@ -242,6 +254,7 @@ def any_day(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.
 def _around_each_test(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
     caplog.set_level(logging.INFO)
     yield
+    end_processes()
     while _ledgers:
         _ledgers.pop().close()
 
@@ -413,6 +426,50 @@ def test_late_opening_bars_are_read_again_for_at_most_30_seconds(day: LiveDay, l
     assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == ([entry, entry] if entry else [])
 
 
+@pytest.mark.parametrize(("grows_for", "entry", "changing"), [(12, "09:35:20", 0), (300, "09:35:30", 1)])
+def test_the_opening_bars_are_read_until_they_stop_changing(day: LiveDay, caplog: pytest.LogCaptureFixture, grows_for: int, entry: str, changing: int) -> None:
+    """Every stock is there from the first reading, but AAA's bar still grows."""
+    reads = 0
+
+    def before(request: StockBarsRequest) -> None:
+        nonlocal reads
+        if request.timeframe.value == "5Min" and request.start and request.start.date() == DAY:
+            reads += 1
+            open_, high, low, close, volume = UP
+            growing = day.clock.now() < _at(DAY, "09:35") + timedelta(seconds=grows_for)
+            day.market.opening["AAA", DAY] = (open_, high, low, close, volume - 100 + reads) if growing else UP
+
+    day.market.before_request = before
+    day.run(_at(DAY, "08:00"))
+    assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == [entry, entry]
+    took = entry.removeprefix("09:35:")
+    assert any(f"opening bars read for {took} s" in message and f"{changing} stocks still changed" in message for message in _logged(caplog, logging.INFO))
+
+
+@pytest.mark.parametrize("place", [1, 2, 3, 4], ids=["high", "low", "close", "volume"])
+def test_a_change_of_one_figure_is_a_change(place: int) -> None:
+    columns = ["open", "high", "low", "close", "volume"]
+    other = list(UP)
+    other[place] += 0.5
+    before = {Asset("AAA"): pd.DataFrame([UP], columns=columns), Asset("BBB"): pd.DataFrame([DOWN], columns=columns)}
+    assert still_changing(before, before) == 0
+    assert still_changing(before, before | {Asset("AAA"): pd.DataFrame([other], columns=columns)}) == 1
+    assert still_changing({}, before) == still_changing(before, {}) == 2
+
+
+def test_opening_bars_that_are_all_late_are_waited_for(day: LiveDay) -> None:
+    """Without a bar for 100 stocks a past day is a failed answer; today, five seconds after 09:35, it is only early."""
+    many = [f"Q{number:03d}" for number in range(100)]
+    day.market.daily |= dict.fromkeys(many, daily_bars(DAYS, 100.0))
+    day.set_list("AAA", "BBB", *many)
+    late = {(symbol, DAY) for symbol in ("AAA", "BBB", *many)}
+    day.market.without_opening = late
+    day.start(_at(DAY, "08:00"))
+    day.clock.at(_at(DAY, "09:35") + timedelta(seconds=8), late.clear)
+    day.strategy.executor.run()
+    assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == ["09:35:15", "09:35:15"]
+
+
 def test_the_opening_bars_of_today_are_not_kept_on_disk(day: LiveDay) -> None:
     day.run(_at(DAY, "08:00"))
     files = {path.stem for path in (day.folder / "cache" / "intraday" / "live" / "iex").rglob("*.parquet")}
@@ -431,6 +488,51 @@ def test_a_past_day_without_any_opening_bar_is_an_outage_not_a_quiet_day(day: Li
     assert any("2016-03-14" in message for message in _logged(caplog)) is False  # logged with its traceback by the executor
     assert any("before_market_opens failed" in message for message in _logged(caplog))
     assert day.entries() == ["AAA", "BBB"]  # read again at 09:35
+
+
+def test_yesterday_is_a_past_day_for_a_process_that_runs_for_days(day: LiveDay) -> None:
+    many = [f"Q{number:03d}" for number in range(100)]
+    day.market.daily |= dict.fromkeys(many, daily_bars(DAYS, 100.0))
+    day.set_list("AAA", "BBB", *many)
+    day.last_day = NEXT_DAY
+    day.breakouts(NEXT_DAY)
+    day.start(_at(DAY, "08:00"))
+    lost = {(symbol, DAY) for symbol in ("AAA", "BBB", *many)}
+    day.clock.at(_at(NEXT_DAY, "08:00"), lambda: setattr(day.market, "without_opening", lost))
+    day.clock.at(_at(NEXT_DAY, "09:00"), lost.clear)
+    day.strategy.executor.run()
+    [kept] = (day.folder / "cache" / "intraday" / "live" / "iex").rglob(f"{DAY}.parquet")
+    assert pd.read_parquet(kept)["volume"].notna().any()
+
+
+def test_a_batch_without_any_answer_is_asked_for_again() -> None:
+    """The second batch comes back empty once: its stocks must not be missing for a month."""
+    symbols = [f"S{number:03d}" for number in range(200)]
+    market = LiveMarket()
+    asked: list[bool] = []
+
+    def before(request: StockBarsRequest) -> None:
+        asked.append(symbols[-1] in request.symbol_or_symbols)
+        first_time = asked[-1] and sum(asked) <= 2  # the adjusted and the traded bars
+        market.daily = {} if first_time else dict.fromkeys(symbols, daily_bars(DAYS, 100.0))
+
+    market.before_request = before
+    assert set(daily_frames(symbols, [make_session(day) for day in DAYS], market)) == set(symbols)
+
+
+@pytest.mark.parametrize(("listed", "missing", "fails"), [(150, 150, True), (150, 149, False), (99, 99, False)])
+def test_stocks_without_daily_bars_are_reported_and_a_whole_batch_is_an_outage(caplog: pytest.LogCaptureFixture, listed: int, missing: int, fails: bool) -> None:
+    # The first batch of 150 has its bars, the second lacks `missing` of its stocks.
+    symbols = [f"S{number:03d}" for number in range(150 + listed)]
+    market = LiveMarket()
+    market.daily = dict.fromkeys([*symbols[:150], *symbols[150 + missing :]], daily_bars(DAYS, 100.0))
+    sessions = [make_session(day) for day in DAYS]
+    if fails:
+        with pytest.raises(BacktestDataError, match="150 stocks"):
+            live_list(symbols, sessions, DAY, market, OrbParameters())
+        return
+    assert len(live_list(symbols, sessions, DAY, market, OrbParameters())) == len(market.daily)
+    assert any(f"no daily bar for {missing} of {len(symbols)} stocks" in message for message in _logged(caplog, logging.WARNING))
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["Alpaca has the split", "no split"])
@@ -489,6 +591,38 @@ def test_a_failed_download_before_the_open_is_tried_again_at_0935(day: LiveDay) 
     day.market.fails = lambda timeframe, asked: day.clock.now() < _at(DAY, "09:35")
     day.strategy.executor.run()
     assert day.entries() == ["AAA", "BBB"]
+
+
+@pytest.mark.parametrize(("start", "tries"), [("08:00", ["08:30", "08:31", "08:32", "08:33", "08:34", "09:35"]), ("09:28", ["09:28", "09:29", "09:35"])])
+def test_a_failed_preparation_is_tried_again_a_few_times_before_the_open(day: LiveDay, start: str, tries: list[str]) -> None:
+    day.start(_at(DAY, start))
+    seen: list[str] = []
+
+    def fails(timeframe: str, asked: date) -> bool:
+        seen.append(f"{day.clock.now():%H:%M}")
+        return day.clock.now() < _at(DAY, "09:35")
+
+    day.market.fails = fails
+    day.strategy.executor.run()
+    assert list(dict.fromkeys(seen)) == tries
+    assert day.entries() == ["AAA", "BBB"]
+
+
+def test_a_preparation_that_works_the_second_time_is_not_done_again(day: LiveDay, caplog: pytest.LogCaptureFixture) -> None:
+    day.start(_at(DAY, "08:00"))
+    day.market.fails = lambda timeframe, asked: day.clock.now() < _at(DAY, "08:31")
+    day.strategy.executor.run()
+    assert len([message for message in _logged(caplog, logging.INFO) if "ready: 2 stocks" in message]) == 1
+    assert _logged(caplog) == [] and day.entries() == ["AAA", "BBB"]
+
+
+def test_a_stop_during_the_tries_ends_them(day: LiveDay) -> None:
+    day.start(_at(DAY, "08:00"))
+    seen: list[datetime] = []
+    day.market.fails = lambda timeframe, asked: seen.append(day.clock.now()) is None
+    day.clock.at(_at(DAY, "08:30") + timedelta(seconds=30), day.strategy.stop)
+    day.strategy.executor.run()
+    assert set(seen) == {_at(DAY, "08:30")}
 
 
 def test_a_failed_selection_is_tried_again_until_the_deadline(day: LiveDay) -> None:
@@ -570,6 +704,114 @@ def test_an_unreadable_state_stops_the_start_and_is_left_as_it_is(day: LiveDay, 
         day.strategy.executor.run()
     assert "account" in str(failure.value)
     assert day.sent == [] and day.state.read_text() == damaged
+
+
+def _trade_open_at(day: LiveDay, killed_at: str) -> None:
+    """AAA is held, 12 shares long, when the process dies."""
+    day.start(_at(DAY, "08:00"))
+    day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
+    day.clock.at(_at(DAY, killed_at), day.kill)
+    with pytest.raises(Killed):
+        day.strategy.executor.run()
+
+
+@pytest.mark.parametrize("why", ["cannot short", "no data key", "ctrl-c"])
+def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, why: str) -> None:
+    _trade_open_at(day, "10:30")
+    day.start(_at(DAY, "11:00"))
+    caplog.clear()
+    if why == "cannot short":
+        monkeypatch.setattr(day.broker, "shorting_problem", lambda: "shorting is off")
+        with pytest.raises(FatalStrategyError, match="shorting is off"):
+            day.strategy.executor.run()
+    elif why == "no data key":
+        monkeypatch.delenv("ALPACA_DATA_API_KEY")
+        with pytest.raises(ConfigurationError, match="ALPACA_DATA_API_KEY"):
+            day.strategy.executor.run()
+    else:
+        monkeypatch.setattr(day.strategy, "get_positions", _interrupt)
+        day.strategy.executor.run()
+    assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
+
+
+def test_a_start_goes_on_when_the_positions_cannot_be_read(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    _trade_open_at(day, "10:30")
+    day.start(_at(DAY, "11:00"))
+    read = day.broker.pull_positions
+
+    def busy() -> list[Position]:
+        raise BrokerError("503")
+
+    monkeypatch.setattr(day.broker, "pull_positions", busy)
+    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(day.broker, "pull_positions", read))
+    day.strategy.executor.run()
+    assert any("503" in message for message in _logged(caplog, logging.WARNING))
+    assert day.markets() == [("15 15:59", "AAA")] and day.broker.positions == []
+
+
+def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> None:
+    first = day.start(_at(DAY, "08:00"))
+    first.initialize()
+    second = OrbStrategy(day.broker, mode=TradingMode.PAPER, project_root=day.folder, settings=day.settings)
+    with pytest.raises(FatalStrategyError, match="another ORB process"):
+        second.initialize()
+    end_processes()
+    second.initialize()
+    assert second._lock is not None
+    second._lock.close()
+
+
+def test_the_lock_goes_with_a_process_that_is_killed(tmp_path: Path) -> None:
+    path = tmp_path / "orb_state_paper.json"
+    code = f"from pathlib import Path; from trading_agent_strategies.orb.state import lock_state; lock = lock_state(Path({str(path)!r})); print('locked', flush=True); input()"
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+        assert other.stdout is not None and other.stdout.readline() == "locked\n"
+        with pytest.raises(FatalStrategyError, match="another ORB process"):
+            lock_state(path)
+        other.kill()
+    lock_state(path).close()
+
+
+def test_a_backtest_beside_a_paper_run_needs_no_lock(day: LiveDay) -> None:
+    day.start(_at(DAY, "08:00")).initialize()
+    OrbStrategy(day.broker, mode=TradingMode.BACKTESTING, project_root=day.folder).initialize()
+
+
+def test_an_entry_without_an_answer_keeps_its_intent_after_a_restart(any_day: LiveDay, caplog: pytest.LogCaptureFixture) -> None:
+    """The order is known from `sent` only: no trade was saved for it yet."""
+    day = any_day
+    day.start(_at(DAY, "08:00"))
+    accept = day.broker._submit_order
+
+    def die(order: Order) -> Order:
+        accept(order)
+        order.status = OrderStatus.NEW
+        day.broker.remote_orders[order.identifier] = dataclasses.replace(order)
+        day.kill()
+        raise AssertionError
+
+    day.broker._submit_order = die
+    with pytest.raises(Killed):
+        day.strategy.executor.run()
+    strategy = day.start(_at(DAY, "09:36"))
+    strategy.broker.sync_open_orders()
+    caplog.clear()
+    strategy.initialize()
+    assert [(order.asset.symbol, order.intent) for order in strategy.broker.tracker.get_active_orders()] == [("AAA", OPEN)]
+    assert _logged(caplog) == []
+
+
+def test_a_state_file_that_cannot_be_written_is_told_to_the_caller(day: LiveDay, caplog: pytest.LogCaptureFixture) -> None:
+    day.start(_at(DAY, "08:00"))
+
+    def a_folder_in_its_place() -> None:
+        day.state.unlink()
+        (day.state / "in the way").mkdir(parents=True)
+
+    day.clock.at(_at(DAY, "09:34"), a_folder_in_its_place)
+    day.strategy.executor.run()
+    assert day.sent == []
+    assert any("state file cannot be written" in message and "no entry" in message for message in _logged(caplog))
 
 
 def test_an_order_is_in_the_file_before_the_broker_gets_it(day: LiveDay) -> None:
@@ -739,6 +981,75 @@ def test_a_position_without_a_saved_trade_is_named_at_the_start(day: LiveDay, ca
     day.broker.positions = [Position(strategy_name="orb", asset=Asset("ZZZ"), quantity=D(7), side=PositionSide.LONG, avg_fill_price=D(10))]
     day.strategy.executor.run()
     assert any("ZZZ" in message and "no saved trade" in message for message in _logged(caplog, logging.WARNING))
+
+
+def test_the_check_of_a_minute_leaves_the_stocks_to_the_exit_once_it_is_time(day: LiveDay) -> None:
+    """Both stops are lost at 15:57; sending AAA's again takes until after 15:59, so BBB is closed, not protected again."""
+    day.start(_at(DAY, "08:00"))
+    day.fill_both_at(_at(DAY, "09:50"))
+    accept = day.broker._submit_order
+
+    def slow(order: Order) -> Order:
+        day.clock.advance(70)
+        day.broker._submit_order = accept
+        return accept(order)
+
+    def lose_both() -> None:
+        for symbol in ("AAA", "BBB"):
+            day.broker._tell_canceled(day.order(symbol, CLOSED))
+        day.broker._submit_order = slow
+
+    day.clock.at(_at(DAY, "15:57") + timedelta(seconds=30), lose_both)
+    day.strategy.executor.run()
+    late = [(order.asset.symbol, order.order_type) for moment, order in day.sent if moment >= _at(DAY, "15:58")]
+    assert late == [("AAA", OrderType.STOP), ("AAA", OrderType.MARKET), ("BBB", OrderType.MARKET)]
+
+
+# --- fills while the entries are sent ------------------------------------------------------
+
+
+@pytest.mark.parametrize("fills", ["whole", "in two parts"])
+def test_a_fill_is_protected_before_the_next_entry_is_sent(any_day: LiveDay, fills: str) -> None:
+    day = any_day
+    day.start(_at(DAY, "08:00"))
+    accept = day.broker._submit_order
+
+    def fill_at_once(order: Order) -> Order:
+        accepted = accept(order)
+        if order.asset.symbol == "AAA" and order.intent is OPEN:
+            day.broker.fill(accepted, D(101), *([D(5)] if fills == "in two parts" else []))
+            if fills == "in two parts":
+                day.broker.fill(accepted, D(101), D(7))
+        return accepted
+
+    day.broker._submit_order = fill_at_once
+    day.strategy.executor.run()
+    assert day.orders() == [
+        ("09:35", "AAA", OrderSide.BUY, OrderType.STOP),
+        ("09:35", "AAA", OrderSide.SELL, OrderType.STOP),
+        ("09:35", "BBB", OrderSide.SELL, OrderType.STOP),
+        ("15:59", "AAA", OrderSide.SELL, OrderType.MARKET),
+    ]
+    assert day.sent[1][1].quantity == 12 and day.broker.positions == []
+
+
+def test_a_trade_that_begins_and_ends_while_the_entries_are_sent_is_booked_once(any_day: LiveDay) -> None:
+    """The entry and its stop both fill at once: the hooks finish the trade inside `enter`."""
+    day = any_day
+    day.start(_at(DAY, "08:00"))
+    accept = day.broker._submit_order
+
+    def fill_at_once(order: Order) -> Order:
+        accepted = accept(order)
+        if order.asset.symbol == "AAA":
+            assert order.stop_price is not None
+            day.broker.fill(accepted, order.stop_price)
+        return accepted
+
+    day.broker._submit_order = fill_at_once
+    day.strategy.executor.run()
+    assert [(symbol, kind) for _, symbol, _, kind in day.orders()] == [("AAA", OrderType.STOP), ("AAA", OrderType.STOP), ("BBB", OrderType.STOP)]
+    assert day.strategy.desk.trades == {} and day.broker.positions == []
 
 
 # --- stopping early ----------------------------------------------------------------------

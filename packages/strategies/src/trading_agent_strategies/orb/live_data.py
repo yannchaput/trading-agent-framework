@@ -7,8 +7,9 @@ bars, today's and the past ones they are compared with, come from one feed: `ALP
 from __future__ import annotations
 
 import json
+import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -28,8 +29,10 @@ from trading_agent_strategies.common.universe_history import market_day, monthly
 from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END, split_ratios
 from trading_agent_strategies.orb.parameters import OrbParameters
 
+logger = logging.getLogger(__name__)
+
 CALENDAR_DAYS = timedelta(days=160)  # holds 100 sessions, and the last one of the month before
-OUTAGE_STOCKS = 100  # a past day without an opening bar for any of this many stocks is a failed answer: it must not be kept on disk
+OUTAGE_STOCKS = 100  # an answer without a bar for any of this many stocks is a failed one: nothing may be kept from it
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,7 @@ class LiveData:
             now: The current time.
             month_list: This month's list when it is known already, else empty.
         """
-        today = market_day(now)
+        today = self._today = market_day(now)
         sessions = AlpacaBacktestData(now - CALENDAR_DAYS, now, client=self._client).sessions(now - CALENDAR_DAYS, now)
         past = [session for session in sessions if market_day(session.open) < today]
         tickers = list(month_list)
@@ -87,7 +90,6 @@ class LiveData:
 
     def opening_bars(self, morning: Morning) -> dict[Asset, pd.DataFrame]:
         """Today's opening bars as Alpaca has them now; not kept, as some may still be missing."""
-        self._today = morning.day
         return self._opening.read(morning.day, [Asset(ticker) for ticker in morning.tickers], save=False)
 
     def _checked_fetch(self, day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
@@ -96,6 +98,12 @@ class LiveData:
         if not frames and day != self._today and len(assets) >= OUTAGE_STOCKS:
             raise BacktestDataError(f"Alpaca has no opening bar of {day} for any of {len(assets)} stocks")
         return frames
+
+
+def still_changing(before: Mapping[Asset, pd.DataFrame], now: Mapping[Asset, pd.DataFrame]) -> int:
+    """How many stocks differ between two readings of the opening bars, one that came or went included."""
+    figures = ["high", "low", "close", "volume"]
+    return sum(asset not in before or asset not in now or not before[asset][figures].equals(now[asset][figures]) for asset in before.keys() | now.keys())
 
 
 def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: date, client: AlpacaStockDataClient, params: OrbParameters) -> list[str]:
@@ -131,11 +139,15 @@ def _download(tickers: Sequence[str], sessions: Sequence[MarketSession], client:
     for assets in chunk_assets(Asset(ticker) for ticker in tickers):
         answer = patiently(partial(download_bars, assets, start, end, None, client, sessions))
         missing = [asset for asset in assets if asset not in answer]
-        if answer and missing:  # Alpaca leaves out a stock asked for beside another one that has its old bars (DOW beside DD)
+        if missing:  # a bad answer, or a stock Alpaca leaves out beside another one that has its old bars (DOW beside DD)
             answer |= patiently(partial(download_bars, missing, start, end, None, client, sessions))
+        if not answer and len(assets) >= OUTAGE_STOCKS:
+            raise BacktestDataError(f"Alpaca has no daily bar from {start} to {end} for any of {len(assets)} stocks, starting with {assets[0].symbol}")
         frames |= {asset.symbol: frame for asset, frame in answer.items()}
     if not frames:
         raise BacktestDataError(f"Alpaca has no daily bar from {start} to {end} for any of {len(tickers)} stocks")
+    if absent := [ticker for ticker in tickers if ticker not in frames]:
+        logger.warning("no daily bar for %d of %d stocks from %s to %s: %s", len(absent), len(tickers), start, end, ", ".join(absent[:10]))
     return frames
 
 

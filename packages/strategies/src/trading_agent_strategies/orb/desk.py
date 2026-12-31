@@ -129,6 +129,8 @@ class Desk:
                 side = OrderSide.BUY if pick.side is PositionSide.LONG else OrderSide.SELL
                 order = self._strategy.create_order(pick.symbol, pick.quantity, side, stop_price=pick.entry, intent=OrderIntent.OPEN)
                 self._add_trade(pick, self._unanswered.submit(order, pick), self._today())
+            if not self._strategy.is_backtesting:
+                self._strategy.sleep(0)  # runs the order hooks: a fill gets its stop now, not after the last entry
 
     def _add_trade(self, pick: Pick, entry: Order, day: date) -> None:
         """Follow the trade of an accepted entry."""
@@ -264,14 +266,19 @@ class Desk:
         if interrupts and not interrupted:
             raise KeyboardInterrupt
 
-    def report_unfinished(self) -> None:
-        """Log what is left open."""
+    def report_unfinished(self, why: str = "not finished before the market close", then: str = "to be closed at the next open") -> None:
+        """Log what is left open.
+
+        Args:
+            why: Why it is.
+            then: What becomes of it.
+        """
         for trade in self.trades.values():
             if trade.held < 0:
                 self._strategy.log_error(too_many_closed(trade))
                 continue
             entry_note = ", the cancel of its entry was never confirmed" if trade.entry_order_id in self._cancelled_at else ""
-            self._strategy.log_error(f"[orb] {trade.symbol}: not finished before the market close, {trade.held} shares {trade.side}{entry_note}; to be closed at the next open")
+            self._strategy.log_error(f"[orb] {trade.symbol}: {why}, {trade.held} shares {trade.side}{entry_note}; {then}")
         for order, _, _ in self._unanswered.orders:
             self._strategy.log_error(f"[orb] {order.asset.symbol}: nobody knows whether the {order.order_type} {order.side} of {order.quantity} was accepted, check the account")
 
