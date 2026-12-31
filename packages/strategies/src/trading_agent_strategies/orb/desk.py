@@ -13,8 +13,9 @@ an answer can be older than an event, so the larger fill of the two counts.
 One rule covers the entry, the stop and the close: an order that reads as cancelled although no event said so may still
 fill. The desk goes on without it, but reads it again before each new order, until its end is confirmed.
 
-The answer to an order can be lost too: every order is remembered while it is sent, and one that got no answer is looked
-for at the broker before anything else is sent for its stock.
+The answer to an order can be lost too: every order is remembered while it is sent, and one whose submit failed is looked
+for at the broker before anything else is sent for its stock. One exception: that costs one request a pass, so a second
+stop that fails in the same pass is followed by the market close at once, which the broker refuses if the stop works.
 """
 
 from __future__ import annotations
@@ -48,9 +49,11 @@ _ENDED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED,
 _SETTLE_TIME = timedelta(seconds=20)
 # The last pass of the exit starts this long before the close: an order sent after it would wait for the next open.
 _DEADLINE_MARGIN = timedelta(seconds=5)
-# A refused close skips two passes of the exit, as the other strategies share the account's request limit, but none of the last 10 seconds.
+# A close refused again and again skips up to two passes of the exit, as the other strategies share the account's request
+# limit, but none of the last 10 seconds. The first refusal skips none: the cancel of the stop is often just not over yet.
 _PASSES_TO_SKIP = 2
 _EVERY_PASS = 10.0
+_LAST_ORDER = timedelta(seconds=2)  # before the close: sending an order takes two requests, and a late one would wait for the next open
 _EXIT_CANCEL_WAIT = 2.0  # seconds; one slow cancel must not hold back the other stocks' closes
 
 
@@ -74,6 +77,7 @@ class OrbTrade:
     entry_price: Decimal | None = None
     exits: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # shares and dollars closed by each stop or close sent
     exit_reason: str | None = None
+    close_refusals: int = 0  # in this exit
     skip_passes: int = 0  # of the exit, after a refused close
     day: date
 
@@ -112,6 +116,7 @@ class Desk:
         self._params = params
         self._trade_log = RunLog(trade_log, what="trade log")
         self._unanswered: list[_Sent] = []
+        self._deadline: datetime | None = None  # the close of the session whose exit began last
         self._not_found: list[_Sent] | None = None  # those the broker does not show; None until this pass has asked it
         self._positions: list[Position] | None = None  # read once for all the closes of one pass of the exit
         self._cancelled_at: dict[str, datetime] = {}  # orders cancelled, or read as such, whose end is not confirmed: since when
@@ -263,13 +268,16 @@ class Desk:
     def flatten(self, deadline: datetime) -> None:
         """Cancel every entry and stop, then close every position at market.
 
-        Paper and live try again until everything is closed or 10 seconds before `deadline`, even once the run was asked
+        Paper and live try again until everything is closed or 5 seconds before `deadline`, even once the run was asked
         to stop. Ctrl-C ends the run after that, a second one at once. A backtest makes one pass: its cancels are
         immediate and its closes fill on the next bar.
 
         Args:
             deadline: The session's close.
         """
+        self._deadline = deadline
+        for trade in self.trades.values():
+            trade.close_refusals = trade.skip_passes = 0
         try:
             self._close_all(deadline)
         except KeyboardInterrupt:
@@ -451,7 +459,10 @@ class Desk:
                 self._protect(trade, shares)
 
     def _close(self, trade: OrbTrade) -> None:
-        """Send the market close; shares the broker does not show yet are closed by a later call."""
+        """Send the market close, unless the session ends; shares the broker does not show yet are closed by a later call."""
+        end = self._deadline  # yesterday's, until today's exit
+        if end is not None and end.astimezone(MARKET_TZ).date() == self._today() and self._strategy.get_datetime() >= end - _LAST_ORDER:
+            return
         shares = self._shares_to_close(trade)
         if shares == 0:
             self._nothing_to_close(trade)
@@ -461,7 +472,8 @@ class Desk:
             order = self._strategy.create_order(trade.symbol, shares, _closing_side(trade), intent=OrderIntent.CLOSE)
             self._add_exit(trade, self._submit(order))
         except _ERRORS as exc:  # caught here so that `reconcile` still cancels an entry that may be the reason
-            trade.skip_passes = _PASSES_TO_SKIP
+            trade.skip_passes = min(trade.close_refusals, _PASSES_TO_SKIP)
+            trade.close_refusals += 1
             self._strategy.log_error(f"[orb] {trade.symbol}: close refused, to be tried again: {exc}")
 
     def _add_exit(self, trade: OrbTrade, order: Order) -> None:

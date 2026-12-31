@@ -435,7 +435,7 @@ def test_the_exit_of_twenty_positions_stays_well_below_the_request_limit(rig: Li
     _to_exit(rig)
     rig.desk.flatten(CLOSE)
     assert len(rig.desk.trades) == refused
-    assert len(requests) <= (150 if refused else 85), collections.Counter(requests)
+    assert len(requests) <= (160 if refused else 85), collections.Counter(requests)
 
 
 def test_one_slow_cancel_does_not_hold_back_the_other_closes(rig: LiveRig) -> None:
@@ -517,3 +517,89 @@ def test_an_end_read_once_is_not_doubted_by_an_older_second_answer(rig: LiveRig,
     monkeypatch.setattr(rig.broker, "pull_order", lambda identifier: next(answers, older))
     rig.desk.reconcile()
     assert [order.quantity for order in rig.markets()] == [D(4), D(1)]
+
+
+def _sent_at(rig: LiveRig) -> list[float]:
+    """The seconds after 15:59 at which the desk sends an order, refused ones included."""
+    times: list[float] = []
+    submit = rig.broker._submit_order
+
+    def timed(order: Order) -> Order:
+        times.append((rig.clock.now() - EXIT).total_seconds())
+        return submit(order)
+
+    rig.broker._submit_order = timed
+    return times
+
+
+def test_a_close_refused_because_of_its_own_stop_is_sent_again_at_the_next_pass(rig: LiveRig) -> None:
+    # No message helps: the desk took the stop for cancelled, so nobody follows it and the stream drops the message of its end.
+    rig.open(LONG_PICK)
+    _to_exit(rig)
+    rig.broker.confirms_cancels = False
+    rig.clock.on_wait = lambda: rig.broker.pending_cancels.clear() if rig.clock.now() >= EXIT + timedelta(seconds=2) else None
+    times = _sent_at(rig)
+    rig.desk.flatten(CLOSE)
+    assert times == [2, 7] and rig.desk.trades == {}
+
+
+def test_a_close_that_stays_refused_is_tried_less_and_less_then_at_every_last_pass(rig: LiveRig) -> None:
+    rig.open(LONG_PICK)
+    _to_exit(rig)
+    rig.broker.refuse = lambda order: BrokerError("halted") if _market(order) else None
+    times = _sent_at(rig)
+    rig.desk.flatten(CLOSE)
+    assert times == [0, 5, 15, 30, 45, 50, 55]
+
+
+def test_a_close_refused_before_the_exit_does_not_delay_the_first_pass(rig: LiveRig) -> None:
+    trade = rig.open(LONG_PICK)
+    trade.exit_reason = "stop_refused"
+    rig.clock.advance((EXIT - rig.clock.now()).total_seconds() - 30)
+    rig.broker.refuse = lambda order: BrokerError("busy") if _market(order) else None
+    for _ in range(3):
+        rig.desk.reconcile()
+    rig.broker.refuse = lambda order: None
+    _to_exit(rig)
+    times = _sent_at(rig)
+    rig.desk.flatten(CLOSE)
+    assert times == [0] and rig.desk.trades == {}
+
+
+def test_a_slow_broker_gets_no_order_after_the_close(rig: LiveRig, caplog: pytest.LogCaptureFixture) -> None:
+    symbols = _twenty(rig)
+
+    def slow(name: str) -> None:
+        call = getattr(rig.broker, name)
+
+        def later(*args: object, **kwargs: object) -> object:
+            rig.clock.advance(0.4)
+            return call(*args, **kwargs)
+
+        setattr(rig.broker, name, later)
+
+    for name in ("pull_order", "pull_orders", "pull_positions", "_submit_order", "cancel_order"):
+        slow(name)
+    rig.broker.refuse = lambda order: BrokerError("refused") if _market(order) and order.asset.symbol in symbols[:5] else None
+    times = _sent_at(rig)
+    _to_exit(rig)
+    rig.desk.flatten(CLOSE)
+    assert len(times) >= 20 and max(times) < 60
+    errors = [record.getMessage() for record in caplog.records if "not finished before the market close" in record.getMessage()]
+    assert len(errors) == len(rig.desk.trades) == 5
+
+
+def test_an_entry_that_expires_at_the_close_sends_no_close(rig: LiveRig) -> None:
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    _to_exit(rig)
+    rig.broker.cancel_order = lambda order: None  # lost: it works until the close
+    rig.desk.flatten(CLOSE)
+    rig.broker.fill(entry, D(101), D(1))
+    rig.clock.advance((CLOSE - rig.clock.now()).total_seconds())
+    rig.broker.tracker.process_trade_event(entry, OrderEvent.CANCELED, total_filled=D(1))
+    rig.deliver()
+    assert rig.markets() == []
+    rig.clock.advance((et(2026, 9, 2, 9, 30) - rig.clock.now()).total_seconds())
+    rig.desk.close_leftovers()
+    assert len(rig.markets()) == 1 and rig.broker.positions == []
