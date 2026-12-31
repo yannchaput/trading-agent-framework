@@ -60,46 +60,29 @@ def lock_state(path: Path) -> IO[str]:
     return handle
 
 
-class StateFile:
-    """Reads and writes one `OrbState`."""
+def load_state(path: Path) -> OrbState:
+    """The saved state, an empty one when there is no file.
 
-    def __init__(self, path: Path, log: ColorLogger) -> None:
-        """Bind the file.
+    Raises:
+        FatalStrategyError: The file cannot be read. It may name open positions, so it is never taken for an empty one.
+    """
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved["version"] != VERSION:
+            raise ValueError(f"version {saved['version']} instead of {VERSION}")
+        return _decode(saved)
+    except FileNotFoundError:
+        return OrbState()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
+        raise FatalStrategyError(
+            f"ORB's state file {path} cannot be read ({type(exc).__name__}: {exc}). It may name open trades: "
+            "check the account for positions and orders of ORB, close them by hand, then move the file away and start again"
+        ) from exc
 
-        Args:
-            path: The state file.
-            log: Logger for a failed write.
-        """
-        self._path, self._log = path, log
-        self._saved: dict[str, Any] | None = None  # what the file holds
 
-    def load(self) -> OrbState:
-        """The saved state, an empty one when there is no file.
-
-        Raises:
-            FatalStrategyError: The file cannot be read. It may name open positions, so it is never taken for an empty one.
-        """
-        try:
-            saved = json.loads(self._path.read_text(encoding="utf-8"))
-            if saved["version"] != VERSION:
-                raise ValueError(f"version {saved['version']} instead of {VERSION}")
-            return _decode(saved)
-        except FileNotFoundError:
-            return OrbState()
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
-            raise FatalStrategyError(
-                f"ORB's state file {self._path} cannot be read ({type(exc).__name__}: {exc}). It may name open trades: "
-                "check the account for positions and orders of ORB, close them by hand, then move the file away and start again"
-            ) from exc
-
-    def save(self, state: OrbState) -> bool:
-        """Write the state when it changed; False when it could not be written."""
-        payload = _encode(state)
-        if payload != self._saved:
-            if not atomic_write_json(self._path, payload, log=self._log):
-                return False
-            self._saved = payload
-        return True
+def save_state(path: Path, state: OrbState, log: ColorLogger) -> bool:
+    """Write the state; False when it could not be written, which is logged."""
+    return atomic_write_json(path, _encode(state), log=log)
 
 
 def _encode(state: OrbState) -> dict[str, Any]:

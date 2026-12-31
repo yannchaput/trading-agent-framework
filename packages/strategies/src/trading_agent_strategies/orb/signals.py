@@ -1,24 +1,28 @@
-"""ORB's pure calculations: ATR, relative volume, selection, levels, size and the flat minute bars.
+"""ORB's pure calculations: splits, ATR, relative volume, selection, levels, size and the flat minute bars.
 
 Signals read floats (bar maths); a `Pick` carries `Decimal`, converted through `str`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from math import isfinite
 from typing import cast
 
+import numpy as np
 import pandas as pd
 
+from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import PositionSide
-from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_strategies.common.indicators import true_range
 from trading_agent_strategies.orb.parameters import OrbParameters
 
+# `split_ratios` only counts a split that moved the opening price by half of it or more, so below this move a missed one is at most 4%.
+SPLIT_MOVE = 0.02
 _CENT = Decimal("0.01")
 _COUNT_COLUMNS = ("volume", "trade_count")
 
@@ -46,6 +50,28 @@ class Pick:
     quantity: Decimal
     relative_volume: float
     atr: float
+
+
+def split_ratios(daily: pd.DataFrame) -> pd.Series:
+    """Shares after a split for one share before, per session; 1.0 without a split.
+
+    The adjusted and traded volumes give the ratio, but they also differ on days without a split (`TBIO`), and Alpaca
+    records a spin-off as a reverse split (`RTX`): it counts only when the traded price really moved by it at the open.
+
+    Args:
+        daily: One company's daily bars, oldest first, with `open`, `close`, `volume`, `traded_close` and `traded_volume`.
+
+    Returns:
+        The ratio of each session; 1.0 for the first, and where a price or volume is 0 or missing. A session's value uses its
+        opening price, so it may be used from the open on, not before.
+    """
+    columns = ("open", "close", "volume", "traded_close", "traded_volume")
+    opens, closes, volumes, traded_closes, traded_volumes = (cast(pd.Series, daily[column]).where(daily[column] > 0) for column in columns)
+    scale = traded_volumes / volumes
+    ratio = scale / scale.shift()
+    move = opens * traded_closes / closes / traded_closes.shift()
+    real = np.abs(np.log(move * ratio)) < np.abs(np.log(move))
+    return ratio.where(real, 1.0)
 
 
 def wilder_atr(daily: pd.DataFrame, period: int) -> float | None:
@@ -82,6 +108,61 @@ def relative_volume(today: float, past: Sequence[float], minimum: int) -> float 
     if len(past) < minimum or not sum(past):
         return None
     return today * len(past) / sum(past)
+
+
+def enough_bars(shown: int, listed: int, limit: float) -> bool:
+    """Whether no more than this share of the list is without an opening bar."""
+    return listed - shown <= limit * listed
+
+
+def build_candidates(
+    opening: Mapping[Asset, pd.DataFrame], past: Mapping[date, Mapping[Asset, pd.DataFrame]], daily: Mapping[Asset, pd.DataFrame], split: Callable[[Asset], float], params: OrbParameters
+) -> dict[str, Candidate]:
+    """The figures of every stock with an opening bar today and enough history.
+
+    Args:
+        opening: Today's opening bars.
+        past: The previous opening bars, by day.
+        daily: Daily bars through yesterday.
+        split: Shares today for one share yesterday; only asked when the price moved.
+        params: Strategy values.
+    """
+    candidates: dict[str, Candidate] = {}
+    for asset, bars in daily.items():
+        first = cast(dict[str, float], opening[asset].iloc[0].to_dict())
+        moved = abs(first["open"] / bars["traded_close"].iloc[-1] - 1) > SPLIT_MOVE
+        volumes = {day: frames[asset]["volume"].iloc[0] for day, frames in past.items() if asset in frames}
+        candidate = _candidate(first, bars, volumes, split(asset) if moved else 1.0, params)
+        if candidate is not None:
+            candidates[asset.symbol] = candidate
+    return candidates
+
+
+def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping[date, float], split: float, params: OrbParameters) -> Candidate | None:
+    """One stock's figures, all in today's shares and in the dollars really traded.
+
+    Args:
+        first: Today's opening bar.
+        daily: The company's daily bars through yesterday, oldest first.
+        volumes: Volume of the previous opening bars, by day.
+        split: Shares today for one share yesterday.
+        params: Strategy values.
+
+    Returns:
+        The figures, or None without enough past opening bars or daily bars.
+    """
+    so_far = split_ratios(daily).cumprod()
+    shares_now = so_far.iloc[-1] / so_far * split  # today's shares for one share of each session
+    # A day without a daily bar is one of the company that had the ticker before.
+    past = [volumes[day] * factor for stamp, factor in shares_now.items() if (day := cast(pd.Timestamp, stamp).astimezone(MARKET_TZ).date()) in volumes]
+    volume = relative_volume(first["volume"], past, params.min_opening_bars)
+    if volume is None:
+        return None
+    dollars = daily["traded_close"] / daily["close"] / shares_now  # today's dollars for one adjusted dollar of each session
+    atr = wilder_atr(cast(pd.DataFrame, daily[["high", "low", "close"]]).mul(dollars, axis=0), params.atr_period)
+    if atr is None:
+        return None
+    return Candidate(first["open"], first["high"], first["low"], first["close"], volume, atr)
 
 
 def position_size(portfolio: Decimal, entry: Decimal, distance: Decimal, params: OrbParameters) -> Decimal:

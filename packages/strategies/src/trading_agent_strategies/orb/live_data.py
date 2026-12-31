@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -26,13 +27,21 @@ from trading_agent_framework.utils.errors import BacktestDataError
 from trading_agent_strategies.common.all_stocks.bars import download_bars
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
 from trading_agent_strategies.common.universe_history import market_day, monthly_lists
-from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END, split_ratios
+from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END
 from trading_agent_strategies.orb.parameters import OrbParameters
+from trading_agent_strategies.orb.signals import enough_bars, split_ratios
+
+if TYPE_CHECKING:
+    from trading_agent_framework.core.strategy import Strategy
 
 logger = logging.getLogger(__name__)
 
 CALENDAR_DAYS = timedelta(days=160)  # holds 100 sessions, and the last one of the month before
 OUTAGE_STOCKS = 100  # an answer without a bar for any of this many stocks is a failed one: nothing may be kept from it
+
+# Alpaca may show an opening bar a few seconds late, or before its last trades are in it.
+READ_AGAIN_EVERY = 5.0  # seconds
+READ_AGAIN_FOR = timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
@@ -91,6 +100,26 @@ class LiveData:
     def opening_bars(self, morning: Morning) -> dict[Asset, pd.DataFrame]:
         """Today's opening bars as Alpaca has them now; not kept, as some may still be missing."""
         return self._opening.read(morning.day, [Asset(ticker) for ticker in morning.tickers], save=False)
+
+    def finished_opening_bars(self, morning: Morning, strategy: Strategy, limit: float) -> dict[Asset, pd.DataFrame]:
+        """Today's opening bars, read again until two readings are the same, for 30 seconds at most; the last reading.
+
+        Args:
+            morning: The day's data.
+            strategy: Its clock, its log, and whether it was asked to stop.
+            limit: Largest share of the list that may be without a bar: with more missing, two equal readings are not the end.
+        """
+        begun, listed = strategy.clock.now(), len(morning.tickers)
+        opening, changing = self.opening_bars(morning), 0
+        while strategy.clock.now() < begun + READ_AGAIN_FOR and not strategy.executor.stopped:
+            strategy.sleep(READ_AGAIN_EVERY)
+            before, opening = opening, self.opening_bars(morning)
+            changing = still_changing(before, opening)
+            if not changing and enough_bars(len(opening), listed, limit):
+                break  # nothing more comes: the others did not trade
+        took = (strategy.clock.now() - begun).total_seconds()
+        strategy.log_info(f"opening bars read for {took:.0f} s: {len(opening)} of {listed} stocks, {changing} stocks still changed at the last reading")
+        return opening
 
     def _checked_fetch(self, day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
         """`intraday_fetch`, refusing an empty answer for a past day."""

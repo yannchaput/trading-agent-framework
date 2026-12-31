@@ -5,10 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import cast
-
-import numpy as np
-import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.day_cache import DayCache
@@ -19,7 +15,7 @@ from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, listing_key
 from trading_agent_strategies.common.all_stocks.listings import owner_at
-from trading_agent_strategies.orb.signals import add_flat_bars
+from trading_agent_strategies.orb.signals import add_flat_bars, split_ratios
 
 FEED = "sip"
 OPEN, OPENING_END, CLOSE = time(9, 30), time(9, 35), time(16, 0)
@@ -54,28 +50,6 @@ def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: Alpac
     opening = DayCache(folder / "5min_0930-0935", intraday_fetch(client, feed=FEED, minutes=5, start=OPEN, end=OPENING_END, stocks=stocks), key=key)
     minutes = DayCache(folder / "1min_0930-1600", intraday_fetch(client, feed=FEED, minutes=1, start=OPEN, end=CLOSE, stocks=stocks), key=key)
     return OrbData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=add_flat_bars), opening=DayPagedData(daily, opening, keep_days=15))
-
-
-def split_ratios(daily: pd.DataFrame) -> pd.Series:
-    """Shares after a split for one share before, per session; 1.0 without a split.
-
-    The adjusted and traded volumes give the ratio, but they also differ on days without a split (`TBIO`), and Alpaca
-    records a spin-off as a reverse split (`RTX`): it counts only when the traded price really moved by it at the open.
-
-    Args:
-        daily: One company's daily bars, oldest first, with `open`, `close`, `volume`, `traded_close` and `traded_volume`.
-
-    Returns:
-        The ratio of each session; 1.0 for the first, and where a price or volume is 0 or missing. A session's value uses its
-        opening price, so it may be used from the open on, not before.
-    """
-    columns = ("open", "close", "volume", "traded_close", "traded_volume")
-    opens, closes, volumes, traded_closes, traded_volumes = (cast(pd.Series, daily[column]).where(daily[column] > 0) for column in columns)
-    scale = traded_volumes / volumes
-    ratio = scale / scale.shift()
-    move = opens * traded_closes / closes / traded_closes.shift()
-    real = np.abs(np.log(move * ratio)) < np.abs(np.log(move))
-    return ratio.where(real, 1.0)
 
 
 def split_today(stocks: AllStocks, ticker: str, day: date) -> float:

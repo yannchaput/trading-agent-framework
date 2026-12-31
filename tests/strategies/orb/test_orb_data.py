@@ -13,7 +13,8 @@ from tests.strategies.common.all_stocks.all_stocks_helpers import FakeIntradayCl
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_strategies.common.all_stocks.listings import Listing
-from trading_agent_strategies.orb.data import OrbData, orb_data, split_ratios, split_today
+from trading_agent_strategies.orb.data import OrbData, orb_data, split_today
+from trading_agent_strategies.orb.signals import split_ratios
 
 AAPL = Asset("AAPL")
 DAYS = weekdays(date(2020, 8, 3), date(2020, 9, 4))

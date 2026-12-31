@@ -39,7 +39,7 @@ from trading_agent_strategies.orb.live_data import daily_frames, live_list, stil
 from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.state import OrbState, StateFile, lock_state
+from trading_agent_strategies.orb.state import OrbState, load_state, lock_state, save_state
 from trading_agent_strategies.orb.trades import OrbTrade
 
 NEXT_DAY = date(2016, 3, 16)
@@ -665,8 +665,8 @@ def _full_state() -> OrbState:
 def test_the_state_survives_the_file(day: LiveDay) -> None:
     day.start(_at(DAY, "08:00"))
     state = _full_state()
-    assert StateFile(day.state, day.strategy._log).save(state)
-    loaded = StateFile(day.state, day.strategy._log).load()
+    assert save_state(day.state, state, day.strategy._log)
+    loaded = load_state(day.state)
     assert dataclasses.replace(loaded, sent=[]) == dataclasses.replace(state, sent=[])
     assert [dataclasses.asdict(sent.order) for sent in loaded.sent] == [dataclasses.asdict(sent.order) for sent in state.sent]
     assert [(sent.at, sent.pick) for sent in loaded.sent] == [(sent.at, sent.pick) for sent in state.sent]
@@ -697,7 +697,7 @@ def _without(field: str) -> Callable[[str], str]:
 )
 def test_an_unreadable_state_stops_the_start_and_is_left_as_it_is(day: LiveDay, damage: Callable[[str], str]) -> None:
     day.start(_at(DAY, "08:00"))
-    StateFile(day.state, day.strategy._log).save(_full_state())
+    save_state(day.state, _full_state(), day.strategy._log)
     damaged = damage(day.state.read_text())
     day.state.write_text(damaged)
     with pytest.raises(FatalStrategyError, match="orb_state_paper.json") as failure:
@@ -834,7 +834,7 @@ def test_without_a_state_file_no_entry_is_sent_but_the_closes_are(day: LiveDay, 
     day.breakouts(NEXT_DAY)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
-    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(StateFile, "save", lambda self, state: False))
+    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "save_state", lambda *args: False))
     day.strategy.executor.run()
     assert day.markets() == [("15 15:59", "AAA"), ("15 15:59", "BBB")]
     assert day.entries() == ["AAA", "BBB"]  # of the first day only
