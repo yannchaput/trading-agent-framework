@@ -116,6 +116,8 @@ class LiveBroker(FakeBroker):
     def _submit_order(self, order: Order) -> Order:
         order.client_order_id = f"orb:{order.identifier}"
         if (error := self.refuse(order)) is not None:
+            if not isinstance(error, OrderValidationError):  # that one is raised before the order leaves
+                order.set_error(error)  # as `AlpacaBroker` does
             raise error
         if any(pending.asset == order.asset for pending in self.pending_cancels):
             raise BrokerError("an order is still open in this stock")
@@ -124,6 +126,8 @@ class LiveBroker(FakeBroker):
             self.tracker.untrack(order)
             accepted = dataclasses.replace(order, identifier=f"venue-{order.identifier}", status=OrderStatus.NEW)
             self.remote_orders[accepted.identifier] = accepted
+            if isinstance(error, Exception):
+                order.set_error(error)
             raise error
         if order.order_type is OrderType.MARKET and self.fills_markets:
             self.fill(order, D(100))
@@ -1034,6 +1038,7 @@ class RandomVenue(LiveBroker):
         self.shown: list[Position] = []  # what a position read answers until `late_until`
         self.late_until = clock.now()
         self.loses_answers = False  # to the orders it accepts and to the reads, now and then
+        self.position_read_failed = False
 
     def _fails(self) -> bool:
         return self.loses_answers and self.luck.random() < 0.05
@@ -1045,6 +1050,7 @@ class RandomVenue(LiveBroker):
 
     def pull_positions(self) -> list[Position]:
         if self._fails():
+            self.position_read_failed = True
             raise BrokerError("unavailable")
         return list(self.shown if self.clock.now() < self.late_until else self.positions)
 
@@ -1064,10 +1070,12 @@ class RandomVenue(LiveBroker):
             held = sum((position.quantity for position in self.positions), D(0))
             assert order.quantity is not None
             if self.working() or 0 < held < order.quantity or (order.order_type is OrderType.STOP and self.luck.random() < 0.1):
+                order.set_error("refused")  # as `AlpacaBroker` does
                 raise BrokerError("refused")
         super()._submit_order(order)
         if self._fails():
             self.tracker.untrack(order)
+            order.set_error("timed out")
             raise BrokerError("timed out")
         return order
 
@@ -1146,11 +1154,15 @@ def _random_day(folder: Path, seed: int, *, janus: bool, loses_answers: bool) ->
         venue.live()
         rig.deliver()
         rig.clock.advance(60)
+        venue.position_read_failed = False
         rig.desk.reconcile()
         check()
         # While a cancel is pending the venue refuses every close: the desk can only wait.
         idle = venue.positions and all(order.intent is OrderIntent.OPEN and order.identifier not in venue.cancel_ends for order in venue.working())
-        bare = bare + 1 if idle else 0
+        if not idle:
+            bare = 0
+        elif not venue.position_read_failed:  # without the positions the desk can send nothing: such a minute does not count
+            bare += 1
         assert bare < 4, f"seed {seed}: no stop and no close"
     rig.clock.advance((et(2026, 9, 1, 15, 59) - rig.clock.now()).total_seconds())
     rig.desk.flatten(CLOSE)

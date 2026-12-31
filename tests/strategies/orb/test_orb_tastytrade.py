@@ -401,8 +401,8 @@ def test_an_order_without_an_answer_is_not_called_refused(one: TastytradeDay, ca
     assert not [message for message in _logged(caplog) if "refused" in message]
 
 
-@pytest.mark.parametrize(("moment", "reason"), [("09:50", "stop_refused"), ("15:55", "close")])
-def test_an_order_stopped_by_a_failed_read_before_it_left_blocks_nothing(one: TastytradeDay, moment: str, reason: str) -> None:
+@pytest.mark.parametrize(("moment", "kind"), [("09:50", "Stop"), ("15:55", "Market")])
+def test_an_order_stopped_by_a_failed_read_before_it_left_is_sent_again_at_once(one: TastytradeDay, moment: str, kind: str) -> None:
     """The first read of the positions is the hook's or the exit's own, the second one checks the stop or the close."""
     reads: list[str] = []
 
@@ -414,9 +414,9 @@ def test_an_order_stopped_by_a_failed_read_before_it_left_blocks_nothing(one: Ta
     one.account.fails = fails
     one.fills_at("09:50")
     one.strategy.executor.run()
-    [closed_at] = [at for at, body in one.account.sent if body["order-type"] == "Market"]
-    assert closed_at - _at(DAY, moment) <= timedelta(seconds=10)
-    assert one.booked() == [(one.symbol, one.shares(), reason)]
+    [sent_at] = [at for at, body in one.account.sent if body["order-type"] == kind and body["legs"][0]["action"] == one.closes]
+    assert sent_at - _at(DAY, moment) <= timedelta(seconds=10)
+    assert one.booked() == [(one.symbol, one.shares(), "close")]
     one.ends_flat()
 
 

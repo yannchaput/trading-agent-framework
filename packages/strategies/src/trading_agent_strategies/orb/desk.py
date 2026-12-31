@@ -33,7 +33,7 @@ from trading_agent_framework.brokers.shorting import held_quantity
 from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError, OrderValidationError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.lost_orders import SETTLE_TIME, SentOrder, UnansweredOrders
@@ -431,8 +431,10 @@ class Desk:
     def _protect(self, trade: OrbTrade, quantity: Decimal, *, again: bool = True) -> None:
         """Send the protective stop; when it is refused (its price may be passed already), close at market instead.
 
-        One that our own check refused is tried `again` once: the shares may have shown just after the check.
+        One that never left is tried `again` once: a check could not read the positions, or the shares showed just after it.
+        One that left is not, whatever the error: the broker may have accepted it, and not show it yet.
         """
+        order = None
         try:
             order = self._strategy.create_order(trade.symbol, quantity, closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
             self._add_exit(trade, self._unanswered.submit(order))
@@ -443,7 +445,8 @@ class Desk:
             if not self._find_unanswered() or trade.stop_order_id is not None:
                 return
             shares = self._shares_to_close(trade)
-            if shares >= quantity and again and isinstance(exc, OrderValidationError):
+            never_left = order is not None and order.status is OrderStatus.UNPROCESSED
+            if shares >= quantity and again and never_left:
                 self._protect(trade, quantity, again=False)
             elif shares >= quantity:
                 self._strategy.log_error(f"[orb] {trade.symbol}: stop refused, closing at market: {exc}")

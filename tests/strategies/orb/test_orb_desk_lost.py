@@ -192,6 +192,42 @@ def test_a_refused_stop_is_looked_for_then_the_position_closed_at_once(rig: Live
     assert len(lookups) >= 1 and len(rig.markets()) == 1 and rig.clock.now() == start
 
 
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+def test_a_stop_that_a_failed_read_kept_back_is_sent_after_all(rig: LiveRig, monkeypatch: pytest.MonkeyPatch, pick: Pick) -> None:
+    check = rig.strategy._check_short_rules
+    failures = [BrokerError("the positions cannot be read")]
+
+    def check_or_fail(order: Order) -> None:
+        if _stop(order) and failures:
+            raise failures.pop()
+        check(order)
+
+    monkeypatch.setattr(rig.strategy, "_check_short_rules", check_or_fail)
+    trade = rig.open(pick)
+    assert failures == [] and [stop.quantity for stop in rig.stops()] == [D(4)] and rig.markets() == []
+    assert trade.stop_order_id == rig.stops()[0].identifier and trade.exit_reason is None
+
+
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+def test_no_second_stop_follows_one_that_may_have_been_accepted(rig: LiveRig, monkeypatch: pytest.MonkeyPatch, pick: Pick) -> None:
+    """Alpaca's submit timed out, was accepted, and the list does not show it yet: the venue refuses the close while the stop works."""
+    monkeypatch.setattr(rig.broker, "pull_orders", lambda limit=100: [])
+    _lose_once(rig, _stop)
+    tries: list[Order] = []
+
+    def refuse(order: Order) -> Exception | None:
+        if order.intent is OrderIntent.OPEN:
+            return None
+        tries.append(order)
+        return BrokerError("403: insufficient qty available") if len(tries) > 1 else None
+
+    rig.broker.refuse = refuse
+    rig.desk.enter([pick])
+    rig.broker.fill(rig.broker.submitted[0], pick.entry)
+    rig.deliver()
+    assert [order.order_type for order in tries] == [OrderType.STOP, OrderType.MARKET]
+
+
 def test_a_stop_refused_by_a_resend_although_it_was_accepted_still_protects(rig: LiveRig) -> None:
     _lose_once(rig, _stop, BrokerError("403: insufficient qty available"))
     trade = rig.open(LONG_PICK)
