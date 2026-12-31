@@ -1,13 +1,14 @@
-"""The pure rules of short selling, shared by `Strategy`, the backtest broker and Janus.
+"""The rules of short selling, shared by `Strategy`, the backtest broker and Janus.
 
 Every order opens or closes, never both: a position is never taken across zero.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from decimal import Decimal
 
+from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
@@ -24,6 +25,23 @@ def signed_quantity(position: Position | None) -> Decimal:
 def held_quantity(positions: Iterable[Position], symbol: str) -> Decimal:
     """Signed shares held in one stock: negative for a short, 0 without a position."""
     return signed_quantity(next((position for position in positions if position.asset.symbol == symbol), None))
+
+
+def opposite_held(side: str, held: Decimal) -> Decimal:
+    """Shares held on the side an order trades against: a buy against a short, a sell against a long. 0 or less: none."""
+    return -held if side == OrderSide.BUY else held
+
+
+def positions_value(positions: Sequence[Position], last_prices: Callable[[list[Asset]], Mapping[Asset, Decimal | None]]) -> Decimal:
+    """Longs plus shorts, each at its current price, else the last price, else its average price.
+
+    Args:
+        positions: The positions to value.
+        last_prices: Reads the last prices; only called, once, for the positions without a current price.
+    """
+    unknown = [p.asset for p in positions if p.current_price is None]
+    prices = last_prices(unknown) if unknown else {}
+    return sum((abs(p.quantity) * (p.current_price or prices.get(p.asset) or p.avg_fill_price or Decimal(0)) for p in positions), Decimal(0))
 
 
 def is_opening(order: Order) -> bool:
@@ -48,8 +66,7 @@ def refusal(order: Order, held: Decimal, open_closing: Decimal, *, allow_short: 
         allow_short: Whether shorting is allowed; only opening a short needs it.
     """
     symbol = order.asset.symbol
-    # What is held on the side this order trades against: a buy against a short, a sell against a long.
-    opposite = -held if order.side is OrderSide.BUY else held
+    opposite = opposite_held(order.side, held)
     if is_opening(order):
         sells_short = order.side is OrderSide.SELL
         if sells_short and not allow_short:

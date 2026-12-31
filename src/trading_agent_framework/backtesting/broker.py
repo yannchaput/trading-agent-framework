@@ -677,7 +677,7 @@ class BacktestBroker(Broker):
             if len(df) < length or cast(Any, df.index)[0].to_pydatetime() <= after:
                 break
             length *= 2
-        window = df[df.index > after]
+        window = df.iloc[df.index.searchsorted(cast(Any, after), side="right") :]  # sorted: far cheaper than a mask, for every order and minute
         return [
             (fills.Bar(open=Decimal(str(o)), high=Decimal(str(h)), low=Decimal(str(low)), close=Decimal(str(c))), bar_time.to_pydatetime())
             for bar_time, o, h, low, c in zip(cast(Any, window.index), window["open"], window["high"], window["low"], window["close"], strict=True)

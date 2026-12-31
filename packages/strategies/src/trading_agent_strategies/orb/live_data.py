@@ -79,7 +79,11 @@ class Morning:
 
 
 class LiveData:
-    """Reads what the selection needs. Every method downloads; past opening bars are kept on disk."""
+    """Reads what the selection needs. Every method downloads; past opening bars are kept on disk.
+
+    Attributes:
+        max_missing: Share of the list without an opening bar above which the day is not traded, for this feed.
+    """
 
     def __init__(self, client: AlpacaStockDataClient, *, feed: str, cache_dir: Path, list_file: Path, params: OrbParameters) -> None:
         """Create the reader.
@@ -92,6 +96,7 @@ class LiveData:
             params: Strategy values.
         """
         self._client, self._list_file, self._params = client, list_file, params
+        self.max_missing = params.max_missing_iex if feed == "iex" else params.max_missing_sip
         self._today: date | None = None
         self._fetch = intraday_fetch(client, feed=feed, minutes=5, start=OPEN, end=OPENING_END)
         self._opening = DayCache(cache_dir / "intraday" / "live" / feed / "5min_0930-0935", self._checked_fetch)

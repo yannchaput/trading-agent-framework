@@ -22,7 +22,7 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.stats_store import LLMStatsStore, llm_stats_db_path
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
-from trading_agent_framework.brokers.shorting import held_quantity, is_opening, refusal, signed_quantity
+from trading_agent_framework.brokers.shorting import held_quantity, is_opening, opposite_held, positions_value, refusal, signed_quantity
 from trading_agent_framework.config.env import TradingMode, find_project_root
 from trading_agent_framework.core.executor import StrategyExecutor
 from trading_agent_framework.core.indicators import Indicators
@@ -639,7 +639,7 @@ class Strategy:
                 net_credit -= value
             elif not self.broker.allow_short and not _is_stop(order):
                 net_credit += value  # never with shorts: a position already gone would count twice
-        cash = account.portfolio_value - self._positions_value(positions) if self.broker.allow_short else account.cash
+        cash = account.portfolio_value - positions_value(positions, self.get_last_prices) if self.broker.allow_short else account.cash
         return min(account.buying_power, cash + net_credit) - BUY_BUFFER * account.portfolio_value
 
     def _opens(self, order: Order, held: Decimal) -> bool:
@@ -647,14 +647,7 @@ class Strategy:
         if not self.broker.allow_short:
             return order.side is OrderSide.BUY
         # Orders adopted after a restart have no intent: one against the held position is closing, whatever it says.
-        against_held = held < 0 if order.side is OrderSide.BUY else held > 0
-        return not against_held and is_opening(order)
-
-    def _positions_value(self, positions: Sequence[Position]) -> Decimal:
-        """Longs plus shorts, each at its current price, else the last price, else its average price."""
-        unknown = [p.asset for p in positions if p.current_price is None]
-        last_prices = self.get_last_prices(unknown) if unknown else {}
-        return sum((abs(p.quantity) * (p.current_price or last_prices.get(p.asset) or p.avg_fill_price or Decimal(0)) for p in positions), Decimal(0))
+        return opposite_held(order.side, held) <= 0 and is_opening(order)
 
     def _unfilled_value(self, order: Order, price: Decimal | None) -> Decimal:
         """Estimated money of the part of `order` still to fill at `price`; zero without a price estimate."""

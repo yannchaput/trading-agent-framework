@@ -313,9 +313,8 @@ class OrbStrategy(OrderLoggingStrategy):
         """The day's trades in paper and live, none when too many opening bars are missing."""
         assert self._live is not None
         morning = self._prepare()
-        limit = self.settings.max_missing_iex if alpaca_data_feed() == "iex" else self.settings.max_missing_sip
-        opening = self._live.finished_opening_bars(morning, self, limit)
-        if not enough_bars(len(opening), len(morning.tickers), limit):
+        opening = self._live.finished_opening_bars(morning, self, self._live.max_missing)
+        if not enough_bars(len(opening), len(morning.tickers), self._live.max_missing):
             self.log_error(f"no opening bar for {len(morning.tickers) - len(opening)} of {len(morning.tickers)} stocks, no trade today")
             return []
         daily = {Asset(ticker): bars for ticker, bars in morning.daily.items() if Asset(ticker) in opening}

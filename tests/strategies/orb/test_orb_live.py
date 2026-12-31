@@ -206,8 +206,26 @@ class LiveDay:
     def run_until_killed(self, at: datetime, end: datetime) -> None:
         self.start(at)
         self.clock.at(end, self.kill)
+        self.dies()
+
+    def dies(self) -> None:
+        """Run the process until something in the day kills it."""
         with pytest.raises(Killed):
             self.strategy.executor.run()
+
+    def die_on_next_submit(self, *, listed: bool = True) -> None:
+        """The next order is accepted and kills the process before the answer; `listed`: the broker shows it as open."""
+        accept = self.broker._submit_order
+
+        def die(order: Order) -> Order:
+            accept(order)
+            if listed:
+                order.status = OrderStatus.NEW
+                self.broker.remote_orders[order.identifier] = dataclasses.replace(order)
+            self.kill()
+            raise AssertionError
+
+        self.broker._submit_order = die
 
     def kill(self) -> None:
         self.strategy.on_strategy_end = lambda: None  # a dead process ends nothing
@@ -301,10 +319,6 @@ def test_a_backtest_exits_at_the_same_time_as_paper_and_live(tmp_path: Path) -> 
     strategy = OrbStrategy(LiveBroker(FakeClock(_at(DAY, "08:00"))), mode=TradingMode.BACKTESTING, project_root=tmp_path)
     strategy.initialize()
     assert strategy.minutes_before_closing == 5
-
-
-def test_the_exit_is_five_minutes_before_the_close_by_default() -> None:
-    assert OrbParameters().exit_minutes_before_close == 5
 
 
 def test_an_exit_at_the_close_or_later_is_refused() -> None:
@@ -820,8 +834,7 @@ def _trade_open_at(day: LiveDay, killed_at: str) -> None:
     day.start(_at(DAY, "08:00"))
     day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
     day.clock.at(_at(DAY, killed_at), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
 
 
 @pytest.mark.parametrize("why", ["no data key", "ctrl-c"])
@@ -887,16 +900,8 @@ def test_entries_start_again_the_day_after_a_start_without_shorting(
 def test_an_order_without_an_answer_is_followed_without_shorting(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
     """The process died while it sent an entry, which was accepted and has filled since: no trade is saved, only the order."""
     day.start(_at(DAY, "08:00"))
-    accept = day.broker._submit_order
-
-    def die(order: Order) -> Order:
-        accept(order)
-        day.kill()
-        raise AssertionError
-
-    day.broker._submit_order = die
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.die_on_next_submit(listed=False)
+    day.dies()
     day.fill("AAA")
     day.sent.clear()
     day.start(_at(DAY, "09:36"))
@@ -962,18 +967,8 @@ def test_an_entry_without_an_answer_keeps_its_intent_after_a_restart(any_day: Li
     """The order is known from `sent` only: no trade was saved for it yet."""
     day = any_day
     day.start(_at(DAY, "08:00"))
-    accept = day.broker._submit_order
-
-    def die(order: Order) -> Order:
-        accept(order)
-        order.status = OrderStatus.NEW
-        day.broker.remote_orders[order.identifier] = dataclasses.replace(order)
-        day.kill()
-        raise AssertionError
-
-    day.broker._submit_order = die
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.die_on_next_submit()
+    day.dies()
     strategy = day.start(_at(DAY, "09:36"))
     strategy.broker.sync_open_orders()
     caplog.clear()
@@ -1065,8 +1060,7 @@ def test_a_restart_at_11_keeps_the_trade_its_stop_and_the_intents(any_day: LiveD
     day.start(_at(DAY, "08:00"))
     day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
     day.clock.at(_at(DAY, "10:30"), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
     day.start(_at(DAY, "11:00"))
     seen: list[tuple[str, OrderIntent | None]] = []
     day.clock.at(_at(DAY, "11:30"), lambda: seen.extend((order.asset.symbol, order.intent) for order in day.broker.tracker.get_active_orders()))
@@ -1079,18 +1073,8 @@ def test_a_restart_at_11_keeps_the_trade_its_stop_and_the_intents(any_day: LiveD
 def test_a_restart_during_the_entries_does_not_enter_twice(any_day: LiveDay) -> None:
     day = any_day
     day.start(_at(DAY, "08:00"))
-    accept = day.broker._submit_order
-
-    def die_after_the_first(order: Order) -> Order:
-        accept(order)
-        order.status = OrderStatus.NEW
-        day.broker.remote_orders[order.identifier] = dataclasses.replace(order)
-        day.kill()
-        raise AssertionError
-
-    day.broker._submit_order = die_after_the_first
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.die_on_next_submit()
+    day.dies()
     day.start(_at(DAY, "09:36"))
     day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
     day.strategy.executor.run()
@@ -1116,8 +1100,7 @@ def test_a_restart_in_the_middle_of_the_exit_finishes_it(any_day: LiveDay) -> No
     day.fill_both_at(_at(DAY, "09:50"))
     day.clock.at(_at(DAY, "15:50"), lambda: setattr(day.broker, "refuse", lambda order: BrokerError("busy") if order.order_type is OrderType.MARKET else None))
     day.clock.at(_at(DAY, "15:55") + timedelta(seconds=7), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
     assert len(day.broker.positions) == 2
     day.sent.clear()
     day.run(_at(DAY, "15:55") + timedelta(seconds=20))
@@ -1129,8 +1112,7 @@ def test_a_start_after_the_close_waits_for_the_next_open_to_close_what_is_left(a
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
     day.clock.at(_at(DAY, "15:00"), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
     for symbol in ("AAA", "BBB"):  # a day order ends at the close
         day.order(symbol, CLOSED).status = OrderStatus.CANCELED
     day.last_day = NEXT_DAY
@@ -1150,8 +1132,7 @@ def test_a_close_queued_overnight_is_followed_not_doubled(any_day: LiveDay) -> N
 
     day.clock.at(_at(DAY, "15:54"), close_that_stays)
     day.clock.at(_at(DAY, "16:10"), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
     [close] = [order for _, order in day.sent if order.order_type is OrderType.MARKET]
     day.start(_at(NEXT_DAY, "08:00"))
     queued = next(order for order in day.broker.orders_to_sync if order.identifier == close.identifier)
@@ -1170,8 +1151,7 @@ def test_the_20_seconds_of_a_cancel_hold_after_a_restart(day: LiveDay) -> None:
 
     day.clock.at(_at(DAY, "09:49") + timedelta(seconds=30), partial)
     day.clock.at(_at(DAY, "09:50") + timedelta(seconds=2), day.kill)
-    with pytest.raises(Killed):
-        day.strategy.executor.run()
+    day.dies()
     day.broker.remote_orders[day.order("AAA", OPEN).identifier].status = OrderStatus.CANCELED
     day.sent = [(moment, order) for moment, order in day.sent if moment < _at(DAY, "09:50")]
     day.start(_at(DAY, "09:50") + timedelta(seconds=5))

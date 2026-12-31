@@ -17,7 +17,7 @@ import pandas as pd
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import PositionSide
-from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_strategies.common.indicators import true_range
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.parameters import OrbParameters
@@ -158,8 +158,11 @@ def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping
     """
     so_far = split_ratios(daily).cumprod()
     shares_now = so_far.iloc[-1] / so_far * split  # today's shares for one share of each session
+    if not volumes:
+        return None
+    recent = shares_now[shares_now.index >= pd.Timestamp(min(volumes), tz=MARKET_TZ)]  # `market_day` is slow: not for every bar
     # A day without a daily bar is one of the company that had the ticker before.
-    past = [volumes[day] * factor for stamp, factor in shares_now.items() if (day := market_day(cast(pd.Timestamp, stamp))) in volumes]
+    past = [volumes[day] * factor for stamp, factor in recent.items() if (day := market_day(cast(pd.Timestamp, stamp))) in volumes]
     volume = relative_volume(first["volume"], past, params.min_opening_bars)
     if volume is None or volume <= params.min_relative_volume:
         return None

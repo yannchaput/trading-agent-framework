@@ -21,7 +21,7 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.janus.config import load_budgets, load_short_strategies
 from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger, LedgerOrder
 from trading_agent_framework.brokers.news import NewsProvider
-from trading_agent_framework.brokers.shorting import free_cash, held_quantity, is_opening, refusal, signed_quantity
+from trading_agent_framework.brokers.shorting import free_cash, held_quantity, is_opening, opposite_held, positions_value, refusal, signed_quantity
 from trading_agent_framework.entities.account import AccountBalances, DividendActivity
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
@@ -100,15 +100,9 @@ def _last_prices(real: Broker, symbols: Iterable[str]) -> dict[str, Decimal | No
     return {asset.symbol: price for asset, price in real.get_last_prices(assets).items()}
 
 
-def _positions_value(real: Broker, positions: list[Position]) -> Decimal:
-    """Longs plus shorts, each at its current price, else the last price, else its average price."""
-    prices = _last_prices(real, {p.asset.symbol for p in positions if p.current_price is None})
-    return sum((abs(p.quantity) * (p.current_price or prices.get(p.asset.symbol) or p.avg_fill_price or Decimal(0)) for p in positions), Decimal(0))
-
-
 def _row_opens(side: str, held: Decimal) -> bool:
     """Whether an open order of this side opens: a position never crosses zero, so one against the held shares closes."""
-    return held >= 0 if side == OrderSide.BUY else held <= 0
+    return opposite_held(side, held) <= 0
 
 
 def _fill_price(order: Order) -> Decimal | None:
@@ -437,16 +431,17 @@ class JanusBroker(Broker):
         """Refuse an opening order in a stock another slice is in, or above the free money of the slice or of the account."""
         budget = self._budget()
         self._refresh_shorts()
+        blockers = self._blockers()
         cost = order.quantity * order.stop_price if order.quantity is not None and order.stop_price else self._buy_cost(order)
         account = self.real.get_account()  # before the positions: an order filling in between is then in them, never missed
         self._check_budget(order, budget, account)
-        self._check_no_open_order_elsewhere(order)
+        self._check_no_open_order_elsewhere(order, blockers)
         positions = self.real.pull_positions()  # after the other slices' orders: one that just filled is then in the positions
-        self._check_no_shares_elsewhere(order, positions)
+        self._check_no_shares_elsewhere(order, positions, blockers)
         free = self._free_money(budget, order.side)
         if cost > free:
             raise self._refused(order, f"it costs ${cost} but the slice has ${free} (cash minus twice its shorts and its open opening orders).")
-        account_free = min(account.buying_power, account.portfolio_value - _positions_value(self.real, positions))
+        account_free = min(account.buying_power, account.portfolio_value - positions_value(positions, self.real.get_last_prices))
         if cost > account_free:
             raise self._refused(order, f"it costs ${cost} but the shared account has ${account_free} free.")
 
@@ -459,16 +454,16 @@ class JanusBroker(Broker):
         shorting = {*self._shorts, *self._short_slices()}
         return [name for name in self._other_slices() if self.allow_short or name in shorting]
 
-    def _blocking_rows(self, symbol: str) -> list[LedgerOrder]:
+    def _blocking_rows(self, symbol: str, blockers: list[str]) -> list[LedgerOrder]:
         """The blockers' orders in one stock that are open in the ledger."""
-        return [row for name in self._blockers() for row in self.ledger.open_orders(name) if row.symbol == symbol]
+        return [row for name in blockers for row in self.ledger.open_orders(name) if row.symbol == symbol]
 
-    def _check_no_open_order_elsewhere(self, order: Order) -> None:
+    def _check_no_open_order_elsewhere(self, order: Order, blockers: list[str]) -> None:
         """Refuse when a blocker has an order working in the stock.
 
         Its row may be stale (each process syncs its own rows only), so it is re-read at the broker, never written.
         """
-        for row in self._blocking_rows(order.asset.symbol):
+        for row in self._blocking_rows(order.asset.symbol, blockers):
             try:
                 current = self.real.pull_order(row.identifier)
             except BrokerError as exc:
@@ -476,15 +471,14 @@ class JanusBroker(Broker):
             if current is not None and (current.is_active() or current.status == OrderStatus.UNKNOWN):
                 raise self._refused(order, f"{row.strategy} has an open order in this stock, and one of the two strategies may short.")
 
-    def _check_no_shares_elsewhere(self, order: Order, positions: list[Position]) -> None:
+    def _check_no_shares_elsewhere(self, order: Order, positions: list[Position], blockers: list[str]) -> None:
         """Refuse when the account holds shares of the stock that neither this slice nor one it may share with owns.
 
         The account's position decides, not the blockers' ledger rows, which may be stale. A long-only slice is
         checked only where a blocker has something booked: elsewhere it shares the stock as before.
         """
         symbol = order.asset.symbol
-        blockers = self._blockers()
-        if not self.allow_short and not self._blocking_rows(symbol) and not any(self._held(name, symbol) for name in blockers):
+        if not self.allow_short and not self._blocking_rows(symbol, blockers) and not any(self._held(name, symbol) for name in blockers):
             return
         sharing = [self.strategy_name, *(name for name in self._other_slices() if name not in blockers)]
         rest = held_quantity(positions, symbol) - sum((self._held(name, symbol) for name in sharing), Decimal(0))

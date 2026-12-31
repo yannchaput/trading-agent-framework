@@ -145,13 +145,6 @@ class TastytradeVenue(FakeTastytradeSession):
             order["status"] = "Cancelled"
             self.tell(order)
 
-    def end_day(self) -> None:
-        """The day's orders expire at the close."""
-        for order in self.orders.values():
-            if order["status"] in OPEN_STATUSES:
-                order["status"] = "Expired"
-                self.tell(order)
-
     def _free(self, leg: Body, but: Body | None = None) -> D:
         """Shares a closing order on this leg's side may close: those held that no working order closes."""
         held = self.positions.get(leg["symbol"], D(0)) * (-1 if leg["action"].startswith("Buy") else 1)
