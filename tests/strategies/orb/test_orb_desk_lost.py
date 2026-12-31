@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import collections
 import dataclasses
+import itertools
 import logging
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
 
 import pytest
 from tests.fakes import et
-from tests.strategies.orb.test_orb_desk import CLOSE, LONG_PICK, SELL, LiveRig, behind_janus
+from tests.strategies.orb.test_orb_desk import CLOSE, LONG_PICK, SELL, SHORT_PICK, LiveRig, behind_janus
 
 from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
+from trading_agent_strategies.orb.signals import Pick
 
 EXIT = et(2026, 9, 1, 15, 59)
 
@@ -336,23 +340,20 @@ def test_a_partly_filled_entry_is_cancelled_without_the_position(rig: LiveRig, m
 
 def test_an_order_cancelled_a_second_time_gets_20_new_seconds(rig: LiveRig) -> None:
     # The first cancel was rejected long ago: only the second one says how long to wait.
-    rig.open(LONG_PICK)
+    trade = rig.open(LONG_PICK)
     stop = rig.stops()[0]
     rig.broker.confirms_cancels = False
-    rig.desk._cancel(list(rig.desk.trades.values()))
+    rig.desk._cancel([trade], 0)
     rig.broker.reject_cancel(stop)
-    _to_exit(rig)
-    sent: list[float] = []
-    refuse = rig.broker.refuse
-
-    def note(order: Order) -> Exception | None:
-        sent.append((rig.clock.now() - EXIT).total_seconds())
-        return refuse(order)
-
-    rig.broker.refuse = note
-    rig.clock.on_wait = rig.broker.pending_cancels.clear
-    rig.desk.flatten(CLOSE)
-    assert len(sent) == 1 and sent[0] >= 20 and rig.broker.positions == []
+    rig.clock.advance(60)
+    rig.desk._cancel([trade], 0)
+    rig.clock.advance(19)
+    rig.desk.reconcile()
+    assert trade.stop_order_id == stop.identifier and len(rig.stops()) == 1
+    rig.broker.pending_cancels.clear()
+    rig.clock.advance(1)
+    rig.desk.reconcile()
+    assert len(rig.stops()) == 2
 
 
 def test_an_order_of_unknown_outcome_at_the_deadline_is_reported(rig: LiveRig, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -387,3 +388,132 @@ def test_shares_a_stop_sold_are_not_forgotten_by_an_older_answer(rig: LiveRig) -
     rig.broker.remote_orders[stop.identifier].filled_quantity = D(1)
     rig.desk.reconcile()
     assert trade.exited == 3
+
+
+# --- the exit: strong, but light on the broker -------------------------------------------
+
+
+def _twenty(rig: LiveRig, count: int = 20) -> list[str]:
+    symbols = [f"S{number:02d}" for number in range(count)]
+    rig.broker.last_prices = dict.fromkeys(symbols, D(100))
+    for symbol in symbols:
+        rig.open(dataclasses.replace(LONG_PICK, symbol=symbol, quantity=D(1)))
+    return symbols
+
+
+def test_five_lost_orders_cost_one_list_request_a_pass(rig: LiveRig) -> None:
+    _twenty(rig, 5)
+    lookups = _count_lookups(rig)
+    rig.broker.refuse = lambda order: BrokerError("refused") if _market(order) else None
+    _to_exit(rig)
+    seen: list[int] = []
+    rig.clock.on_wait = lambda: seen.append(len(lookups))
+    rig.desk.flatten(CLOSE)
+    assert max(after - before for before, after in itertools.pairwise(seen)) == 1 and len(lookups) >= 5
+    lookups.clear()
+    rig.desk.reconcile()
+    assert len(lookups) == 1
+
+
+@pytest.mark.parametrize("refused", [0, 5])
+def test_the_exit_of_twenty_positions_stays_well_below_the_request_limit(rig: LiveRig, refused: int) -> None:
+    symbols = _twenty(rig)
+    requests: list[str] = []
+
+    def count(name: str) -> None:
+        call = getattr(rig.broker, name)
+
+        def counted(*args: object, **kwargs: object) -> object:
+            requests.append(name)
+            return call(*args, **kwargs)
+
+        setattr(rig.broker, name, counted)
+
+    for name in ("pull_order", "pull_orders", "pull_positions", "submit_order", "cancel_order"):
+        count(name)
+    rig.broker.refuse = lambda order: BrokerError("refused") if _market(order) and order.asset.symbol in symbols[:refused] else None
+    _to_exit(rig)
+    rig.desk.flatten(CLOSE)
+    assert len(rig.desk.trades) == refused
+    assert len(requests) <= (150 if refused else 85), collections.Counter(requests)
+
+
+def test_one_slow_cancel_does_not_hold_back_the_other_closes(rig: LiveRig) -> None:
+    rig.open(LONG_PICK)
+    rig.open(SHORT_PICK)
+    slow, cancel = rig.stops()[0], rig.broker.cancel_order
+    _to_exit(rig)
+
+    def cancel_but_one(order: Order) -> None:
+        rig.broker.confirms_cancels = order is not slow
+        cancel(order)
+
+    rig.broker.cancel_order = cancel_but_one
+    sent: list[tuple[str, float]] = []
+    start, submit = rig.clock.now(), rig.broker._submit_order
+
+    def timed(order: Order) -> Order:
+        sent.append((order.asset.symbol, (rig.clock.now() - start).total_seconds()))
+        return submit(order)
+
+    rig.broker._submit_order = timed
+    rig.desk.flatten(CLOSE)
+    assert dict(reversed(sent))["BBB"] <= 2
+
+
+def test_the_exit_closes_as_soon_as_the_cancel_reads_as_done(rig: LiveRig) -> None:
+    # Its event is lost. Should the stop still work after all, the broker refuses the close and the next pass tries again.
+    rig.open(LONG_PICK)
+    _to_exit(rig)
+    start = rig.clock.now()
+    rig.broker.confirms_cancels = False
+    rig.clock.on_wait = rig.broker.pending_cancels.clear  # done, but nobody says so
+    rig.desk.flatten(CLOSE)
+    assert rig.desk.trades == {} and (rig.clock.now() - start).total_seconds() <= 10
+
+
+def test_the_exit_tries_until_five_seconds_before_the_close(rig: LiveRig) -> None:
+    rig.open(LONG_PICK)
+    _to_exit(rig)
+    rig.broker.refuse = lambda order: BrokerError("halted") if _market(order) and rig.clock.now() < CLOSE - timedelta(seconds=12) else None
+    rig.desk.flatten(CLOSE)
+    assert rig.desk.trades == {} and rig.clock.now() <= CLOSE - timedelta(seconds=5)
+
+
+def test_an_order_that_ended_with_an_event_is_not_asked_about(rig: LiveRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    trade = rig.open(LONG_PICK)
+    stop = rig.stops()[0]
+    rig.broker.fill(stop, D(100), D(1))
+    rig.broker.cancel_order(stop)
+    monkeypatch.setattr(rig.broker, "pull_order", lambda identifier: pytest.fail("the event carries every share filled"))
+    rig.deliver()
+    assert trade.exited == 1 and trade.stop_order_id is None
+
+
+@pytest.mark.parametrize(("pick", "now"), [(LONG_PICK, "short"), (SHORT_PICK, "long")])
+def test_too_many_closed_shares_are_reported_as_what_they_are(rig: LiveRig, caplog: pytest.LogCaptureFixture, pick: Pick, now: str) -> None:
+    trade = rig.open(pick)
+    trade.exits["twice"] = (D(5), D(500))
+    trade.stop_order_id = None
+    rig.desk._report_unfinished()
+    message = caplog.records[-1].getMessage()
+    assert f"now {now} 1 shares of {pick.symbol}" in message and "by hand" in message and "next open" not in message
+    rig.desk._settle(trade)
+    assert message.split("]")[-1] in caplog.records[-2].getMessage() + caplog.records[-1].getMessage()
+
+
+def test_an_end_read_once_is_not_doubted_by_an_older_second_answer(rig: LiveRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The close traded 3 shares and ended, without an event. Left open in the tracker, it would forbid the close of the last share for good.
+    rig.broker.fills_markets = False
+    trade = rig.open(LONG_PICK)
+    trade.exit_reason = "close"
+    rig.broker.cancel_order(rig.stops()[0])
+    rig.deliver()
+    rig.desk.reconcile()
+    close = rig.markets()[0]
+    rig.broker.partial_at_venue(close, D(3), D(100), OrderStatus.EXPIRED)
+    fresh, older = rig.broker.remote_orders[close.identifier], dataclasses.replace(close, filled_quantity=D(0), status=OrderStatus.NEW)
+    answers = iter([fresh])
+    monkeypatch.setattr(rig.broker, "pull_order", lambda identifier: next(answers, older))
+    rig.desk.reconcile()
+    assert [order.quantity for order in rig.markets()] == [D(4), D(1)]

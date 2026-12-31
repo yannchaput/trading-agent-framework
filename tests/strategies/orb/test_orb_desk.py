@@ -131,7 +131,7 @@ class LiveBroker(FakeBroker):
     def cancel_order(self, order: Order) -> None:
         super().cancel_order(order)
         if self.confirms_cancels:
-            self.tracker.process_trade_event(order, OrderEvent.CANCELED)
+            self._tell_canceled(order)
         elif order.identifier not in self.remote_orders:  # cancelling it again changes nothing
             self.pending_cancels.append(order)
             self.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.CANCELED)
@@ -146,7 +146,13 @@ class LiveBroker(FakeBroker):
 
     def confirm_cancel(self, order: Order) -> None:
         self.pending_cancels.remove(order)
-        self.tracker.process_trade_event(order, OrderEvent.CANCELED)
+        self._tell_canceled(order)
+
+    def _tell_canceled(self, order: Order) -> None:
+        """The event of a cancel; like Alpaca's it carries every share filled so far."""
+        remote = self.remote_orders.get(order.identifier, order)
+        order.avg_fill_price = remote.avg_fill_price
+        self.tracker.process_trade_event(order, OrderEvent.CANCELED, total_filled=remote.filled_quantity)
 
     def partial_at_venue(self, order: Order, quantity: D, price: D, status: OrderStatus = OrderStatus.PARTIAL_FILL) -> None:
         """Fill a part at the venue only: no event reaches the tracker."""
@@ -415,27 +421,29 @@ def test_stop_partly_filled_during_its_cancel_closes_the_rest(tmp_path: Path) ->
 
 def test_unconfirmed_cancel_is_retried_until_the_deadline_without_a_second_close(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     rig = _at_exit(tmp_path)
+    tries: list[Order] = []
+    rig.broker.refuse = lambda order: tries.append(order)  # the venue itself refuses while the stop is not confirmed
     rig.desk.flatten(CLOSE)
-    assert len(rig.broker.canceled) > 1
+    assert len(tries) > 5 and rig.broker.canceled == rig.stops()
     assert rig.markets() == []
     assert et(2026, 9, 1, 15, 59, 40) <= rig.clock.now() <= CLOSE
     assert "AAA" in rig.desk.trades and any("AAA" in error for error in _errors(caplog))
 
 
-def test_the_broker_is_asked_about_a_cancelled_order_only_after_20_seconds(tmp_path: Path) -> None:
-    # Alpaca shows `pending_cancel`, which reads as cancelled: asked too early, a live stop would look gone.
+def test_the_exit_takes_a_cancelled_order_at_its_word_and_reads_it_once(tmp_path: Path) -> None:
+    # Alpaca shows `pending_cancel`, which reads as cancelled: should the stop still live, the close is refused.
+    # Before the exit the desk waits 20 seconds instead: see `test_an_order_cancelled_a_second_time_gets_20_new_seconds`.
     rig = _at_exit(tmp_path)
-    start = rig.clock.now()
-    asked: list[float] = []
+    asked: list[Order] = []
     stop = rig.stops()[0]
 
-    def refresh(order: Order) -> None:
-        asked.append((rig.clock.now() - start).total_seconds())
+    def refresh(order: Order, answer: Order | None = None) -> None:
+        asked.append(order)
         rig.broker.confirm_cancel(order)
 
-    rig.broker.refresh_order = refresh  # the only read of the venue's status
+    rig.broker.refresh_order = refresh
     rig.desk.flatten(CLOSE)
-    assert stop.is_canceled() and len(asked) == 1 and asked[0] >= 20
+    assert stop.is_canceled() and asked == [stop]
     assert len(rig.markets()) == 1 and rig.broker.positions == [] and rig.desk.trades == {}
 
 
@@ -568,7 +576,7 @@ def test_cancelled_entry_with_a_lost_partial_fill_is_still_protected(tmp_path: P
     rig.broker.lose_fill(entry, D(101))
     remote = rig.broker.remote_orders[entry.identifier]
     remote.status = OrderStatus.CANCELED
-    rig.broker.tracker.process_trade_event(entry, OrderEvent.CANCELED)
+    rig.broker.tracker.process_trade_event(entry, OrderEvent.CANCELED, total_filled=D(4))
     rig.deliver()
     assert [stop.quantity for stop in rig.stops()] == [D(4)]
 
@@ -661,7 +669,7 @@ def test_stop_cancelled_after_a_lost_partial_fill_is_replaced_for_the_rest(tmp_p
     trade = rig.open(LONG_PICK)
     stop = rig.stops()[0]
     rig.broker.partial_at_venue(stop, D(1), D("100.5"), OrderStatus.CANCELED)
-    rig.broker.tracker.process_trade_event(stop, OrderEvent.CANCELED)
+    rig.broker.tracker.process_trade_event(stop, OrderEvent.CANCELED, total_filled=D(1))
     rig.deliver()
     rig.desk.reconcile()
     assert [order.quantity for order in rig.stops()] == [D(4), D(3)] and (trade.held, trade.exited) == (D(3), D(1))
@@ -779,7 +787,7 @@ def test_the_tracker_learns_of_a_lost_fill_at_the_next_check_when_the_broker_fai
     entry = rig.broker.submitted[0]
     rig.broker.lose_fill(entry, D(101))
 
-    def fail(order: Order) -> None:
+    def fail(order: Order, answer: Order | None = None) -> None:
         raise BrokerError("unavailable")
 
     with monkeypatch.context() as patch:

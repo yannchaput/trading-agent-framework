@@ -93,16 +93,20 @@ class Broker(ABC):
         """Look an order up in the tracker by identifier; `None` when it is not tracked."""
         return self.tracker.get_tracked_order(identifier)
 
-    def refresh_order(self, order: Order) -> None:
+    def refresh_order(self, order: Order, answer: Order | None = None) -> None:
         """Take the venue's own status of a tracked order whose stream event may have been lost.
 
         A final status (filled, canceled, expired, error) is copied onto `order`, which is then untracked so later
         lookups ask the venue again. An order the venue does not know, or still reports as working, is left alone.
 
+        Args:
+            order: The tracked order.
+            answer: The venue's order when the caller has just read it; asked for when None. A second answer can be older.
+
         Raises:
             BrokerError: the lookup failed; `order` is unchanged and may still be live.
         """
-        real = self.pull_order(order.identifier)
+        real = answer or self.pull_order(order.identifier)
         if real is None or real is order or real.status not in _SETTLED:
             return
         logger.warning("%s %s is %s at the broker: no event was received", order.side, order.asset.symbol, real.status)
@@ -110,31 +114,33 @@ class Broker(ABC):
             order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
             self.tracker.untrack(order)
 
-    def find_lost_order(self, order: Order) -> Order | None:
-        """Look for an order whose submit failed: the venue may have accepted it although its answer was lost.
+    def find_lost_orders(self, orders: Sequence[Order]) -> list[Order]:
+        """Look for orders whose submit failed: the venue may have accepted them although its answer was lost.
 
-        Found by its client order id, `order` takes the venue's identifier, status and fills, and is tracked again
-        while it can still fill.
+        One request for all of them, none when no order was sent. Found by its client order id, an order takes the
+        venue's identifier, status and fills, and is tracked again while it can still fill.
 
         Args:
-            order: The order `submit_order` raised for.
+            orders: The orders `submit_order` raised for.
 
         Returns:
-            `order`, or None when the venue does not know it (it may still be on its way just after the failure).
+            Those the venue knows; another may still be on its way just after the failure.
 
         Raises:
-            BrokerError: the lookup failed; the outcome is still unknown.
+            BrokerError: the lookup failed; the outcomes are still unknown.
         """
-        if order.client_order_id is None:  # refused before it was sent
-            return None
-        real = next((o for o in self.pull_orders(limit=_LOST_ORDER_LIMIT) if o.client_order_id == order.client_order_id), None)
-        if real is None:
-            return None
-        order.set_identifier(real.identifier)
-        order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
-        if real.status not in _SETTLED and self.get_tracked_order(order.identifier) is None:
-            self.tracker.track_unprocessed(order)
-        return order
+        sent = {order.client_order_id: order for order in orders if order.client_order_id is not None}  # None: refused before it was sent
+        found = []
+        for real in self.pull_orders(limit=_LOST_ORDER_LIMIT) if sent else []:
+            order = sent.get(real.client_order_id or "")
+            if order is None:
+                continue
+            order.set_identifier(real.identifier)
+            order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+            if real.status not in _SETTLED and self.get_tracked_order(order.identifier) is None:
+                self.tracker.track_unprocessed(order)
+            found.append(order)
+        return found
 
     def news_provider(self) -> NewsProvider | None:
         """This broker's news source, or `None` when it has none (`news_tools` then reports an error)."""

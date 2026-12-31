@@ -679,12 +679,17 @@ class JanusBroker(Broker):
         Also for an order whose row is closed: one that only read as cancelled may have filled more, or work again.
         """
         answer = self.real.pull_order(identifier)
-        if answer is not None and self._is_news(answer):
+        if answer is not None:
+            self._learn(answer)
+        return answer
+
+    def _learn(self, answer: Order) -> None:
+        """Book an answer of the real broker, when it changes its row."""
+        if self._is_news(answer):
             with self.ledger.write_lock():
-                row = self.ledger.order(self.strategy_name, identifier)  # again: another process may have booked it since
+                row = self.ledger.order(self.strategy_name, answer.identifier)  # again: another process may have booked it since
                 if row is not None:
                     self._book_locked(row, answer)
-        return answer
 
     def _is_news(self, answer: Order) -> bool:
         """Whether an answer changes its row: every process waits on the write lock, so it is not taken for nothing."""
@@ -693,13 +698,14 @@ class JanusBroker(Broker):
             return False
         return self._known(row, answer) != (row.status, row.filled_quantity, row.avg_fill_price)
 
-    def find_lost_order(self, order: Order) -> Order | None:
-        """The real broker looks for it; once found, it is booked to this slice, as `submit_order` could not."""
-        found = self.real.find_lost_order(order)
-        if found is not None:
+    def find_lost_orders(self, orders: Sequence[Order]) -> list[Order]:
+        """The real broker looks for them; those found are booked to this slice, as `submit_order` could not."""
+        found = self.real.find_lost_orders(orders)
+        if found:
             with self.ledger.write_lock():
-                if self.ledger.order(self.strategy_name, found.identifier) is None:
-                    self.ledger.record_order(self.strategy_name, found, self.clock.now())
+                for order in found:
+                    if self.ledger.order(self.strategy_name, order.identifier) is None:
+                        self.ledger.record_order(self.strategy_name, order, self.clock.now())
         return found
 
     def pull_orders(self, limit: int = 100) -> list[Order]:
@@ -710,9 +716,11 @@ class JanusBroker(Broker):
         """The real broker adopts this strategy's open orders into the shared tracker."""
         return self.real.sync_open_orders()
 
-    def refresh_order(self, order: Order) -> None:
-        """The real broker re-reads a tracked order's status."""
-        self.real.refresh_order(order)
+    def refresh_order(self, order: Order, answer: Order | None = None) -> None:
+        """The real broker re-reads a tracked order's status; the end in `answer` closes the row, which an older answer would leave open."""
+        self.real.refresh_order(order, answer)
+        if answer is not None:
+            self._learn(answer)
 
     def settle_unknown_orders(self) -> None:
         """The real broker settles its uncertain submits."""

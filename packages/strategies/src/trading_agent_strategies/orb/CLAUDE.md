@@ -20,9 +20,12 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **`split_today` reads today's daily bar, so only its ratio may leave it**, and only once the market is open: a split is public by then, the rest of the bar is not.
 - **A past opening volume counts only on a day the company has a daily bar**: before that, the ticker was another company's.
 - **Flat bars** (`add_flat_bars`) at 09:35 and in the last two minutes: the backtest broker fills nothing without a bar, and a stock without a late trade must still be closed that day, at its last price.
-- **What an order did is asked at the broker (`pull_order`), never deduced from messages alone**: Alpaca does not send a lost one again. An answer can also be older than the last message, so the larger fill of the two counts, with its own price. Janus corrects the slice by the same rule.
+- **What an order did is asked at the broker (`pull_order`), never deduced from messages alone**: Alpaca does not send a lost one again. An answer can also be older than the last message, so the larger fill of the two counts, with its own price. Janus corrects the slice by the same rule. Only the message of an order's end needs no request: it carries every share filled.
 - **A submit that failed may have been accepted, even when the broker's answer is a refusal** (the SDK sends again after a lost answer, and the second try is refused): the order is looked for by its client order id, not by comparing positions with the picks, so shares of the same stock that belong to someone else are never taken over. Nothing else is sent for the stock while the broker cannot answer.
 - **The exit finishes even when the run is asked to stop**; only a second Ctrl-C leaves positions open.
+- **The exit sends a close as soon as the cancel reads as done**, without the 20 seconds of the rest of the day: Alpaca refuses it while the stop still works, and time is what is missing.
+- **The exit's requests are counted** (a test holds the limit): Alpaca allows 200 a minute for the whole account, all strategies together. So the order list and the positions are read once a pass, and a refused close skips passes, except in the last seconds.
+- **Shares closed twice are reported, never closed by the desk**: without Janus they cannot be told from somebody else's position in the same stock.
 - **One strategy per stock under Janus**: while ORB is in a stock, no other slice may open it, and ORB skips a stock another slice holds.
 
 ## Known optimism of the backtest

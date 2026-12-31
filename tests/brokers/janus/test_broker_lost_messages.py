@@ -320,9 +320,9 @@ def _unanswered(broker: JanusBroker, venue: CountingBroker, monkeypatch: pytest.
 @pytest.mark.parametrize(("status", "filled"), [(OrderStatus.NEW, 0), (PART, 2), (FILL, 6)])
 def test_a_lost_order_is_booked_once_found(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, monkeypatch: pytest.MonkeyPatch, status: OrderStatus, filled: int) -> None:
     order = _unanswered(broker, venue, monkeypatch)
-    assert broker.find_lost_order(order) is None and ledger.strategies() == []
+    assert broker.find_lost_orders([order]) == [] and ledger.strategies() == []
     venue.answers(order, filled, status)
     for _ in range(2):
-        assert broker.find_lost_order(order) is order
+        assert broker.find_lost_orders([order])[0] is order
     assert _held(broker) == filled and order.status is status
     assert len(ledger.open_orders("one")) == (status is not FILL)
