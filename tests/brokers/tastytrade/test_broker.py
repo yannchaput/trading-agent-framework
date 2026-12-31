@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
@@ -24,7 +26,7 @@ from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPErro
 from trading_agent_framework.config.env import AlpacaCredentials, TastytradeSettings
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, OrderType, PositionSide
+from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import BrokerError, BrokerUncertainError, ConfigurationError, OrderValidationError
 
@@ -1530,3 +1532,177 @@ def test_the_sandbox_refusing_a_fractional_order_fails_it_with_the_reason_and_is
     assert broker.tracker.get_tracked_order(order.identifier) is None
     assert broker._events.tt_id_of(order) is None  # the 422's data.id is not mistaken for a placed order
     assert len([r for r in requests if r.method == "POST"]) == 1
+
+
+# --- short selling ----------------------------------------------------------------------------------------
+
+BALANCES, TRADING_STATUS, DRY_RUN = f"/accounts/{ACCOUNT}/balances", f"/accounts/{ACCOUNT}/trading-status", f"{ORDERS}/dry-run"
+EASY = {"symbol": "AAPL", "lendability": "Easy To Borrow", "active": True, "is-closing-only": False}
+MARGIN = {"items": [{"account": {"account-number": ACCOUNT, "margin-or-cash": "Margin", "is-closed": False}, "authority-level": "owner"}]}
+
+
+@pytest.fixture
+def short_broker(broker: TastytradeBroker, session: FakeTastytradeSession) -> TastytradeBroker:
+    """A broker that may short, on an account where nothing prevents it."""
+    broker.allow_short = True
+    data = FakeStockHistoricalDataClient()
+    data.trades = {"SPY": make_alpaca_trade("SPY", 600.5)}
+    broker._market_data = AlpacaMarketData(data, FakeTradingClient())
+    session.responses[("GET", TRADING_STATUS)] = {"is-closed": False, "is-frozen": False, "is-closing-only": False, "is-risk-reducing-only": False}
+    session.responses[("GET", BALANCES)] = {"cash-balance": "2000", "net-liquidating-value": "2000", "equity-buying-power": "4000"}
+    session.responses[("POST", DRY_RUN)] = {"order": {"status": "Received"}, "warnings": []}
+    return broker
+
+
+def test_from_settings_with_shorts_takes_a_live_margin_account(session: FakeTastytradeSession) -> None:
+    session.responses[("GET", "/customers/me/accounts")] = MARGIN
+    live = replace(SETTINGS, is_paper=False)
+
+    broker = TastytradeBroker.from_settings("s", live, data=AlpacaCredentials(api_key="k", api_secret="s"), session=session, market_data=_market_data(), allow_short=True)
+
+    assert broker.allow_short
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, True),
+        ({"lendability": "Locate Required"}, False),
+        ({"lendability": "Preborrow"}, False),
+        ({"lendability": None}, False),
+        ({"active": False}, False),
+        ({"active": None}, False),
+        ({"is-closing-only": True}, False),
+        ({"is-closing-only": None}, True),
+    ],
+)
+def test_only_an_active_easy_to_borrow_stock_is_shortable(short_broker: TastytradeBroker, session: FakeTastytradeSession, change: dict[str, Any], expected: bool) -> None:
+    instrument = {**EASY, **change}
+    session.responses[("GET", "/instruments/equities/AAPL")] = {key: value for key, value in instrument.items() if value is not None}  # None: field missing
+
+    assert short_broker.is_shortable("AAPL") is expected
+
+
+def test_is_shortable_asks_every_time_with_an_encoded_symbol(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", "/instruments/equities/BRK%2FB")] = EASY
+    assert short_broker.is_shortable("BRK.B")
+
+    session.responses[("GET", "/instruments/equities/BRK%2FB")] = {**EASY, "lendability": "Locate Required"}
+    assert not short_broker.is_shortable("BRK.B")
+
+
+def test_is_shortable_makes_no_request_with_shorts_off(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", "/instruments/equities/AAPL")] = EASY
+
+    assert not broker.is_shortable("AAPL")
+    assert session.calls == []
+
+
+def test_an_unknown_stock_is_not_shortable_but_a_failed_lookup_raises(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    assert not short_broker.is_shortable("ZZZZ")  # a 404
+
+    session.responses[("GET", "/instruments/equities/AAPL")] = TastytradeHTTPError(503, "503 unavailable")
+    with pytest.raises(BrokerError, match="503"):
+        short_broker.is_shortable("AAPL")
+
+
+def test_shorting_problem_with_shorts_off_names_the_setting_without_a_request(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    assert "BROKER_ALLOW_SHORT" in (broker.shorting_problem() or "")
+    assert session.calls == []
+
+
+def test_an_account_that_may_short_has_no_problem_and_only_a_dry_run_is_posted(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    assert short_broker.shorting_problem() is None
+
+    [(path, body)] = [(call[1], call[2]) for call in session.calls if call[0] != "GET"]
+    assert path == DRY_RUN
+    assert body == {
+        "time-in-force": "Day",
+        "source": "trading-agent-framework",
+        "order-type": "Stop",
+        "stop-trigger": "300.25",
+        "legs": [{"instrument-type": "Equity", "symbol": "SPY", "action": "Sell to Open", "quantity": "1"}],
+    }
+    assert short_broker.tracker.get_active_orders() == []
+
+
+@pytest.mark.parametrize("flag", ["is-closed", "is-frozen", "is-closing-only", "is-risk-reducing-only"])
+def test_a_restricted_account_cannot_short(short_broker: TastytradeBroker, session: FakeTastytradeSession, flag: str) -> None:
+    session.responses[("GET", TRADING_STATUS)][flag] = True
+
+    assert flag in (short_broker.shorting_problem() or "")
+    assert session.posted(DRY_RUN) == []
+
+
+def test_an_account_below_2000_dollars_cannot_short(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", BALANCES)]["net-liquidating-value"] = "1999.99"
+
+    problem = short_broker.shorting_problem() or ""
+
+    assert "$1999.99" in problem
+    assert "$2,000" in problem
+    assert session.posted(DRY_RUN) == []
+
+
+def test_a_refused_dry_run_gives_tastytrades_own_reason(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("POST", DRY_RUN)] = TastytradeHTTPError(422, "422 short_sell_not_allowed: Your account is not approved for selling stock short.")
+
+    assert "Your account is not approved for selling stock short." in (short_broker.shorting_problem() or "")
+
+
+def test_the_warnings_of_a_passed_dry_run_are_logged(short_broker: TastytradeBroker, session: FakeTastytradeSession, caplog: pytest.LogCaptureFixture) -> None:
+    session.responses[("POST", DRY_RUN)] = {"warnings": [{"code": "tif.next_valid_session", "message": "Your order will begin working during next valid session."}]}
+
+    with caplog.at_level(logging.WARNING):
+        assert short_broker.shorting_problem() is None
+
+    assert "next valid session" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("route", "failure"),
+    [
+        (("GET", TRADING_STATUS), TastytradeHTTPError(503, "down")),
+        (("GET", BALANCES), BrokerError("read timeout")),
+        (("POST", DRY_RUN), BrokerUncertainError("read timeout")),
+        (("POST", DRY_RUN), TastytradeHTTPError(503, "token request failed")),
+    ],
+)
+def test_a_failed_check_is_an_error_not_an_uncertain_order(short_broker: TastytradeBroker, session: FakeTastytradeSession, route: tuple[str, str], failure: Exception) -> None:
+    session.responses[route] = failure
+
+    with pytest.raises(BrokerError) as raised:
+        short_broker.shorting_problem()
+
+    assert not isinstance(raised.value, BrokerUncertainError)
+
+
+def test_shorting_problem_without_a_spy_price_is_a_failed_read(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    short_broker._market_data = AlpacaMarketData(FakeStockHistoricalDataClient(), FakeTradingClient())
+
+    with pytest.raises(BrokerError, match="SPY"):
+        short_broker.shorting_problem()
+
+    assert session.posted(DRY_RUN) == []
+
+
+def test_with_shorts_on_close_position_buys_a_short_back(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", f"/accounts/{ACCOUNT}/positions")] = {"items": [make_tt_position(direction="Short", quantity="5")]}
+
+    order = short_broker.close_position(AAPL)
+
+    assert order is not None
+    assert (order.side, order.intent) == (OrderSide.BUY, OrderIntent.CLOSE)
+    [body] = session.posted(ORDERS)
+    assert (body["order-type"], body["legs"][0]["action"], body["legs"][0]["quantity"]) == ("Market", "Buy to Close", "5")
+    assert body["advanced-instructions"] == {"strict-position-effect-validation": True}
+
+
+def test_with_shorts_on_close_all_positions_closes_both_sides(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", f"{ORDERS}/live")] = {"items": []}
+    session.responses[("GET", f"/accounts/{ACCOUNT}/positions")] = {"items": [make_tt_position(symbol="MSFT", direction="Short", quantity="5"), make_tt_position(quantity="3")]}
+
+    closed = short_broker.close_all_positions()
+
+    assert [(o.asset, o.side, o.intent) for o in closed] == [(MSFT, OrderSide.BUY, OrderIntent.CLOSE), (AAPL, OrderSide.SELL, OrderIntent.CLOSE)]
+    assert [body["legs"][0]["action"] for body in session.posted(ORDERS)] == ["Buy to Close", "Sell to Close"]

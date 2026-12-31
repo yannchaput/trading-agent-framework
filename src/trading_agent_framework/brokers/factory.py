@@ -8,6 +8,7 @@ this module stays as light as `brokers/__init__.py`.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from functools import partial
 
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, IbkrSettings, TastytradeSettings
@@ -42,12 +43,14 @@ def _build_ibkr(strategy_name: str, settings: BrokerSettings, env: Mapping[str, 
 def _build_tastytrade(strategy_name: str, settings: BrokerSettings, env: Mapping[str, str] | None) -> Broker:
     from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 
-    return TastytradeBroker.from_settings(
+    build = partial(
+        TastytradeBroker.from_settings,
         strategy_name,
         TastytradeSettings.from_env(settings.is_paper, env),
         data=AlpacaCredentials.for_data(env),
         news=lambda: AlpacaCredentials.for_news(env),
     )
+    return build(allow_short=True) if settings.allow_short else build()
 
 
 BUILDERS: dict[BrokerKind, BrokerBuilder] = {
@@ -63,11 +66,11 @@ def build_broker(strategy_name: str, *, env: Mapping[str, str] | None = None) ->
     Raises:
         ConfigurationError: The settings name the Tastytrade sandbox, which clears trades and positions every 24 hours
             (the manual smoke scripts build their sandbox client themselves), a broker without a builder, or short
-            selling asked of a broker other than Alpaca.
+            selling asked of IBKR.
     """
     settings = BrokerSettings.from_env(env)
-    if settings.allow_short and settings.kind is not BrokerKind.ALPACA:
-        raise ConfigurationError(f"BROKER_ALLOW_SHORT=true is supported with BROKER=alpaca only, not {settings.kind.value}")
+    if settings.allow_short and settings.kind is BrokerKind.IBKR:
+        raise ConfigurationError(f"BROKER_ALLOW_SHORT=true is supported with BROKER=alpaca or tastytrade only, not {settings.kind.value}")
     if settings.kind is BrokerKind.TASTYTRADE and settings.is_paper:
         raise ConfigurationError(
             "BROKER=tastytrade with BROKER_API_IS_PAPER=true is the Tastytrade sandbox, which clears trades and positions "

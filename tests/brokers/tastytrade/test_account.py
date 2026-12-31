@@ -104,3 +104,13 @@ def test_an_unknown_account_type_only_warns_in_the_sandbox() -> None:
     [warning] = account.check_account([item], "5WT00001", is_paper=True)
 
     assert "margin-or-cash" in warning
+
+
+def test_a_margin_account_passes_live_with_shorts_on() -> None:
+    assert account.check_account([_item(kind="Margin")], "5WT00001", is_paper=False, allow_short=True) == []
+
+
+@pytest.mark.parametrize("kind", ["Cash", "", "Portfolio"])
+def test_shorts_need_a_margin_account_live(kind: str) -> None:
+    with pytest.raises(ConfigurationError, match="BROKER_ALLOW_SHORT"):
+        account.check_account([_item(kind=kind)], "5WT00001", is_paper=False, allow_short=True)

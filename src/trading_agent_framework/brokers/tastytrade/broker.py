@@ -29,7 +29,7 @@ from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderEvent, OrderSide, OrderStatus, OrderType, PositionSide
+from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -47,6 +47,9 @@ _MODIFIABLE = frozenset({OrderType.LIMIT, OrderType.STOP, OrderType.STOP_LIMIT})
 _ARRIVING_ATTEMPTS = 8
 _ARRIVING_WAIT = 0.25  # seconds
 
+
+_MIN_SHORT_EQUITY = Decimal(2000)  # dollars: the least a margin account needs to sell short
+_BLOCKING_STATUSES = ("is-closed", "is-frozen", "is-closing-only", "is-risk-reducing-only")  # `trading-status` flags
 
 _CONFIRMED_MISSES = 2  # counted conclusive lookups that must miss an unknown write before it is ruled out
 # A miss counts only this long after the write was recorded and after the previous counted miss: Tastytrade's
@@ -135,6 +138,7 @@ class TastytradeBroker(Broker):
         news: Callable[[], AlpacaCredentials] | None = None,
         session: TastytradeSession | None = None,
         market_data: AlpacaMarketData | None = None,
+        allow_short: bool = False,
     ) -> TastytradeBroker:
         """Open the session and check the account; any failure closes the session before raising."""
         market_data = market_data if market_data is not None else AlpacaMarketData.from_credentials(data)
@@ -149,6 +153,7 @@ class TastytradeBroker(Broker):
                 is_paper=settings.is_paper,
                 news_provider_factory=lazy_news_provider(news) if news is not None else None,
             )
+            broker.allow_short = allow_short
             broker.configure_account()
         except BaseException:
             session.close()
@@ -169,7 +174,7 @@ class TastytradeBroker(Broker):
     def configure_account(self) -> None:
         """Tastytrade cannot switch margin off via the API: check the account instead."""
         items = self._session.get("/customers/me/accounts").get("items") or []
-        for warning in account.check_account(items, self._account_number, is_paper=self.is_paper):
+        for warning in account.check_account(items, self._account_number, is_paper=self.is_paper, allow_short=self.allow_short):
             logger.warning(warning)
         logger.info("Tastytrade account %s checked (sandbox=%s)", self._account_number, self.is_paper)
 
@@ -177,15 +182,73 @@ class TastytradeBroker(Broker):
         """Fetch the account balances."""
         return account.parse_balances(self._session.get(self._path("/balances")))
 
+    # --- short selling ---------------------------------------------------------------
+
+    def is_shortable(self, symbol: str) -> bool:
+        """Whether `symbol` may be sold short now: shorting is on and Tastytrade lists it as easy to borrow.
+
+        Raises:
+            BrokerError: the lookup failed, other than on an unknown symbol.
+        """
+        if not self.allow_short:
+            return False
+        try:
+            data = self._session.get(self._equity_path(symbol))
+        except TastytradeHTTPError as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return data.get("lendability") == "Easy To Borrow" and data.get("active") is True and data.get("is-closing-only") is not True
+
+    def shorting_problem(self) -> str | None:
+        """Why this account cannot short, as a sentence; None when it can. No real order is sent.
+
+        Raises:
+            BrokerError: a check could not be made.
+        """
+        if not self.allow_short:
+            return super().shorting_problem()
+        status = self._session.get(self._path("/trading-status"))
+        for flag in _BLOCKING_STATUSES:
+            if status.get(flag):
+                return f"Tastytrade restricts this account ({flag}): it cannot sell short."
+        equity = self.get_account().portfolio_value
+        if equity < _MIN_SHORT_EQUITY:
+            return f"The Tastytrade account has ${equity} of equity: short selling needs at least $2,000."
+        return self._dry_run_problem()
+
+    def _dry_run_problem(self) -> str | None:
+        """Tastytrade's reason to refuse a short of one SPY share, asked with a dry run; None when it accepts."""
+        spy = Asset("SPY")
+        price = self.get_last_price(spy)
+        if price is None:
+            raise BrokerError("cannot check short selling at Tastytrade: SPY has no last price")
+        order = Order(self.strategy_name, spy, OrderSide.SELL, OrderType.STOP, quantity=Decimal(1), stop_price=price / 2, intent=OrderIntent.OPEN)
+        try:
+            answer = self._session.post(self._path("/orders/dry-run"), json=orders.build_order_json(order))
+        except BrokerUncertainError as exc:  # a dry run places nothing, so its outcome is never uncertain
+            raise BrokerError(f"the dry run of a short sale failed: {exc}") from exc
+        except TastytradeHTTPError as exc:
+            if exc.status_code >= 500:  # the token request failed
+                raise
+            return f"Tastytrade refuses short sales on this account: {exc}"
+        for warning in answer.get("warnings") or []:
+            logger.warning("Tastytrade dry run of a short sale: %s", warning)
+        return None
+
     # --- orders ----------------------------------------------------------------------
+
+    @staticmethod
+    def _equity_path(symbol: str) -> str:
+        """The REST path of a US stock."""
+        return f"/instruments/equities/{quote(orders.to_tastytrade_symbol(symbol), safe='')}"
 
     def _fractional_eligible(self, asset: Asset) -> bool:
         """Whether `asset` can be traded in fractional shares (cached per symbol)."""
         symbol = asset.symbol
         if symbol not in self._eligible:
-            path = f"/instruments/equities/{quote(orders.to_tastytrade_symbol(symbol), safe='')}"
             try:
-                data = self._session.get(path)
+                data = self._session.get(self._equity_path(symbol))
             except TastytradeHTTPError as exc:
                 if exc.status_code == 404:
                     raise OrderValidationError(f"Tastytrade does not know the US stock {symbol}") from exc
@@ -498,16 +561,17 @@ class TastytradeBroker(Broker):
         return self._close(position, fraction) if position is not None else None
 
     def _close(self, position: Position, fraction: Decimal) -> Order | None:
-        """Sell `fraction` of a long `position`; shorts are refused because the account is a cash account."""
+        """Close `fraction` of `position`; a short is refused with shorts off, because the account is then a cash account."""
         asset = position.asset
-        if position.side is PositionSide.SHORT:
+        if position.side is PositionSide.SHORT and not self.allow_short:
             raise BrokerError(f"cannot close the short position in {asset.symbol}: shorts cannot exist on a cash account, check the account")
         quantity = position.quantity * fraction
         if not self._fractional_eligible(asset) and quantity.to_integral_value(rounding=ROUND_FLOOR) < 1:
             logger.warning("close_position(%s, %s): below one whole share, nothing sent", asset.symbol, fraction)
             return None
         side = OrderSide.SELL if position.side is PositionSide.LONG else OrderSide.BUY
-        return self.submit_order(Order(self.strategy_name, asset, side, OrderType.MARKET, quantity=quantity))
+        intent = OrderIntent.CLOSE if self.allow_short else None
+        return self.submit_order(Order(self.strategy_name, asset, side, OrderType.MARKET, quantity=quantity, intent=intent))
 
     def close_all_positions(self, cancel_orders: bool = True) -> list[Order]:
         """Cancel open orders (by default), then close every position; return the closing orders."""

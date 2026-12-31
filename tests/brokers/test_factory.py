@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from tests.fakes import FakeBroker, FakeClock, et
+from tests.fakes import FakeBroker, FakeClock, FakeTastytradeSession, et
 
 from trading_agent_framework.brokers import factory
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings
@@ -119,7 +119,7 @@ def test_the_tastytrade_builder_passes_settings_and_alpaca_data_credentials(monk
     assert captured["data"].api_key == "dk"
 
 
-@pytest.mark.parametrize("kind", ["ibkr", "tastytrade"])
+@pytest.mark.parametrize("kind", ["ibkr"])
 def test_build_broker_refuses_shorting_outside_alpaca(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     monkeypatch.setitem(factory.BUILDERS, BrokerKind(kind), lambda *a: pytest.fail("a broker was built"))
     env = {"BROKER": kind, "BROKER_API_IS_PAPER": "false", "BROKER_ALLOW_SHORT": "true"}
@@ -152,3 +152,33 @@ def test_the_alpaca_builder_passes_allow_short(monkeypatch: pytest.MonkeyPatch) 
     factory.build_broker("s", env=env)
 
     assert captured["allow_short"] is True
+
+
+TASTYTRADE_SHORT_ENV = {
+    "BROKER": "tastytrade",
+    "BROKER_API_IS_PAPER": "false",
+    "BROKER_ALLOW_SHORT": "true",
+    "TASTYTRADE_CLIENT_SECRET": "secret",
+    "TASTYTRADE_REFRESH_TOKEN": "refresh",
+    "TASTYTRADE_ACCOUNT_NUMBER": "5WT00001",
+    "ALPACA_DATA_API_KEY": "dk",
+    "ALPACA_DATA_API_SECRET": "ds",
+}
+
+
+def test_build_broker_builds_a_tastytrade_broker_that_may_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    from trading_agent_framework.brokers.tastytrade import broker as tastytrade
+
+    session = FakeTastytradeSession()
+    session.responses[("GET", "/customers/me/accounts")] = {"items": [{"account": {"account-number": "5WT00001", "margin-or-cash": "Margin", "is-closed": False}}]}
+    monkeypatch.setattr(tastytrade, "TastytradeSession", lambda settings: session)
+
+    broker = factory.build_broker("s", env=TASTYTRADE_SHORT_ENV)
+
+    assert isinstance(broker, tastytrade.TastytradeBroker)
+    assert broker.allow_short
+
+
+def test_build_broker_refuses_the_tastytrade_sandbox_with_shorts_too() -> None:
+    with pytest.raises(ConfigurationError, match="Tastytrade sandbox"):
+        factory.build_broker("s", env=TASTYTRADE_SHORT_ENV | {"BROKER_API_IS_PAPER": "true"})
