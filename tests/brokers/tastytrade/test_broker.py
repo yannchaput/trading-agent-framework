@@ -1963,3 +1963,15 @@ def test_a_filled_order_whose_fills_never_all_show_is_filled_after_a_while(broke
     broker.refresh_order(order, second)
     broker._events.apply(make_tt_order(status="Filled", external=order.client_order_id, fills=[make_tt_fill("f1", "4"), make_tt_fill("f2", "6")]))
     assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(10))
+
+
+def test_a_late_fill_of_a_replaced_order_counts_beside_the_whole_replacement(broker: TastytradeBroker, session: FakeTastytradeSession, caplog: pytest.LogCaptureFixture) -> None:
+    order = broker.submit_order(_limit())
+    session.responses[("PUT", f"{ORDERS}/1001")] = make_tt_order(order_id=1002, status="Live", external=order.client_order_id, **{"replaces-order-id": 1001})
+    broker.modify_order(order, limit_price=D(151))
+    broker._events.apply(make_tt_order(order_id=1002, status="Filled", external=order.client_order_id, fills=[make_tt_fill("f1", "10")]))
+
+    broker._events.apply(make_tt_order(order_id=1001, status="Cancelled", external=order.client_order_id, fills=[make_tt_fill("f2", "4")]))
+
+    assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(14))
+    assert "Fill f2 of 4 arrived after order" in caplog.text

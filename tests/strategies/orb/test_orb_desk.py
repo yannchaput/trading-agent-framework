@@ -120,6 +120,7 @@ class LiveBroker(FakeBroker):
                 order.set_error(error)  # as `AlpacaBroker` does
             raise error
         if any(pending.asset == order.asset for pending in self.pending_cancels):
+            order.set_error("an order is still open in this stock")
             raise BrokerError("an order is still open in this stock")
         super()._submit_order(order)
         if (error := self.lose_answer(order)) is not None:
@@ -1149,7 +1150,7 @@ def _random_day(folder: Path, seed: int, *, janus: bool, loses_answers: bool) ->
         # An entry without an answer has no trade yet, but the desk still looks for it.
         assert not venue.positions or rig.desk.trades or rig.desk._unanswered, f"seed {seed}: a position the desk forgot"
 
-    bare = 0
+    bare = idle_minutes = 0
     for _ in range(12):
         venue.live()
         rig.deliver()
@@ -1159,6 +1160,8 @@ def _random_day(folder: Path, seed: int, *, janus: bool, loses_answers: bool) ->
         check()
         # While a cancel is pending the venue refuses every close: the desk can only wait.
         idle = venue.positions and all(order.intent is OrderIntent.OPEN and order.identifier not in venue.cancel_ends for order in venue.working())
+        idle_minutes = idle_minutes + 1 if idle else 0
+        assert idle_minutes <= 6, f"seed {seed}: {idle_minutes} minutes without a stop or a close"
         if not idle:
             bare = 0
         elif not venue.position_read_failed:  # without the positions the desk can send nothing: such a minute does not count

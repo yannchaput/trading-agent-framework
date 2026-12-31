@@ -185,8 +185,8 @@ class TastytradeOrderEvents:
         counted = [f for f in every if f not in new]  # reflected in the order before this snapshot
         self._seen_fills.update((tt_id, f.fill_id) for f in new)
         for index, fill in enumerate(new):
-            if order.is_filled() and order.filled_quantity == order.quantity:
-                continue  # taken as filled whole before this fill showed
+            if order.is_filled() and order.filled_quantity == order.quantity and self._tracker.get_tracked_order(order.identifier) is None:
+                continue  # `refresh_order` took it as filled whole, and untracked it, before this fill showed
             if not order.is_active():
                 # The order already ended: a tracker fill event would move it out of its terminal bucket.
                 logger.warning("Fill %s of %s arrived after order %s ended (%s); counted without changing its status", fill.fill_id, fill.quantity, order.identifier, order.status)
