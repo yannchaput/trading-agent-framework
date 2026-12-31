@@ -154,7 +154,7 @@ def test_missing_bars_become_flat_bars_at_the_last_close_and_nothing_else_change
     minutes = _minutes({"09:31": 10.0, "09:33": 12.0, "14:10": 15.0})
     original = minutes.copy()
 
-    filled = add_flat_bars(minutes, _session())
+    filled = add_flat_bars(minutes, _session(), 1)
 
     assert _stamps(filled) == ["09:31", "09:33", "09:35", "14:10", "15:59", "16:00"]
     flat = filled.iloc[[2, 4, 5]]
@@ -170,17 +170,24 @@ def test_missing_bars_become_flat_bars_at_the_last_close_and_nothing_else_change
 def test_an_existing_bar_is_never_changed() -> None:
     minutes = _minutes({"09:35": 10.0, "15:59": 11.0, "16:00": 12.0})
 
-    pd.testing.assert_frame_equal(add_flat_bars(minutes, _session()), minutes)
+    pd.testing.assert_frame_equal(add_flat_bars(minutes, _session(), 1), minutes)
 
 
 def test_nothing_is_added_before_the_first_bar() -> None:
-    assert _stamps(add_flat_bars(_minutes({"09:36": 10.0}), _session())) == ["09:36", "15:59", "16:00"]
+    assert _stamps(add_flat_bars(_minutes({"09:36": 10.0}), _session(), 1)) == ["09:36", "15:59", "16:00"]
+
+
+def test_every_minute_from_the_exit_to_the_close_gets_a_bar() -> None:
+    filled = add_flat_bars(_minutes({"09:35": 10.0, "15:57": 11.0}), _session(), 5)
+
+    assert _stamps(filled) == ["09:35", "15:55", "15:56", "15:57", "15:58", "15:59", "16:00"]
+    assert filled["close"].tolist() == [10.0, 10.0, 10.0, 11.0, 11.0, 11.0, 11.0]
 
 
 def test_an_early_close_fills_1259_and_1300() -> None:
     session = _session(close_hour=13)
 
-    filled = add_flat_bars(_minutes({"09:35": 10.0}), session)
+    filled = add_flat_bars(_minutes({"09:35": 10.0}), session, 1)
 
     assert _stamps(filled) == ["09:35", "12:59", "13:00"]
     assert filled.index[-1] == session.close
@@ -189,6 +196,6 @@ def test_an_early_close_fills_1259_and_1300() -> None:
 
 def test_an_empty_frame_and_one_without_extra_columns_are_accepted() -> None:
     empty = _minutes({})
-    pd.testing.assert_frame_equal(add_flat_bars(empty, _session()), empty)
+    pd.testing.assert_frame_equal(add_flat_bars(empty, _session(), 1), empty)
     plain = _minutes({"09:31": 10.0}).drop(columns=["vwap", "trade_count"])
-    assert add_flat_bars(plain, _session()).columns.tolist() == plain.columns.tolist()
+    assert add_flat_bars(plain, _session(), 1).columns.tolist() == plain.columns.tolist()

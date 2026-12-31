@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from functools import partial
 from pathlib import Path
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
@@ -35,7 +36,7 @@ class OrbData:
     opening: DayPagedData
 
 
-def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: AlpacaStockDataClient, cache_dir: Path) -> OrbData:
+def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: AlpacaStockDataClient, cache_dir: Path, exit_minutes: int) -> OrbData:
     """Put together the data of a backtest.
 
     Args:
@@ -44,12 +45,13 @@ def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: Alpac
         stocks: The universe, for the daily prices and to know which company a ticker is.
         client: Alpaca market-data client.
         cache_dir: The project's `cache` folder; the day files go to `intraday/sip/` in it, shared by every strategy.
+        exit_minutes: The exit comes this many minutes before the close.
     """
     daily = AllStocksBacktestData(start, end, stocks=stocks, inner=AlpacaBacktestData(start, end, feed=FEED, client=client))
     folder, key = cache_dir / "intraday" / FEED, listing_key(stocks)
     opening = DayCache(folder / "5min_0930-0935", intraday_fetch(client, feed=FEED, minutes=5, start=OPEN, end=OPENING_END, stocks=stocks), key=key)
     minutes = DayCache(folder / "1min_0930-1600", intraday_fetch(client, feed=FEED, minutes=1, start=OPEN, end=CLOSE, stocks=stocks), key=key)
-    return OrbData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=add_flat_bars), opening=DayPagedData(daily, opening, keep_days=15))
+    return OrbData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=partial(add_flat_bars, exit_minutes=exit_minutes)), opening=DayPagedData(daily, opening, keep_days=15))
 
 
 def split_today(stocks: AllStocks, ticker: str, day: date) -> float:

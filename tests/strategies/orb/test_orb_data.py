@@ -41,7 +41,7 @@ def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeIntradayCl
     monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
     monkeypatch.setenv("ALPACA_DATA_FEED", "iex")  # paper and live only
     stocks = stocks_with_bars(tmp_path / "universe", {LISTING: daily_bars(DAYS, 100.0)})
-    return orb_data(_at(0, 0, DAYS[0]), _at(0, 0, DAYS[-1]), stocks=stocks, client=client, cache_dir=tmp_path / "cache")
+    return orb_data(_at(0, 0, DAYS[0]), _at(0, 0, DAYS[-1]), stocks=stocks, client=client, cache_dir=tmp_path / "cache", exit_minutes=5)
 
 
 def test_the_opening_bar_is_unknown_before_it_closes(data: OrbData) -> None:
@@ -76,7 +76,7 @@ def test_prices_add_the_flat_bars(data: OrbData, client: FakeIntradayClient, mon
 
     index = data.prices.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))[AAPL].index
 
-    assert list(index) == [_at(9, 31), _at(9, 32), _at(9, 35), _at(15, 59), _at(16, 0)]
+    assert list(index) == [_at(9, 31), _at(9, 32), _at(9, 35), *(_at(15, minute) for minute in range(55, 60)), _at(16, 0)]
 
 
 def test_days_kept_in_memory(data: OrbData) -> None:

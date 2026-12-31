@@ -7,7 +7,7 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **Stocks only, the companies delisted since included**; the article also trades ETFs.
 - **A position is capped at 4.9% of the portfolio**, not 5%: 20 of them must fit beside the framework's 2% reserve.
 - **5 bps of slippage a side and Alpaca's fees**; the article has no slippage. The stop is 10% of the ATR away, so costs are a large part of what a trade risks: read the results with them.
-- **Paper and live exit five minutes before the close**, not one: a refused close needs time to be tried again, and what is left stays overnight. A backtest keeps the article's minute.
+- **The exit comes five minutes before the close**, not one: a refused close needs time to be tried again, and what is left stays overnight. The backtest does the same, to stay comparable with paper and live.
 - **$10,000 instead of $10 million**: sizes are whole shares, and a stock above $490 is never traded.
 - **A stock new to the monthly list can trade on its first day**: its past opening volumes are read for the sessions before it entered.
 
@@ -20,7 +20,7 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **Levels, sizes and the $5 and $0.50 limits use the prices traded that day; past volumes and the ATR are brought to today's shares** with `split_ratios`. Never with `traded_volume / volume` or `traded_close / close` alone: they hold splits that never happened.
 - **`split_today` reads today's daily bar, so only its ratio may leave it**, and only once the market is open: a split is public by then, the rest of the bar is not.
 - **A past opening volume counts only on a day the company has a daily bar**: before that, the ticker was another company's.
-- **Flat bars** (`add_flat_bars`) at 09:35 and in the last two minutes: the backtest broker fills nothing without a bar, and a stock without a late trade must still be closed that day.
+- **Flat bars** (`add_flat_bars`) at 09:35 and from the exit to the close: the backtest broker fills nothing without a bar, and a stock without a late trade must still be closed that day.
 
 ## Orders
 

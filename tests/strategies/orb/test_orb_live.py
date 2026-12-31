@@ -289,13 +289,13 @@ def test_a_normal_day_from_the_opening_bars_to_the_exit(tmp_path: Path, monkeypa
     assert day.broker.positions == [] and day.strategy.desk.trades == {}
 
 
-def test_a_backtest_ignores_the_exit_time_of_paper_and_live(tmp_path: Path) -> None:
-    strategy = OrbStrategy(LiveBroker(FakeClock(_at(DAY, "08:00"))), mode=TradingMode.BACKTESTING, project_root=tmp_path, settings=OrbParameters(exit_minutes_before_close=5))
+def test_a_backtest_exits_at_the_same_time_as_paper_and_live(tmp_path: Path) -> None:
+    strategy = OrbStrategy(LiveBroker(FakeClock(_at(DAY, "08:00"))), mode=TradingMode.BACKTESTING, project_root=tmp_path)
     strategy.initialize()
-    assert strategy.minutes_before_closing == 1
+    assert strategy.minutes_before_closing == 5
 
 
-def test_paper_and_live_exit_five_minutes_before_the_close_by_default() -> None:
+def test_the_exit_is_five_minutes_before_the_close_by_default() -> None:
     assert OrbParameters().exit_minutes_before_close == 5
 
 

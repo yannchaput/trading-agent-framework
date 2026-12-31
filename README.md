@@ -696,7 +696,7 @@ It follows [this QuantConnect article](https://www.quantconnect.com/research/184
 2. **Enter.** The bar went up: a buy stop at its high. The bar went down: a short sale with a stop at its low. A stock that cannot be traded, or borrowed for a short, is not replaced. One entry per stock and per day.
 3. **Protect.** Once an entry fills, a stop is placed at 10% of the ATR from the entry level.
 4. **Size.** Whole shares. Each trade risks 1% of the portfolio divided by 20, and a position is at most 4.9% of the portfolio.
-5. **Exit.** Five minutes before the close (15:55, or 12:55 on a half day), every order is cancelled and every position is closed. A backtest does it one minute before the close, as the article does.
+5. **Exit.** Five minutes before the close (15:55, or 12:55 on a half day), every order is cancelled and every position is closed. The article does it one minute before the close.
 
 **Nothing is meant to stay overnight.** In a backtest, a position found the next morning ends the run with an error. In paper and live, these cases can still leave one:
 
@@ -746,7 +746,7 @@ uv run agent --janus orb paper      # under Janus
 - **The state file** `data/orb/orb_state_<mode>.json` holds the open trades, so that ORB finds them after a restart. **Never move or delete it while ORB runs.**
   - When it cannot be read, ORB does not start. Check the account for ORB's positions and orders, close them by hand, move the file away, then start again.
   - Before you change to another account, let ORB finish its trades and stop it, then move the file away: it does not know which account it belongs to.
-- **The exit time** is `exit_minutes_before_close` in `OrbParameters` (5 by default, paper and live only). These minutes are there to try again when a closing order is refused.
+- **The exit time** is `exit_minutes_before_close` in `OrbParameters` (5 by default, in a backtest too). These minutes are there to try again when a closing order is refused.
 - **After the close**, the log says whether the opening bars of the day's picks have changed since the entries. It only informs.
 
 ### 📈 `earnings_drift` — Post-earnings announcement drift (PEAD)

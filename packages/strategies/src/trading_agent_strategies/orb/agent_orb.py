@@ -1,8 +1,8 @@
 """OrbStrategy: the opening range breakout on stocks in play, long and short, in code only (no LLM).
 
 At 09:35 it ranks the month's 1,000 stocks on the volume of their opening bar against its usual volume, and sends a stop
-entry for the first 20. `Desk` protects each fill with a stop; before the close everything is closed (one minute in
-a backtest, `exit_minutes_before_close` in paper and live).
+entry for the first 20. `Desk` protects each fill with a stop; `exit_minutes_before_close` minutes before the close
+everything is closed.
 
 Paper and live may be stopped, killed or put to sleep at any time. Every hook therefore first asks whether the market is
 open (`_open_session`), and what must not be forgotten is in the state file.
@@ -56,7 +56,6 @@ class OrbStrategy(OrderLoggingStrategy):
     allow_short = True
     sleeptime = "1M"  # paper and live
     iteration_start_time = time(9, 35)
-    minutes_before_closing = 1  # `before_market_closes`, and so the exit; early closes included. Paper and live: see `initialize`
 
     parameters = {
         "backtesting_start": backtest_window(PredefinedWindow.BI_YEAR_LATEST)[0],
@@ -94,6 +93,7 @@ class OrbStrategy(OrderLoggingStrategy):
 
     def initialize(self) -> None:
         """Refuse a broker that cannot short; in paper and live, take over what an earlier process left."""
+        self.minutes_before_closing = self.settings.exit_minutes_before_close  # `before_market_closes`, and so the exit; early closes included
         if self.is_backtesting:
             self._refuse_without_shorts()
             self.sleeptime = "1D"
@@ -117,7 +117,6 @@ class OrbStrategy(OrderLoggingStrategy):
     def _start_paper_or_live(self) -> None:
         """The checks and the data client of paper and live, once the state is loaded."""
         self._refuse_without_shorts()
-        self.minutes_before_closing = self.settings.exit_minutes_before_close
         feed = alpaca_data_feed()
         client = cast(AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data()))
         self._live = LiveData(client, feed=feed, cache_dir=self.project_root / "cache", list_file=default_output_dir() / LIVE_FILE, params=self.settings)
@@ -335,7 +334,7 @@ class OrbStrategy(OrderLoggingStrategy):
         first, last = market_day(start), market_day(end)
         client = cast(AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data()))
         self._stocks = orb_stocks(first, last)
-        self._data = orb_data(start, end, stocks=self._stocks, client=client, cache_dir=self.project_root / "cache")
+        self._data = orb_data(start, end, stocks=self._stocks, client=client, cache_dir=self.project_root / "cache", exit_minutes=self.settings.exit_minutes_before_close)
         # From the month before the first, which is ranked on its last session, to the end of the last.
         calendar = self._data.prices.sessions(start - timedelta(days=first.day + 27), end + timedelta(days=31))
         self._lists = backtest_lists(self._stocks, [market_day(session.open) for session in calendar], first, last, self.settings)

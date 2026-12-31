@@ -27,7 +27,7 @@ class OrbParameters:
 
     # --- the day ---
     entry_deadline: time = time(9, 40)  # market time; no entry is sent from then on
-    exit_minutes_before_close: int = 5  # paper and live: time to retry a refused close; a backtest always closes one minute before
+    exit_minutes_before_close: int = 5  # time to retry a refused close; the article: 1
 
     # --- data and order handling ---
     max_missing_sip: float = 0.10  # share of the list without an opening bar above which the day is not traded

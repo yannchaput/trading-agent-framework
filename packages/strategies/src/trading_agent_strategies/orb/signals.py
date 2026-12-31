@@ -233,16 +233,17 @@ def _cents(price: Decimal) -> Decimal:
     return price.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
-def add_flat_bars(minutes: pd.DataFrame, session: MarketSession) -> pd.DataFrame:
-    """Add the three minute bars ORB cannot do without, when no trade made them.
+def add_flat_bars(minutes: pd.DataFrame, session: MarketSession, exit_minutes: int) -> pd.DataFrame:
+    """Add the minute bars ORB cannot do without, when no trade made them.
 
     The backtest broker fills nothing without a bar: the bar closing 5 minutes after the open (entries are sent then), and
-    the last two of the session (the exit). Each is flat at the last close before it, with no volume, so it uses past
+    those from the exit to the close. Each is flat at the last close before it, with no volume, so it uses past
     prices only.
 
     Args:
         minutes: One asset's bars of one session, indexed by bar close in New York time. Not modified.
         session: The session of the bars.
+        exit_minutes: The exit comes this many minutes before the close.
 
     Returns:
         The bars with the missing ones added; same columns and dtypes.
@@ -250,7 +251,7 @@ def add_flat_bars(minutes: pd.DataFrame, session: MarketSession) -> pd.DataFrame
     if minutes.empty:
         return minutes
     index = pd.DatetimeIndex(minutes.index)
-    for stamp in (session.open + timedelta(minutes=5), session.close - timedelta(minutes=1), session.close):
+    for stamp in (session.open + timedelta(minutes=5), *(session.close - timedelta(minutes=left) for left in range(exit_minutes, -1, -1))):
         closes = cast(pd.Series, minutes.loc[index < stamp, "close"])
         if closes.empty or stamp in index:
             continue

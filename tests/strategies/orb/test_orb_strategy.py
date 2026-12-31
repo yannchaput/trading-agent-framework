@@ -40,9 +40,10 @@ A_MINUTES: dict[str, Bar] = {
     "09:36": (100.8, 100.9, 100.7, 100.9, 500.0),
     "09:37": (100.9, 101.3, 100.9, 101.2, 500.0),
     "09:38": (101.2, 101.6, 100.9, 101.5, 500.0),
-    "15:58": (102.0, 102.5, 101.9, 102.4, 500.0),  # with it, an order sent one minute early would fill at 15:59
-    "15:59": (103.0, 103.6, 102.9, 103.5, 500.0),
-    "16:00": (104.0, 104.5, 103.8, 104.2, 500.0),
+    "15:54": (102.0, 102.5, 101.9, 102.4, 500.0),
+    "15:55": (103.0, 103.6, 102.9, 103.5, 500.0),  # with it, an order sent one minute early would fill here
+    "15:56": (104.0, 104.5, 103.8, 104.2, 500.0),  # the exit, sent at 15:55
+    "16:00": (105.0, 105.5, 104.8, 105.2, 500.0),
 }
 # B breaks its low in the first minute, then rises through its stop at 49.80.
 B_MINUTES: dict[str, Bar] = {
@@ -200,7 +201,7 @@ def test_one_day_computed_by_hand(rig: Rig) -> None:
 
     AAA, long: relative volume 3000 / 1000 = 3, ATR 2, entry 101, stop 101 - 0.2 = 100.80.
         Size: min(10000 x 1% / 20 / 0.2 = 25, 10000 x 4.9% / 101 = 4.85) = 4.
-        Bought at 101 x 1.0005 = 101.0505; sold at the 16:00 bar's open, 104 x 0.9995 = 103.948.
+        Bought at 101 x 1.0005 = 101.0505; sold at the 15:56 bar's open, 104 x 0.9995 = 103.948.
         P&L = 4 x 2.8975 = 11.59.
     BBB, short: relative volume 2, ATR 8, entry 49, stop 49 + 0.8 = 49.80.
         Size: min(5 / 0.8 = 6.25, 490 / 49 = 10) = 6.
@@ -216,7 +217,7 @@ def test_one_day_computed_by_hand(rig: Rig) -> None:
         ("BBB", "sell", "03-15 09:36", 6, 48.9755),
         ("AAA", "buy", "03-15 09:37", 4, 101.0505),
         ("BBB", "buy", "03-15 09:40", 6, 49.8249),
-        ("AAA", "sell", "03-15 16:00", 4, 103.948),
+        ("AAA", "sell", "03-15 15:56", 4, 103.948),
     ]
     rows = [(row["symbol"], row["side"], float(row["entry_level"]), float(row["stop_price"]), row["exit_reason"], float(row["pnl"])) for row in _closed(result)]
     assert rows == [("BBB", "short", 49.0, 49.8, "stop", -5.0964), ("AAA", "long", 101.0, 100.8, "close", 11.59)]
@@ -267,15 +268,23 @@ def test_the_atr_still_feels_the_ranges_of_two_months_ago(rig: Rig) -> None:
     assert rig.candidates[0]["AAA"].atr == pytest.approx(2.9716, abs=0.0001)
 
 
-def test_an_early_close_is_flattened_one_minute_before(rig: Rig) -> None:
+def test_a_backtest_exits_at_the_minute_of_its_settings(rig: Rig) -> None:
+    rig.trade_a_and_b(DAY)
+
+    result = rig.run(settings=OrbParameters(exit_minutes_before_close=1))
+
+    assert _trades(result)[-1] == ("AAA", "sell", "03-15 16:00", 4, 104.9475)  # 105 less 5 bps
+
+
+def test_an_early_close_is_flattened_five_minutes_before(rig: Rig) -> None:
     rig.closes[DAY] = "13:00"
     rig.trade_a_and_b(DAY)
-    rig.market.minutes["AAA", DAY] = {**A_MINUTES, "12:58": (104.0, 104.0, 104.0, 104.0, 1.0), "12:59": (103.0, 103.0, 103.0, 103.0, 1.0), "13:00": (102.0, 102.0, 102.0, 102.0, 1.0)}
+    rig.market.minutes["AAA", DAY] = {**A_MINUTES, "12:54": (104.0, 104.0, 104.0, 104.0, 1.0), "12:55": (103.0, 103.0, 103.0, 103.0, 1.0), "12:56": (102.0, 102.0, 102.0, 102.0, 1.0)}
 
     result = rig.run(strategy=WatchedOrb)
 
-    # A market order fills on the bar after it was sent: this one was sent at 12:59.
-    assert _trades(result)[-1] == ("AAA", "sell", "03-15 13:00", 4, 101.949)
+    # A market order fills on the bar after it was sent: this one was sent at 12:55.
+    assert _trades(result)[-1] == ("AAA", "sell", "03-15 12:56", 4, 101.949)
     assert isinstance(rig.strategy, WatchedOrb) and rig.strategy.held_after_close == [0]
 
 
@@ -295,7 +304,7 @@ def test_a_stock_that_stops_trading_is_closed_the_same_day_at_its_last_price(rig
     before_the_halt = {closes: bar for closes, bar in A_MINUTES.items() if closes < "15:00"}
     rig.market.minutes["AAA", DAY] = {**before_the_halt, "14:10": (101.5, 102.0, 101.5, 102.0, 500.0)}
 
-    assert _trades(rig.run())[-1] == ("AAA", "sell", "03-15 16:00", 4, 101.949)  # 102 less 5 bps
+    assert _trades(rig.run())[-1] == ("AAA", "sell", "03-15 15:56", 4, 101.949)  # 102 less 5 bps
 
 
 def test_nothing_is_held_after_any_close(rig: Rig) -> None:
@@ -451,5 +460,5 @@ def test_the_clock_moves_by_the_minute_only_while_trades_are_open(rig: Rig) -> N
     rig.run(friday, monday)
 
     assert rig.strategy is not None and isinstance(rig.strategy.broker, BacktestBroker)
-    minutes = 385  # from 09:35 to 16:00
+    minutes = 380  # from 09:35 to 15:55
     assert 2 * minutes <= len(rig.strategy.broker.ledger.equity) < 2 * minutes + 20
