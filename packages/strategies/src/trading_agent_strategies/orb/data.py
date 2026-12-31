@@ -15,7 +15,6 @@ from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, listing_key
-from trading_agent_strategies.common.all_stocks.listings import owner_at
 from trading_agent_strategies.orb.signals import add_flat_bars, split_ratios
 
 FEED = "sip"
@@ -59,7 +58,7 @@ def split_today(stocks: AllStocks, ticker: str, day: date) -> float:
 
     Like it, to be used from the open of `day` on. Only the ratio is returned, never the day's prices or volume.
     """
-    owner = owner_at([listing for listing in stocks.listings if listing.ticker == ticker], day)
+    owner = stocks.owner(ticker, day)
     if owner is None:
         return 1.0
     columns = ["open", "close", "volume", "traded_close", "traded_volume"]

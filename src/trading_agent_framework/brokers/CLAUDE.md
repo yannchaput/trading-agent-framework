@@ -11,6 +11,7 @@
 ## Errors and order identity
 
 - **Never let a raw SDK/pydantic exception escape**; wrap in `BrokerError`/`OrderValidationError`/`OrderEventError`. `AlpacaBroker._submit_order` calls `order.set_error(exc)` *before* raising (lumibot compatibility; don't reorder) and keeps Alpaca's raw body as the message, because `parse_insufficient_buying_power` reads the real buying power from it. The shared `Rebalancer` catches only `TradingFrameworkError`, so a raw exception aborts a rebalance half way (sells sent, buys lost).
+- **Only `BrokerRefusedError` means that a new order does not exist.** `AlpacaBroker` raises it for a 403 or 422 that comes before the SDK can have sent the order twice (it waits 3 s after a 504): a later refusal can hide that the first send was accepted. `TastytradeBroker` raises it for every 4xx, as it never sends an order again. IBKR does not raise it.
 - **A fill message of the Alpaca stream sets the order's total filled quantity** (`filled_qty`), never adds to it: a message lost or sent twice is repaired by the next one.
 - **The Alpaca stream does not replay lost order events**; Tastytrade and IBKR re-read after reconnect (`reconcile`). `Broker.refresh_order(order)` is the on-demand re-read of a tracked order.
 - **IBKR**: `identifier` is ours and `orderRef` carries `{strategy}:{identifier}`; orders from another `IBKR_CLIENT_ID` are tracked but cannot be cancelled or modified. While `_submit_order` waits it owns rejections; afterwards `IbkrOrderEvents` owns every transition.

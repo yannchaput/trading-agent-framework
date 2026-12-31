@@ -26,7 +26,7 @@ from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, Orde
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketClock
-from trading_agent_framework.utils.errors import BacktestError, BrokerError, JanusRefusedError, OrderValidationError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerRefusedError, JanusRefusedError, OrderValidationError
 from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
@@ -357,7 +357,7 @@ def test_a_stock_already_in_the_book_is_not_entered_again(tmp_path: Path) -> Non
 @pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
 def test_refused_protective_stop_closes_at_market(tmp_path: Path, pick: Pick) -> None:
     rig = LiveRig(tmp_path)
-    rig.broker.refuse = lambda order: BrokerError("price passed") if order.order_type is OrderType.STOP and order.intent is OrderIntent.CLOSE else None
+    rig.broker.refuse = lambda order: BrokerRefusedError("price passed") if order.order_type is OrderType.STOP and order.intent is OrderIntent.CLOSE else None
     rig.desk.enter([pick])
     rig.broker.fill(rig.order(rig.trade(pick.symbol).entry_order_id), pick.entry)
     rig.deliver()
@@ -434,7 +434,7 @@ def test_a_stop_that_our_own_check_refuses_twice_closes_at_market(tmp_path: Path
 
 def test_refused_close_is_retried_by_reconcile(tmp_path: Path) -> None:
     rig = LiveRig(tmp_path)
-    rig.broker.refuse = lambda order: BrokerError("down") if order.intent is OrderIntent.CLOSE else None
+    rig.broker.refuse = lambda order: BrokerRefusedError("down") if order.intent is OrderIntent.CLOSE else None
     trade = rig.open(LONG_PICK)
     assert (trade.held, trade.exit_order_id) == (D(4), None)
     rig.broker.refuse = lambda order: None
@@ -1072,7 +1072,7 @@ class RandomVenue(LiveBroker):
             assert order.quantity is not None
             if self.working() or 0 < held < order.quantity or (order.order_type is OrderType.STOP and self.luck.random() < 0.1):
                 order.set_error("refused")  # as `AlpacaBroker` does
-                raise BrokerError("refused")
+                raise BrokerRefusedError("refused")
         super()._submit_order(order)
         if self._fails():
             self.tracker.untrack(order)

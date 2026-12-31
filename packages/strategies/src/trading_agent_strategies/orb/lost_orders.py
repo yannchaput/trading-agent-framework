@@ -6,9 +6,9 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from trading_agent_framework.entities.enums import OrderIntent, OrderStatus
+from trading_agent_framework.entities.enums import OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import OrderValidationError
+from trading_agent_framework.utils.errors import BrokerRefusedError, OrderValidationError
 from trading_agent_strategies.orb.signals import Pick
 
 if TYPE_CHECKING:
@@ -28,7 +28,7 @@ class SentOrder(NamedTuple):
 
 
 class UnansweredOrders:
-    """The orders whose fate is unknown. Any error, even a refusal, or an interruption may hide that one was accepted."""
+    """The orders whose fate is unknown. An interruption, or any error but a clear refusal, may hide that one was accepted."""
 
     def __init__(self, strategy: Strategy, save: Callable[[], bool]) -> None:
         """Start without any.
@@ -71,7 +71,7 @@ class UnansweredOrders:
             raise OrderValidationError("the state file cannot be written, no entry without it")
         try:
             accepted = self._strategy.submit_order(order)
-        except OrderValidationError:  # refused here, before it was sent
+        except OrderValidationError, BrokerRefusedError:  # refused here before it was sent, or by the broker
             self.orders.remove(sent)
             raise
         self.orders.remove(sent)
@@ -84,9 +84,10 @@ class UnansweredOrders:
     def find(self) -> list[SentOrder]:
         """The orders that the broker has after all, no longer remembered here.
 
-        Those it still ignores 20 seconds after they were sent are forgotten. A stock is not blocked once its order was not
-        found, so a lost stop or close can show after another was sent. But a broker that judges its lost orders itself
-        (Tastytrade) counts them as open until then: they are kept, and block their stock, as long as it does.
+        Those it still ignores 20 seconds after they were sent are forgotten. Until then a stop blocks its stock: it may
+        have filled unseen, and another order would reverse the position. A close does not, as the session is ending: it can
+        show after another was sent. A broker that judges its lost orders itself (Tastytrade) counts them as open until
+        then: they are kept, and block their stock, as long as it does.
 
         Raises:
             BrokerError: The broker could not answer; it is not asked again in this pass.
@@ -98,7 +99,7 @@ class UnansweredOrders:
         now = self._strategy.get_datetime()
         taken = [sent for sent in self.orders if any(sent.order is order for order in found)]
         missing = [sent for sent in self.orders if sent not in taken]
-        undecided = [sent for sent in missing if self._broker_undecided(sent.order)]
+        undecided = [sent for sent in missing if self._broker_undecided(sent.order) or (_is_sent_stop(sent.order) and now - sent.at < SETTLE_TIME)]
         self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < SETTLE_TIME]
         self.orders = undecided + self._absent
         return taken
@@ -107,3 +108,8 @@ class UnansweredOrders:
         """Whether the broker still follows, as submitted, an order it does not find."""
         tracked = self._strategy.broker.get_tracked_order(order.identifier)
         return tracked is not None and tracked.status is OrderStatus.SUBMITTED
+
+
+def _is_sent_stop(order: Order) -> bool:
+    """Whether it is a stop that left, or may have."""
+    return order.order_type is OrderType.STOP and order.status is not OrderStatus.UNPROCESSED

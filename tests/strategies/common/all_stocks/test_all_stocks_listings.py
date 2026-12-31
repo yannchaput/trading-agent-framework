@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 from trading_agent_framework.brokers.alpaca.market_data import EndedSymbol
 from trading_agent_framework.fundamentals.sec import Filer
+from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates, owner_at
+from trading_agent_strategies.common.universe_history import UniverseHistory
 
 FILED = date(2022, 12, 7)
 BIG = Filer("0000768835", "BIG LOTS INC", "BIG", "5331", FILED)
@@ -123,7 +126,10 @@ def test_the_owner_of_a_ticker_depends_on_the_date() -> None:
     first = Listing("BBBY@2022-12-07", "BBBY@2022-12-07", "BBBY", "1", "Bed Bath", date(2016, 1, 4), date(2023, 5, 2))
     second = Listing("BBBY", "BBBY", "BBBY", "2", "Beyond", date(2025, 8, 29), date(2026, 12, 21))
     listings = [second, first]
+    built = AllStocks(UniverseHistory(date(2026, 12, 21), date(2026, 12, 21), 0, 0.0, 0.0, 63, {}), listings, Path(), {})
 
+    assert built.owner("BBBY", date(2024, 6, 3)) == first and built.owner("BBBY", date(2025, 8, 29)) == second
+    assert built.owner("NONE", date(2024, 6, 3)) is None
     assert owner_at(listings, date(2015, 12, 31)) is None
     assert owner_at(listings, date(2023, 1, 3)) == first
     assert owner_at(listings, date(2024, 6, 3)) == first

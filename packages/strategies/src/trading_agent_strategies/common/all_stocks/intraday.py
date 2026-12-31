@@ -23,7 +23,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import BacktestDataError
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks
-from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
+from trading_agent_strategies.common.all_stocks.listings import Listing
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,9 @@ RATE_LIMIT_WAIT = 60.0  # seconds; Alpaca allows 200 requests a minute, and its 
 
 def listing_key(stocks: AllStocks) -> Callable[[Asset, date], str]:
     """The name of an asset in a day's cache file: the `Listing.key` of the company that has the ticker that day, else the ticker."""
-    owner = _owners(stocks)
 
     def key(asset: Asset, day: date) -> str:
-        listing = owner(asset, day)
+        listing = stocks.owner(asset.symbol, day)
         return asset.symbol if listing is None else listing.key
 
     return key
@@ -60,7 +59,6 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
         The function. It raises `BacktestDataError` when a request fails, or when Alpaca has nothing at all for at least
         `OUTAGE_STOCKS` stocks that traded that day; fewer stocks left without bars are only named in a warning.
     """
-    owner = _owners(stocks) if stocks is not None else lambda asset, day: None
 
     def request(day: date, assets: Sequence[Asset], asof: date | None) -> dict[Asset, pd.DataFrame]:
         first, last = datetime.combine(day, start, MARKET_TZ), datetime.combine(day, end, MARKET_TZ) - timedelta(seconds=1)
@@ -83,7 +81,7 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
         return frames
 
     def fetch(day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
-        listings = {asset: listing for asset in assets if (listing := owner(asset, day)) is not None}
+        listings = {asset: listing for asset in assets if stocks is not None and (listing := stocks.owner(asset.symbol, day)) is not None}
         gone = {asset for asset, listing in listings.items() if listing.gone}
         today = [asset for asset in assets if asset not in gone]
         frames = ask(day, today, None)
@@ -133,14 +131,6 @@ def patiently[T](download: Callable[[], T]) -> T:
             raise
     sleep(RATE_LIMIT_WAIT)
     return download()
-
-
-def _owners(stocks: AllStocks) -> Callable[[Asset, date], Listing | None]:
-    """Which company has a ticker on a day; None when unknown."""
-    by_ticker: dict[str, list[Listing]] = {}
-    for listing in stocks.listings:
-        by_ticker.setdefault(listing.ticker, []).append(listing)
-    return lambda asset, day: owner_at(by_ticker.get(asset.symbol, []), day)
 
 
 def _traded_range(stocks: AllStocks, listing: Listing, day: date) -> tuple[float, float] | None:

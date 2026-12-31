@@ -16,7 +16,7 @@ from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks
-from trading_agent_strategies.common.all_stocks.listings import Listing, owner_at
+from trading_agent_strategies.common.all_stocks.listings import Listing
 from trading_agent_strategies.common.universe_history import market_day
 
 if TYPE_CHECKING:
@@ -41,9 +41,8 @@ class AllStocksBacktestData(BacktestDataSource):
         self._records = records
         self.name = f"alpaca_{stocks.cache_dir.name}"
         self._cache_dir = stocks.cache_dir
-        self._listings: dict[str, list[Listing]] = {}
-        for listing in stocks.listings:
-            self._listings.setdefault(listing.ticker, []).append(listing)
+        self._stocks = stocks
+        self._listings = stocks.by_ticker
         self._frames: dict[str, pd.DataFrame] = {}
 
     def load(self, assets: Sequence[Asset], start: datetime, end: datetime, timestep: str) -> None:
@@ -104,7 +103,7 @@ class AllStocksBacktestData(BacktestDataSource):
 
     def owner(self, asset: Asset, at: datetime) -> Listing | None:
         """The company that has the ticker at `at`; None when unknown."""
-        return owner_at(self._listings.get(asset.symbol, []), market_day(at))
+        return self._stocks.owner(asset.symbol, market_day(at))
 
     def _visible(self, asset: Asset, at: datetime, until: datetime) -> pd.DataFrame | None:
         """Bars closed by `until` of the company that owns the ticker at `at`; None without any."""

@@ -50,7 +50,7 @@ class TastytradeVenue(FakeTastytradeSession):
         self.not_borrowable: set[str] = set()
         self.arrival, self.cancelling, self.listing, self.settling = 0.2, 0.2, 0.0, 0.0  # until an order works, is cancelled, is listed; until a fill shows in the positions
         self.rest_shows: float | None = 1.0  # when the fills an order was `Filled` without show; None: never
-        self.fate: Callable[[Body], str | None] = lambda body: None  # "accepted" or "lost": the POST times out
+        self.fate: Callable[[Body], str | None] = lambda body: None  # "accepted" or "lost": the POST times out; "refused": a 422
         self.fails: Callable[[str, str], bool] = lambda method, path: False  # a GET that fails, or a DELETE without an answer
         self.message_delay: Callable[[Body], float | None] = lambda order: 0.0  # None: the message is lost
         self.took: Callable[[], float] = lambda: 0.0  # how long a request takes
@@ -187,6 +187,8 @@ class TastytradeVenue(FakeTastytradeSession):
     def _post(self, body: Body) -> Body:
         self.sent.append((self.clock.now(), body))
         fate = self.fate(body)
+        if fate == "refused":
+            raise TastytradeHTTPError(422, "422 stop_price_already_passed")
         if fate != "lost":
             placed = self._place(body)
             if fate is None:
@@ -428,6 +430,17 @@ def test_an_order_that_never_arrived_is_sent_again_once_the_broker_has_ruled_it_
     first, second = [moment for moment, body in one.account.sent if body["order-type"] == kind and body["legs"][0]["action"] == one.closes]
     assert timedelta(seconds=60) <= second - first <= timedelta(minutes=3)
     assert one.booked() == [(one.symbol, one.shares(), "close")]
+    one.ends_flat()
+
+
+def test_after_a_refused_stop_the_position_is_closed_at_once(one: TastytradeDay) -> None:
+    _once(one, "stop", "refused")
+    one.fills_at("09:50")
+    one.strategy.executor.run()
+    [stop_at] = [moment for moment, body in one.account.sent if body["order-type"] == "Stop" and body["legs"][0]["action"] == one.closes]
+    [close_at] = [moment for moment, body in one.account.sent if body["order-type"] == "Market"]
+    assert close_at - stop_at <= timedelta(seconds=5)
+    assert one.booked() == [(one.symbol, one.shares(), "stop_refused")]
     one.ends_flat()
 
 

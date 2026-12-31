@@ -151,7 +151,7 @@ Steps and limits are in the `orb` section of `README.md`.
 [ ] First live day: start well before the open, watch the first entries, their stops and the 15:55 exit in the Tastytrade app
 * Code
 [ ] Push `feat/orb-long-short`, open the PR and merge it (after the backtest and the live check)
-[ ] Before ORB runs live on Alpaca: after a refused stop, check that a stop accepted without an answer has not already filled before closing at market (it could reverse the position)
+[x] ~~Before ORB runs live on Alpaca: after a refused stop, check that a stop accepted without an answer has not already filled before closing at market (it could reverse the position)~~
 [ ] Dashboard: once an account has sold short, shares received by transfer or split and then sold show as a short
 [ ] Janus: an order sent just before a crash is not booked for the strategies that do not sell short
 

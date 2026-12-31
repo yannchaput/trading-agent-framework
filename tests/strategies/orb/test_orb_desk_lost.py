@@ -17,7 +17,7 @@ from tests.strategies.orb.test_orb_desk import CLOSE, LONG_PICK, SELL, SHORT_PIC
 
 from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError, OrderValidationError
 from trading_agent_strategies.orb.signals import Pick
 
 EXIT = et(2026, 9, 1, 15, 59)
@@ -182,14 +182,14 @@ def test_an_order_refused_before_it_was_sent_is_not_looked_for(rig: LiveRig) -> 
     assert lookups == []
 
 
-def test_a_refused_stop_is_looked_for_then_the_position_closed_at_once(rig: LiveRig) -> None:
+def test_after_a_refused_stop_the_position_is_closed_at_once(rig: LiveRig) -> None:
     lookups = _count_lookups(rig)
-    rig.broker.refuse = lambda order: BrokerError("price passed") if _stop(order) else None
+    rig.broker.refuse = lambda order: BrokerRefusedError("price passed") if _stop(order) else None
     rig.desk.enter([LONG_PICK])
     rig.broker.fill(rig.broker.submitted[0], D(101))
     start = rig.clock.now()
     rig.deliver()
-    assert len(lookups) >= 1 and len(rig.markets()) == 1 and rig.clock.now() == start
+    assert lookups == [] and len(rig.markets()) == 1 and rig.clock.now() == start
 
 
 @pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
@@ -208,24 +208,43 @@ def test_a_stop_that_a_failed_read_kept_back_is_sent_after_all(rig: LiveRig, mon
     assert trade.stop_order_id == rig.stops()[0].identifier and trade.exit_reason is None
 
 
-@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
-def test_no_second_stop_follows_one_that_may_have_been_accepted(rig: LiveRig, monkeypatch: pytest.MonkeyPatch, pick: Pick) -> None:
-    """Alpaca's submit timed out, was accepted, and the list does not show it yet: the venue refuses the close while the stop works."""
+def _lose_the_stop(rig: LiveRig, monkeypatch: pytest.MonkeyPatch, pick: Pick) -> Order:
+    """The stop is accepted without an answer and nothing shows it: neither the list of orders, nor later the positions."""
     monkeypatch.setattr(rig.broker, "pull_orders", lambda limit=100: [])
     _lose_once(rig, _stop)
-    tries: list[Order] = []
-
-    def refuse(order: Order) -> Exception | None:
-        if order.intent is OrderIntent.OPEN:
-            return None
-        tries.append(order)
-        return BrokerError("403: insufficient qty available") if len(tries) > 1 else None
-
-    rig.broker.refuse = refuse
     rig.desk.enter([pick])
     rig.broker.fill(rig.broker.submitted[0], pick.entry)
     rig.deliver()
-    assert [order.order_type for order in tries] == [OrderType.STOP, OrderType.MARKET]
+    return rig.stops()[0]
+
+
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+def test_nothing_is_sent_while_a_stop_may_have_been_accepted(rig: LiveRig, monkeypatch: pytest.MonkeyPatch, pick: Pick) -> None:
+    """The hidden stop fills: a close or a second stop would reverse the position."""
+    pull_orders, shown = rig.broker.pull_orders, rig.broker.pull_positions
+    stop = _lose_the_stop(rig, monkeypatch, pick)
+    before = shown()
+    _fill_at_venue(rig, stop)
+    monkeypatch.setattr(rig.broker, "pull_positions", lambda: before)  # late too
+    rig.clock.advance(19)
+    rig.desk.reconcile()
+    assert rig.markets() == [] and len(rig.stops()) == 1
+
+    monkeypatch.setattr(rig.broker, "pull_orders", pull_orders)
+    monkeypatch.setattr(rig.broker, "pull_positions", shown)
+    rig.desk.reconcile()
+    rig.desk.reconcile()
+    assert rig.desk.trades == {} and rig.markets() == [] and len(rig.stops()) == 1 and rig.broker.positions == []
+
+
+def test_a_stop_that_never_arrived_is_sent_again_after_20_seconds(rig: LiveRig) -> None:
+    rig.broker.refuse = lambda order: BrokerError("connection lost") if _stop(order) else None
+    trade = rig.open(LONG_PICK)
+    rig.broker.refuse = lambda order: None
+    rig.clock.advance(20)
+    rig.desk.reconcile()
+    assert [stop.quantity for stop in rig.stops()] == [D(4)] and rig.markets() == []
+    assert trade.stop_order_id == rig.stops()[0].identifier and trade.exit_reason is None
 
 
 def test_a_stop_refused_by_a_resend_although_it_was_accepted_still_protects(rig: LiveRig) -> None:

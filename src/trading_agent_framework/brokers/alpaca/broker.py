@@ -12,8 +12,10 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from time import monotonic
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from alpaca.common.constants import DEFAULT_RETRY_WAIT_SECONDS
 from alpaca.common.exceptions import APIError
 
 from trading_agent_framework.brokers.alpaca import account, orders
@@ -39,7 +41,7 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.clock import MarketClock
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
 
 if TYPE_CHECKING:
     from alpaca.trading.stream import TradingStream
@@ -48,6 +50,8 @@ if TYPE_CHECKING:
     from trading_agent_framework.config.env import AlpacaCredentials
 
 logger = logging.getLogger(__name__)
+
+_REFUSALS = (403, 422)  # Alpaca's documented answers for an order it does not take
 _ACTIVITY_PAGE_SIZE = 100  # Alpaca's largest activities page
 
 
@@ -178,15 +182,19 @@ class AlpacaBroker(Broker):
         # can report this order's "new" event before submit_order() returns, and it
         # needs to find the order already known or that event is silently dropped.
         self.tracker.track_unprocessed(order)
+        sent_at = monotonic()
         try:
             response = self._client.submit_order(order_data=request)
         except Exception as exc:
+            # After a 504 the SDK waits, then sends again: a later no can hide that the first send was accepted.
+            first_answer = monotonic() - sent_at < DEFAULT_RETRY_WAIT_SECONDS
+            refused = first_answer and isinstance(exc, APIError) and exc.status_code in _REFUSALS
             order.set_error(exc)
             logger.exception("Failed to submit order %s", order.identifier)
             self.tracker.untrack(order)
             # set_error BEFORE raising -- lumibot's contract. Wrapped so callers catching BrokerError (the Rebalancer)
             # don't abort half way; the message stays Alpaca's own body, which parse_insufficient_buying_power reads.
-            raise BrokerError(str(exc)) from exc
+            raise (BrokerRefusedError if refused else BrokerError)(str(exc)) from exc
         order.set_identifier(response.id)
         order.status = orders.map_status(response.status)
         order.update_raw(response)

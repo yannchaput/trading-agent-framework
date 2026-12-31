@@ -13,9 +13,8 @@ an answer can be older than an event, so the larger fill of the two counts.
 One rule covers the entry, the stop and the close: an order that reads as cancelled although no event said so may still
 fill. The desk goes on without it, but reads it again before each new order, until its end is confirmed.
 
-The answer to an order can be lost too: every order is remembered while it is sent, and one whose submit failed is looked
-for at the broker before anything else is sent for its stock. One exception: that costs one request a pass, so a second
-stop that fails in the same pass is followed by the market close at once, which the broker refuses if the stop works.
+The answer to an order can be lost too: every order is remembered while it is sent, and one whose submit failed without a
+clear refusal is looked for at the broker before anything else is sent for its stock. A stop is waited for, up to 20 seconds.
 """
 
 from __future__ import annotations
@@ -433,7 +432,7 @@ class Desk:
         """Send the protective stop; when it is refused (its price may be passed already), close at market instead.
 
         One that never left is tried `again` once: a check could not read the positions, or the shares showed just after it.
-        One that left is not, whatever the error: the broker may have accepted it, and not show it yet.
+        After one that left without a clear answer nothing is sent: the broker may have accepted it, and it may have filled.
         """
         order = None
         try:
@@ -445,14 +444,17 @@ class Desk:
         except _ERRORS as exc:
             if not self._find_unanswered() or trade.stop_order_id is not None:
                 return
-            shares = self._shares_to_close(trade)
             never_left = order is not None and order.status is OrderStatus.UNPROCESSED
+            if not never_left and self._unanswered.may_be_working(trade.symbol):
+                self._strategy.log_error(f"[orb] {trade.symbol}: nobody knows yet whether the stop was accepted, the position may have no stop until then: {exc}")
+                return
+            shares = self._shares_to_close(trade)
             if shares >= quantity and again and never_left:
                 self._protect(trade, quantity, again=False)
             elif shares >= quantity:
                 self._strategy.log_error(f"[orb] {trade.symbol}: stop refused, closing at market: {exc}")
                 trade.exit_reason = "stop_refused"
-                self._close(trade)  # refused, should the stop work after all: the next pass looks for both
+                self._close(trade)
             elif not self._fewer_for_long(trade):
                 self._strategy.log_warning(f"[orb] {trade.symbol}: stop refused, the broker shows {shares} of {quantity} shares; to be sent again: {exc}")
             elif shares == 0:

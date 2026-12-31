@@ -35,7 +35,7 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.clock import MarketClock
-from trading_agent_framework.utils.errors import BrokerError, BrokerUncertainError, OrderValidationError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError, BrokerUncertainError, OrderValidationError
 
 if TYPE_CHECKING:
     from trading_agent_framework.config.env import AlpacaCredentials, TastytradeSettings
@@ -311,7 +311,7 @@ class TastytradeBroker(Broker):
         try:
             response = self._session.post(self._path("/orders"), json=body)
         except TastytradeHTTPError as exc:  # a definite rejection (4xx): the order does not exist
-            self._fail(order, str(exc), cause=exc)
+            self._fail(order, str(exc), cause=exc, error=BrokerRefusedError)
         except BrokerUncertainError as exc:  # timeout, transport failure, 5xx, unreadable 2xx
             unknown = str(exc)
         except Exception as exc:
@@ -330,11 +330,11 @@ class TastytradeBroker(Broker):
         self._apply(placed)  # a sandbox $2 limit is already Filled here
         return order
 
-    def _fail(self, order: Order, message: str, *, cause: BaseException | None = None) -> NoReturn:
-        """Mark `order` as errored, untrack it and raise a `BrokerError` (the order is updated before raising)."""
+    def _fail(self, order: Order, message: str, *, cause: BaseException | None = None, error: type[BrokerError] = BrokerError) -> NoReturn:
+        """Mark `order` as errored, untrack it and raise `error` (the order is updated before raising)."""
         order.set_error(message)  # BEFORE raising -- lumibot's contract
         self.tracker.untrack(order)
-        raise BrokerError(f"Tastytrade order {order.identifier} failed: {message}") from cause
+        raise error(f"Tastytrade order {order.identifier} failed: {message}") from cause
 
     def _find_order(self, matches: Callable[[Mapping[str, Any]], bool], since: date | None = None) -> tuple[dict[str, Any] | None, bool]:
         """`(order, conclusive)`: the first live, then `since`'s (default today's) order matching `matches`.
