@@ -59,6 +59,7 @@
 [ ] [Prediction Markets](https://alpaca.markets/blog/alpaca-launches-prediction-markets-for-paper-trading-on-trading-api/?utm_source=intercom&utm_medium=email&utm_campaign=alpaca-launches-prediction-markets-paper-trading) 
 [ ] Upgrade the Alpaca SDK (`alpaca-py`) from 0.44 to [0.45](https://github.com/alpacahq/alpaca-py/releases/tag/v0.45.0), on its own branch after ORB is merged: check the workaround for `stop()` in `brokers/alpaca/stream.py`, look for `DeprecationWarning` in the tests, then a run on the paper account
 [ ] Upgrade `websockets` from 16 to 17 (used by the Alpaca and Tastytrade streams), after ORB is merged, best together with the Alpaca SDK: read the release notes, then test both streams
+[ ] Remove the IBKR code (broker, tests, scripts, docs, `ib-async` dependency) and cancel the IBKR account
 
 ### Dashboard
 
