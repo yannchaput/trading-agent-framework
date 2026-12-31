@@ -115,6 +115,9 @@ later when Tastytrade answers slowly, and after three closing orders that failed
 cleanup. When something may be left open, the script says how to close it in Tastytrade's own app, and what it knows. Do it
 at once.
 
+After any exit other than 0, look at F in Tastytrade's own app again a few minutes later, at the orders and at the
+positions, even if the script says that nothing is left: an order that got no answer can show late.
+
 ## Smoke Alpaca Orders
 Manual paper-trading sanity check for the Alpaca broker order layer.
 
