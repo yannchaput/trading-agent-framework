@@ -295,6 +295,10 @@ def test_a_backtest_ignores_the_exit_time_of_paper_and_live(tmp_path: Path) -> N
     assert strategy.minutes_before_closing == 1
 
 
+def test_paper_and_live_exit_five_minutes_before_the_close_by_default() -> None:
+    assert OrbParameters().exit_minutes_before_close == 5
+
+
 def test_an_exit_at_the_close_or_later_is_refused() -> None:
     with pytest.raises(ValueError, match="exit_minutes_before_close"):
         OrbParameters(exit_minutes_before_close=0)
@@ -844,7 +848,7 @@ def test_a_start_goes_on_when_the_positions_cannot_be_read(day: LiveDay, monkeyp
     day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(day.broker, "pull_positions", read))
     day.strategy.executor.run()
     assert any("503" in message for message in _logged(caplog, logging.WARNING))
-    assert day.markets() == [("15 15:59", "AAA")] and day.broker.positions == []
+    assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
 
 
 def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> None:
@@ -934,7 +938,7 @@ def test_without_a_state_file_no_entry_is_sent_but_the_closes_are(day: LiveDay, 
     day.fill_both_at(_at(DAY, "09:50"))
     day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "atomic_write_json", lambda *args, **kwargs: False))
     day.strategy.executor.run()
-    assert day.markets() == [("15 15:59", "AAA"), ("15 15:59", "BBB")]
+    assert day.markets() == [("15 15:55", "AAA"), ("15 15:55", "BBB")]
     assert day.entries() == ["AAA", "BBB"]  # of the first day only
     assert any("state" in message and "no entry" in message for message in _logged(caplog))
 
@@ -990,7 +994,7 @@ def test_a_restart_at_11_keeps_the_trade_its_stop_and_the_intents(any_day: LiveD
     day.strategy.executor.run()
     assert sorted(seen) == [("AAA", CLOSED), ("BBB", OPEN)]
     assert day.entries() == ["AAA", "BBB"]
-    assert day.markets() == [("15 15:59", "AAA")] and day.broker.positions == []
+    assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
 
 
 def test_a_restart_during_the_entries_does_not_enter_twice(any_day: LiveDay) -> None:
@@ -1012,7 +1016,7 @@ def test_a_restart_during_the_entries_does_not_enter_twice(any_day: LiveDay) -> 
     day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
     day.strategy.executor.run()
     assert day.entries() == ["AAA"]  # followed although nobody booked it, and the second stock is not entered late
-    assert day.markets() == [("15 15:59", "AAA")] and day.broker.positions == []
+    assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
     if day.janus:
         assert _ledgers[-1].open_orders("orb") == []
 
@@ -1024,7 +1028,7 @@ def test_an_entry_filled_while_the_process_was_dead_gets_its_stop(any_day: LiveD
     day.start(_at(DAY, "11:00"))
     day.strategy.executor.run()
     assert ("11:00", "AAA", OrderSide.SELL, OrderType.STOP) in day.orders()
-    assert day.markets() == [("15 15:59", "AAA")] and day.broker.positions == []
+    assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
 
 
 def test_a_restart_in_the_middle_of_the_exit_finishes_it(any_day: LiveDay) -> None:
@@ -1032,12 +1036,12 @@ def test_a_restart_in_the_middle_of_the_exit_finishes_it(any_day: LiveDay) -> No
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
     day.clock.at(_at(DAY, "15:50"), lambda: setattr(day.broker, "refuse", lambda order: BrokerError("busy") if order.order_type is OrderType.MARKET else None))
-    day.clock.at(_at(DAY, "15:59") + timedelta(seconds=7), day.kill)
+    day.clock.at(_at(DAY, "15:55") + timedelta(seconds=7), day.kill)
     with pytest.raises(Killed):
         day.strategy.executor.run()
     assert len(day.broker.positions) == 2
     day.sent.clear()
-    day.run(_at(DAY, "15:59") + timedelta(seconds=20))
+    day.run(_at(DAY, "15:55") + timedelta(seconds=20))
     assert sorted(symbol for _, symbol in day.markets()) == ["AAA", "BBB"] and day.broker.positions == []
 
 
@@ -1065,7 +1069,7 @@ def test_a_close_queued_overnight_is_followed_not_doubled(any_day: LiveDay) -> N
     def close_that_stays() -> None:
         day.broker.fills_markets = False
 
-    day.clock.at(_at(DAY, "15:58"), close_that_stays)
+    day.clock.at(_at(DAY, "15:54"), close_that_stays)
     day.clock.at(_at(DAY, "16:10"), day.kill)
     with pytest.raises(Killed):
         day.strategy.executor.run()
@@ -1117,7 +1121,7 @@ def test_a_position_without_a_saved_trade_is_named_at_the_start(day: LiveDay, ca
 
 
 def test_the_check_of_a_minute_leaves_the_stocks_to_the_exit_once_it_is_time(day: LiveDay) -> None:
-    """Both stops are lost at 15:57; sending AAA's again takes until after 15:59, so BBB is closed, not protected again."""
+    """Both stops are lost at 15:53; sending AAA's again takes until after 15:55, so BBB is closed, not protected again."""
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
     accept = day.broker._submit_order
@@ -1132,9 +1136,9 @@ def test_the_check_of_a_minute_leaves_the_stocks_to_the_exit_once_it_is_time(day
             day.broker._tell_canceled(day.order(symbol, CLOSED))
         day.broker._submit_order = slow
 
-    day.clock.at(_at(DAY, "15:57") + timedelta(seconds=30), lose_both)
+    day.clock.at(_at(DAY, "15:53") + timedelta(seconds=30), lose_both)
     day.strategy.executor.run()
-    late = [(order.asset.symbol, order.order_type) for moment, order in day.sent if moment >= _at(DAY, "15:58")]
+    late = [(order.asset.symbol, order.order_type) for moment, order in day.sent if moment >= _at(DAY, "15:54")]
     assert late == [("AAA", OrderType.STOP), ("AAA", OrderType.MARKET), ("BBB", OrderType.MARKET)]
 
 
@@ -1161,7 +1165,7 @@ def test_a_fill_is_protected_before_the_next_entry_is_sent(any_day: LiveDay, fil
         ("09:35", "AAA", OrderSide.BUY, OrderType.STOP),
         ("09:35", "AAA", OrderSide.SELL, OrderType.STOP),
         ("09:35", "BBB", OrderSide.SELL, OrderType.STOP),
-        ("15:59", "AAA", OrderSide.SELL, OrderType.MARKET),
+        ("15:55", "AAA", OrderSide.SELL, OrderType.MARKET),
     ]
     assert day.sent[1][1].quantity == 12 and day.broker.positions == []
 
@@ -1275,9 +1279,9 @@ def test_two_ctrl_c_during_the_exit_are_enough_too(day: LiveDay) -> None:
     day.clock.at(_at(DAY, "09:50"), lambda: day.fill("AAA"))
     day.clock.at(_at(DAY, "15:00"), lambda: setattr(day.broker, "confirms_cancels", False))
     for second in (1, 3):
-        day.clock.at(_at(DAY, "15:59") + timedelta(seconds=second), _interrupt)
+        day.clock.at(_at(DAY, "15:55") + timedelta(seconds=second), _interrupt)
     day.strategy.executor.run()
-    assert day.clock.now() <= _at(DAY, "15:59") + timedelta(seconds=5)
+    assert day.clock.now() <= _at(DAY, "15:55") + timedelta(seconds=5)
     assert len(day.broker.positions) == 1
 
 
@@ -1307,7 +1311,7 @@ def test_a_bad_minute_does_not_close_the_positions(day: LiveDay, monkeypatch: py
 
     monkeypatch.setattr(day.strategy.desk, "reconcile", fails_at_noon)
     day.strategy.executor.run()
-    assert day.markets() == [("15 15:59", "AAA")]
+    assert day.markets() == [("15 15:55", "AAA")]
 
 
 # --- a machine asleep over the exit --------------------------------------------------------

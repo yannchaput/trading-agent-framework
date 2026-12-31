@@ -7,6 +7,7 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **Stocks only, the companies delisted since included**; the article also trades ETFs.
 - **A position is capped at 4.9% of the portfolio**, not 5%: 20 of them must fit beside the framework's 2% reserve.
 - **5 bps of slippage a side and Alpaca's fees**; the article has no slippage. The stop is 10% of the ATR away, so costs are a large part of what a trade risks: read the results with them.
+- **Paper and live exit five minutes before the close**, not one: a refused close needs time to be tried again, and what is left stays overnight. A backtest keeps the article's minute.
 - **$10,000 instead of $10 million**: sizes are whole shares, and a stock above $490 is never traded.
 - **A stock new to the monthly list can trade on its first day**: its past opening volumes are read for the sessions before it entered.
 

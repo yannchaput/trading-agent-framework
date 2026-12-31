@@ -1,8 +1,8 @@
 """OrbStrategy: the opening range breakout on stocks in play, long and short, in code only (no LLM).
 
 At 09:35 it ranks the month's 1,000 stocks on the volume of their opening bar against its usual volume, and sends a stop
-entry for the first 20. `Desk` protects each fill with a stop; one minute before the close everything is closed (paper and
-live: `exit_minutes_before_close`).
+entry for the first 20. `Desk` protects each fill with a stop; before the close everything is closed (one minute in
+a backtest, `exit_minutes_before_close` in paper and live).
 
 Paper and live may be stopped, killed or put to sleep at any time. Every hook therefore first asks whether the market is
 open (`_open_session`), and what must not be forgotten is in the state file.
