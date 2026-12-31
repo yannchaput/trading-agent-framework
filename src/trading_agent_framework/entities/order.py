@@ -121,8 +121,14 @@ class Order:
         price: Decimal,
         quantity: Decimal,
         timestamp: datetime | None = None,
+        *,
+        total: Decimal | None = None,
     ) -> None:
-        """Record a fill and update the filled quantity and average price."""
+        """Record a fill and update the filled quantity.
+
+        `total`, when the venue gives it, is every share filled so far. It is used instead of the sum, which is wrong
+        once a fill's message is lost or sent twice; an older one, that comes late, does not lower the count.
+        """
         # price/quantity are already Decimal per this method's signature -- callers
         # (AlpacaTradeStream, OrderTracker) convert at the broker-response boundary
         # via _to_decimal before reaching here.
@@ -133,7 +139,7 @@ class Order:
                 timestamp=timestamp if timestamp is not None else datetime.now(UTC),
             )
         )
-        self.filled_quantity += quantity
+        self.filled_quantity = self.filled_quantity + quantity if total is None else max(self.filled_quantity, total)
 
     def is_active(self) -> bool:
         """Whether the order can still fill."""

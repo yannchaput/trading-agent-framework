@@ -12,7 +12,7 @@ from pathlib import Path
 
 from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.brokers.base import Broker
-from trading_agent_framework.brokers.janus.broker import JanusBroker, slice_values
+from trading_agent_framework.brokers.janus.broker import JanusBroker, heal_missing_prices, slice_values
 from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets
 from trading_agent_framework.brokers.janus.ledger import JanusLedger
 from trading_agent_framework.config.env import TradingMode
@@ -65,6 +65,7 @@ def supervise(build: Callable[[Mapping[str, str] | None], Broker], strategy: str
     ledger = JanusLedger(ledger_path(project_root, mode))
     try:
         account_value = broker.get_account().portfolio_value
+        heal_missing_prices(broker, ledger)
         values = slice_values(broker, ledger, budgets)
         if account_value < sum(values.values(), Decimal(0)):  # the unallocated part would be negative
             slices = ", ".join(f"{name} ${value}" for name, value in values.items())

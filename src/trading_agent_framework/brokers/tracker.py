@@ -162,17 +162,17 @@ class OrderTracker:
         order.status = OrderStatus.NEW
         self.new.append(order)
 
-    def _process_partial_fill(self, order: Order, price: Decimal, filled_quantity: Decimal) -> None:
+    def _process_partial_fill(self, order: Order, price: Decimal, filled_quantity: Decimal, total: Decimal | None) -> None:
         """Record a partial fill on `order` and file it under partially filled."""
         self._remove_from_all_buckets(order)
-        order.add_transaction(price, filled_quantity)
+        order.add_transaction(price, filled_quantity, total=total)
         order.status = OrderStatus.PARTIAL_FILL
         self.partially_filled.append(order)
 
-    def _process_fill(self, order: Order, price: Decimal, filled_quantity: Decimal) -> None:
+    def _process_fill(self, order: Order, price: Decimal, filled_quantity: Decimal, total: Decimal | None) -> None:
         """Record the final fill on `order` and file it under filled."""
         self._remove_from_all_buckets(order)
-        order.add_transaction(price, filled_quantity)
+        order.add_transaction(price, filled_quantity, total=total)
         order.status = OrderStatus.FILL
         self.filled.append(order)
 
@@ -211,8 +211,8 @@ class OrderTracker:
     ) -> None:
         """Apply a broker trade event to `order`, updating buckets and status.
 
-        `total_filled`, when the venue gives it, is every share filled so far: it replaces the sum of the events
-        received, which is wrong once one is lost or sent twice.
+        `total_filled`, when the venue gives it, is every share filled so far (see `Order.add_transaction`). An event
+        that is no fill carries it too, and may be the first to tell of a fill whose own event was lost.
 
         Validation happens before any bucket is touched: a FILLED or
         PARTIALLY_FILLED event missing `price` or `filled_quantity` raises
@@ -221,12 +221,13 @@ class OrderTracker:
         with self.lock:
             if event in (OrderEvent.FILLED, OrderEvent.PARTIALLY_FILLED) and (price is None or filled_quantity is None):
                 raise OrderEventError(f"{event} event for order {order.identifier} requires both price and filled_quantity")
-            filled_before = order.filled_quantity
 
             if event == OrderEvent.MODIFIED:
                 logger.info("Order %s modified; no bucket change", order.identifier)
                 return
 
+            if total_filled is not None and event not in (OrderEvent.FILLED, OrderEvent.PARTIALLY_FILLED):
+                order.filled_quantity = max(order.filled_quantity, total_filled)
             if event == OrderEvent.NEW:
                 self._process_new(order)
             elif event == OrderEvent.PARTIALLY_FILLED:
@@ -234,11 +235,11 @@ class OrderTracker:
                 # with a missing price or filled_quantity raise before reaching here).
                 assert price is not None
                 assert filled_quantity is not None
-                self._process_partial_fill(order, price, filled_quantity)
+                self._process_partial_fill(order, price, filled_quantity, total_filled)
             elif event == OrderEvent.FILLED:
                 assert price is not None
                 assert filled_quantity is not None
-                self._process_fill(order, price, filled_quantity)
+                self._process_fill(order, price, filled_quantity, total_filled)
             elif event == OrderEvent.CANCELED:
                 self._process_canceled(order)
             elif event == OrderEvent.ERROR:
@@ -246,6 +247,4 @@ class OrderTracker:
             else:
                 raise OrderEventError(f"Unhandled order event: {event}")
 
-            if total_filled is not None:
-                order.filled_quantity = max(filled_before, total_filled)  # an older event may come late
             self._notify_listeners(order, event)

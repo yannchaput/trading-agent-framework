@@ -37,8 +37,23 @@ class CountingBroker(FakeBroker):
             "any", order.asset, order.side, quantity=order.quantity, identifier=order.identifier, client_order_id=order.client_order_id, status=status, filled_quantity=D(filled), avg_fill_price=price
         )
 
-    def message(self, order: Order, filled: int, event: OrderEvent = OrderEvent.PARTIALLY_FILLED) -> None:
-        self.tracker.process_trade_event(order, event, price=D(100), filled_quantity=D(filled))
+    def message(self, order: Order, filled: int, event: OrderEvent = OrderEvent.PARTIALLY_FILLED, *, total: int | None = None, price: int = 100) -> None:
+        """One message of the stream; Alpaca's carries the `total` filled so far and its average price."""
+        with self.tracker.lock:
+            if total:
+                order.avg_fill_price = D(price)
+            self.tracker.process_trade_event(order, event, price=D(price), filled_quantity=D(filled), total_filled=None if total is None else D(total))
+
+    def message_during_the_next_read(self, order: Order, filled: int, event: OrderEvent, *, total: int) -> None:
+        """The venue answers what `answers` said last, but a message comes before that answer does."""
+
+        def pull(identifier: str) -> Order | None:
+            del self.pull_order
+            answer = self.pull_order(identifier)
+            self.message(order, filled, event, total=total)
+            return answer
+
+        self.pull_order = pull
 
 
 @pytest.fixture
@@ -92,43 +107,103 @@ def test_a_read_teaches_the_slice_a_partial_fill_whose_message_was_lost(broker: 
 def test_a_message_that_comes_after_the_read_is_not_counted_twice(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
     venue.answers(order, 4)
     broker.pull_order(order.identifier)
-    venue.message(order, 4)
+    venue.message(order, 4, total=4)
     assert _held(broker) == 4
 
 
-def test_a_read_corrects_a_message_that_came_twice(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
-    venue.answers(order, 4)
-    venue.message(order, 4)
-    venue.message(order, 4)
-    assert _held(broker) == 8
-    broker.pull_order(order.identifier)
+def test_a_message_that_came_twice_counts_once(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
+    venue.message(order, 4, total=4)
+    venue.message(order, 4, total=4)
     assert _held(broker) == 4
 
 
-def test_a_message_that_comes_during_the_read_makes_the_next_sync_read_again(broker: JanusBroker, venue: CountingBroker, order: Order, monkeypatch: pytest.MonkeyPatch) -> None:
-    venue.answers(order, 1)
-    answer = venue.remote_orders[order.identifier]
-
-    def answer_then_fill(identifier: str) -> Order | None:
-        monkeypatch.undo()
-        venue.answers(order, 3)
-        venue.message(order, 2)
-        return answer
-
-    monkeypatch.setattr(venue, "pull_order", answer_then_fill)
+@pytest.mark.parametrize("status", [OrderStatus.NEW, PART])
+@pytest.mark.parametrize(("filled", "event"), [(3, OrderEvent.PARTIALLY_FILLED), (6, OrderEvent.FILLED)])
+def test_a_fill_that_comes_during_a_read_is_booked_with_its_own_price(
+    broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order, status: OrderStatus, filled: int, event: OrderEvent
+) -> None:
+    venue.answers(order, 0 if status is OrderStatus.NEW else 2, status)
+    if status is PART:
+        venue.remote_orders[order.identifier].avg_fill_price = D(90)
+    venue.message_during_the_next_read(order, filled, event, total=filled)
     broker.pull_order(order.identifier)
-    assert _held(broker) == 3
+    row = ledger.order("one", order.identifier)
+    assert row is not None and (row.filled_quantity, row.avg_fill_price) == (D(filled), D(100))
+    assert row.status == ("fill" if filled == 6 else "partial_fill")
+    assert _held(broker) == filled and broker.get_account().cash == 5000 - 100 * filled
 
 
-def test_an_order_is_read_again_only_after_a_new_message(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
+def test_an_older_answer_does_not_lower_the_count(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:
+    venue.message(order, 5, total=5)
+    venue.answers(order, 3)
+    broker.pull_order(order.identifier)
+    assert _held(broker) == 5
+    venue.message(order, 0, OrderEvent.CANCELED, total=5)
+    broker.pull_order(order.identifier)
+    assert _held(broker) == 5 and ledger.open_orders("one") == []
+
+
+def test_the_end_read_by_a_refresh_does_not_lower_the_count(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:
+    venue.message(order, 5, total=5)
+    venue.answers(order, 3)
+    broker.pull_order(order.identifier)
+    venue.answers(order, 3, CANCELED)
+    broker.refresh_order(order)
+    assert _held(broker) == 5 and ledger.open_orders("one") == []
+
+
+def test_the_end_of_an_order_is_booked_even_with_an_older_count(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:
+    venue.answers(order, 5)
+    broker.pull_order(order.identifier)
+    venue.tracker.untrack(order)
+    venue.answers(order, 3, CANCELED)
+    broker.pull_order(order.identifier)
+    assert _held(broker) == 5 and ledger.open_orders("one") == []
+
+
+def test_a_read_that_changes_nothing_does_not_take_the_write_lock(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order, monkeypatch: pytest.MonkeyPatch) -> None:
     venue.answers(order, 4)
     broker.pull_order(order.identifier)
-    _held(broker), _held(broker)
-    assert venue.reads == 1
-    venue.answers(order, 5, CANCELED)  # the message of the fifth share was lost too
-    venue.message(order, 0, OrderEvent.CANCELED)
-    assert _held(broker) == 5 and _held(broker) == 5
-    assert venue.reads == 2
+    monkeypatch.setattr(ledger, "write_lock", lambda: pytest.fail("nothing to write"))
+    assert broker.pull_order(order.identifier) is not None
+
+
+@pytest.mark.parametrize("status", [FILL, CANCELED])
+def test_a_filled_row_without_a_price_heals_whichever_slice_reads(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, config: Path, order: Order, status: OrderStatus) -> None:
+    other_venue = _venue("two")
+    other = JanusBroker(other_venue, ledger, config, lambda after: [])
+    with ledger.write_lock():  # what a race of an older version left behind
+        ledger.update_order(order.identifier, status, D(6), None, NOW)
+    other_venue.answers(order, 6, status)
+    other.pull_positions()
+    row = ledger.order("one", order.identifier)
+    assert row is not None and (row.status, row.filled_quantity, row.avg_fill_price) == (status.value, D(6), D(100))
+    assert _held(broker) == 6 and venue.reads == 0
+
+
+def test_a_row_without_a_price_waits_for_an_answer_that_is_not_older(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:
+    with ledger.write_lock():
+        ledger.update_order(order.identifier, FILL, D(6), None, NOW)
+    venue.answers(order, 2)
+    with pytest.raises(BrokerError, match="no fill price"):
+        broker.pull_positions()
+    venue.answers(order, 6, FILL)
+    assert _held(broker) == 6
+
+
+def test_a_reader_never_sees_the_sum_of_a_doubled_message(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
+    venue.message(order, 4, total=4)
+    counts: list[D] = []
+
+    class Watched(Order):
+        def __setattr__(self, name: str, value: object) -> None:
+            super().__setattr__(name, value)
+            if name == "filled_quantity":
+                counts.append(self.filled_quantity)
+
+    order.__class__ = Watched
+    venue.message(order, 4, total=4)
+    assert set(counts) <= {D(4)}
 
 
 def test_a_strategy_that_reads_no_order_makes_no_request(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
@@ -138,12 +213,15 @@ def test_a_strategy_that_reads_no_order_makes_no_request(broker: JanusBroker, ve
     assert _held(broker) == 6 and venue.reads == 0
 
 
-@pytest.mark.parametrize("parts", [[], [4, 4]])
-def test_a_filled_order_counts_for_its_whole_quantity(broker: JanusBroker, venue: CountingBroker, order: Order, parts: list[int]) -> None:
-    for part in parts:  # lost, or sent twice
-        venue.message(order, part)
-    venue.message(order, 2, OrderEvent.FILLED)
+def test_a_message_repairs_the_lost_one_before_it(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
+    venue.message(order, 2, OrderEvent.FILLED, total=6)
     assert _held(broker) == 6 and venue.reads == 0
+
+
+def test_messages_without_a_total_are_added(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
+    venue.message(order, 2)
+    venue.message(order, 4, OrderEvent.FILLED)
+    assert _held(broker) == 6
 
 
 def test_an_order_believed_cancelled_that_fills_later_still_reaches_the_slice(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:

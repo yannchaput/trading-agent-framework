@@ -4,13 +4,12 @@ It wraps the real broker. Reads (`get_account`, `pull_positions`) return only th
 for this strategy; every order is checked against that slice and the real account inside the ledger's write
 lock, then sent through the real broker and booked. Fills are copied from the shared tracker into the ledger
 before each read and order (pull model) by the calling thread, strategy or agent worker; never by the stream thread.
-The tracker adds up messages, so it is wrong once one is lost or sent twice: when the strategy asks the real broker
-about an order (`pull_order`), that answer replaces the tracker's count.
+A message can be lost and an answer can be old: a row takes the largest fill that the messages, the real broker's
+answer to `pull_order` or the row itself knows, with the price that goes with it.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, timedelta
@@ -33,9 +32,6 @@ from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, JanusRefusedError
 
 logger = logging.getLogger(__name__)
-
-type _Seen = tuple[OrderStatus, Decimal]
-"""A tracked order's status and filled shares: any change means that a new message came."""
 
 DividendFetcher = Callable[[date], list[DividendActivity]]
 """Returns the account's dividend activities paid strictly after the given day."""
@@ -115,17 +111,24 @@ def _row_opens(side: str, held: Decimal) -> bool:
     return held >= 0 if side == OrderSide.BUY else held <= 0
 
 
-def _fills(order: Order) -> Decimal:
-    """Shares traded; a filled order traded all of them, even when the message of a part was lost or came twice."""
-    return order.quantity if order.is_filled() and order.quantity is not None else order.filled_quantity
-
-
 def _fill_price(order: Order) -> Decimal | None:
     """The broker's average fill price, else the average of the fills the tracker recorded."""
     if order.avg_fill_price is not None or not order.transactions:
         return order.avg_fill_price
     filled = sum((t.quantity for t in order.transactions), Decimal(0))
     return sum((t.quantity * t.price for t in order.transactions), Decimal(0)) / filled
+
+
+def heal_missing_prices(real: Broker, ledger: JanusLedger) -> None:
+    """Read again the orders of any strategy booked as filled without a price: one such row blocks every slice.
+
+    Nothing is asked when there is none. An older version could leave one behind.
+    """
+    for row in ledger.unpriced_orders():
+        order = real.pull_order(row.identifier)
+        if order is not None and order.avg_fill_price is not None and order.filled_quantity >= row.filled_quantity:
+            ledger.book_missing_price(row.identifier, order.filled_quantity, order.avg_fill_price)
+            logger.warning("Janus: order %s of %s (%s) had no fill price, booked at %s.", row.identifier, row.strategy, row.symbol, order.avg_fill_price)
 
 
 class JanusBroker(Broker):
@@ -152,7 +155,6 @@ class JanusBroker(Broker):
         self.config = config
         self.fetch_dividends = fetch_dividends
         self._dividend_day: date | None = None
-        self._reads: dict[str, tuple[_Seen, Order]] = {}  # the real broker's last answer about a tracked order, and what the tracker said then
         self._verified_budget = self._budget()  # `supervise` checked that the budgets fit the account
         self._shorts = self._read_shorts()
         self.allow_short = self.strategy_name in self._shorts
@@ -217,50 +219,32 @@ class JanusBroker(Broker):
             BrokerError: An order is filled but carries no fill price (booking it would corrupt the slice).
         """
         for row in self.ledger.open_orders(self.strategy_name):
-            order = self._order_to_book(row.identifier)
-            if order is None:
-                continue
-            if _fills(order) > 0 and _fill_price(order) is None:
+            order = self._current_order(row.identifier)
+            if order is not None and not self._book_locked(row, order):
                 raise BrokerError(f"Janus: order {order.identifier} ({order.asset.symbol}) has filled shares but no fill price.")
-            self._book_locked(row, order)
 
-    def _book_locked(self, row: LedgerOrder, order: Order) -> None:
-        """Write an order's status and total fill on its row; the caller holds `write_lock()`.
+    def _known(self, row: LedgerOrder, order: Order) -> tuple[OrderStatus, Decimal, Decimal | None]:
+        """An order's status, and its largest fill known with its own price, out of `order`, the tracked order and the row.
 
-        Always a total, never an addition, so the same fill can be booked any number of times. Fewer shares than the
-        row has are booked only when this process's own messages explain the excess (one came twice): otherwise
-        another process, or an earlier read, simply knew more.
+        The tracked order gives the status, read together with its fill: Alpaca shows `pending_cancel` as cancelled
+        although the order can still fill.
         """
-        filled, price = _fills(order), _fill_price(order)
-        if filled < row.filled_quantity:
-            tracked = self.tracker.get_tracked_order(row.identifier)
-            if tracked is None or tracked.filled_quantity < row.filled_quantity:
-                return
-        if (order.status.value, filled, price) != (row.status, row.filled_quantity, row.avg_fill_price):
-            self.ledger.update_order(row.identifier, order.status, filled, price, self.clock.now())
+        with self.tracker.lock:
+            tracked = self.tracker.get_tracked_order(row.identifier) or order
+            fills = [(tracked.filled_quantity, _fill_price(tracked)), (order.filled_quantity, _fill_price(order)), (row.filled_quantity, row.avg_fill_price)]
+            return tracked.status, *max(fills, key=lambda fill: (fill[0], fill[1] is not None))
 
-    def _order_to_book(self, identifier: str) -> Order | None:
-        """The order as the tracker sees it, unless the strategy asked the real broker about it: then that answer.
+    def _book_locked(self, row: LedgerOrder, order: Order) -> bool:
+        """Write what is known of an order on its row; False, and nothing written, when its filled shares have no price.
 
-        It is asked again only when a message came since. The end of a tracked order always comes from the tracker:
-        Alpaca shows `pending_cancel` as cancelled although the order can still fill.
+        The caller holds `write_lock()`. Always a total, never an addition: the same fill can be booked any number of times.
         """
-        tracked = self.tracker.get_tracked_order(identifier)
-        if tracked is None or tracked.is_filled() or identifier not in self._reads:
-            return tracked or self.real.pull_order(identifier)
-        seen, answer = self._reads[identifier]
-        if seen != (tracked.status, tracked.filled_quantity):
-            answer = self._ask(identifier) or tracked
-        return dataclasses.replace(answer, status=tracked.status)
-
-    def _ask(self, identifier: str) -> Order | None:
-        """The real broker's answer about an order, remembered while the order is tracked."""
-        tracked = self.tracker.get_tracked_order(identifier)
-        seen = None if tracked is None else (tracked.status, tracked.filled_quantity)  # before the request: a message during it counts as new
-        answer = self.real.pull_order(identifier)
-        if seen is not None and answer is not None:
-            self._reads[identifier] = (seen, answer)
-        return answer
+        status, filled, price = self._known(row, order)
+        if filled > 0 and price is None:
+            return False
+        if (status.value, filled, price) != (row.status, row.filled_quantity, row.avg_fill_price):
+            self.ledger.update_order(row.identifier, status, filled, price, self.clock.now())
+        return True
 
     def _current_order(self, identifier: str) -> Order | None:
         """The order as the shared tracker sees it, else as the real broker reads it; None when unknown."""
@@ -275,6 +259,7 @@ class JanusBroker(Broker):
         Raises:
             BrokerError: See `_sync_fills_locked`.
         """
+        heal_missing_prices(self.real, self.ledger)
         today = self.clock.now().date()
         fetched = self._fetch_dividends() if self._dividend_day != today else None
         with self.ledger.write_lock():
@@ -627,13 +612,9 @@ class JanusBroker(Broker):
         except BrokerError as exc:
             logger.warning("Janus: could not re-read replaced order %s (%s); kept its synced fills.", order.identifier, exc)
             return
-        if final is None:
-            return
-        price = _fill_price(final)
-        if final.filled_quantity > 0 and price is None:
+        row = self.ledger.order(self.strategy_name, order.identifier)
+        if final is not None and row is not None and not self._book_locked(row, final):
             logger.warning("Janus: replaced order %s shows %s filled shares but no fill price; kept its synced fill.", final.identifier, final.filled_quantity)
-            return
-        self.ledger.update_order(order.identifier, final.status, final.filled_quantity, price, self.clock.now())
 
     def close_position(self, asset: Asset, fraction: Decimal = Decimal(1)) -> Order | None:
         """Close `fraction` of the slice's position in `asset` through `submit_order` (a short is bought back); `None` when it holds none."""
@@ -697,15 +678,20 @@ class JanusBroker(Broker):
 
         Also for an order whose row is closed: one that only read as cancelled may have filled more, or work again.
         """
-        answer = self._ask(identifier)
-        if answer is None or (_fills(answer) > 0 and _fill_price(answer) is None):
-            return answer
-        with self.ledger.write_lock():
-            row = self.ledger.order(self.strategy_name, identifier)
-            if row is not None and row.status not in (OrderStatus.FILL, "replaced"):  # nothing more can happen to those
-                tracked = self.tracker.get_tracked_order(identifier)
-                self._book_locked(row, answer if tracked is None else dataclasses.replace(answer, status=tracked.status))
+        answer = self.real.pull_order(identifier)
+        if answer is not None and self._is_news(answer):
+            with self.ledger.write_lock():
+                row = self.ledger.order(self.strategy_name, identifier)  # again: another process may have booked it since
+                if row is not None:
+                    self._book_locked(row, answer)
         return answer
+
+    def _is_news(self, answer: Order) -> bool:
+        """Whether an answer changes its row: every process waits on the write lock, so it is not taken for nothing."""
+        row = self.ledger.order(self.strategy_name, answer.identifier)
+        if row is None or row.status in (OrderStatus.FILL, "replaced"):  # nothing more can happen to those
+            return False
+        return self._known(row, answer) != (row.status, row.filled_quantity, row.avg_fill_price)
 
     def find_lost_order(self, order: Order) -> Order | None:
         """The real broker looks for it; once found, it is booked to this slice, as `submit_order` could not."""

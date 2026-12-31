@@ -161,11 +161,13 @@ class LiveBroker(FakeBroker):
         order.avg_fill_price = price
         if quantity == rest and order in self.pending_cancels:
             self.pending_cancels.remove(order)
+        total = order.filled_quantity + quantity
         if (remote := self.remote_orders.get(order.identifier)) is not None:
-            remote.filled_quantity, remote.avg_fill_price = remote.filled_quantity + quantity, price
+            total = remote.filled_quantity + quantity
+            remote.filled_quantity, remote.avg_fill_price = total, price
         if moves_position:
             self.move(order, quantity)
-        self.tracker.process_trade_event(order, OrderEvent.FILLED if quantity == rest else OrderEvent.PARTIALLY_FILLED, price=price, filled_quantity=quantity)
+        self.tracker.process_trade_event(order, OrderEvent.FILLED if quantity == rest else OrderEvent.PARTIALLY_FILLED, price=price, filled_quantity=quantity, total_filled=total)
 
     def move(self, order: Order, quantity: D) -> None:
         """Change the position by a fill; crossing zero is what the desk must never cause."""
@@ -671,7 +673,7 @@ def test_partial_fill_reported_twice_does_not_complete_the_entry(tmp_path: Path)
     entry = rig.broker.submitted[0]
     rig.broker.partial_at_venue(entry, D(2), D(101))
     for _ in range(2):
-        rig.broker.tracker.process_trade_event(entry, OrderEvent.PARTIALLY_FILLED, price=D(101), filled_quantity=D(2))
+        rig.broker.tracker.process_trade_event(entry, OrderEvent.PARTIALLY_FILLED, price=D(101), filled_quantity=D(2), total_filled=D(2))
     rig.deliver()
     rig.desk.reconcile()
     assert rig.broker.canceled == [entry]
@@ -1020,7 +1022,8 @@ class RandomVenue(LiveBroker):
         """Report an event once, or never, or twice for a partial fill."""
         times = self.luck.choice([0, 1, 1, 1, 1, 2 if event is OrderEvent.PARTIALLY_FILLED else 1])
         for _ in range(times if self.get_tracked_order(order.identifier) is not None else 0):
-            self.tracker.process_trade_event(order, event, price=D(100), filled_quantity=quantity)
+            order.avg_fill_price = D(100)
+            self.tracker.process_trade_event(order, event, price=D(100), filled_quantity=quantity, total_filled=self.traded.get(order.identifier, D(0)))
 
     def live(self) -> None:
         """Let a little time act on every working order."""
