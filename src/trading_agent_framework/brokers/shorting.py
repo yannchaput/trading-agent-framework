@@ -5,7 +5,7 @@ Every order opens or closes, never both: a position is never taken across zero.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable
 from decimal import Decimal
 
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, PositionSide
@@ -21,14 +21,9 @@ def signed_quantity(position: Position | None) -> Decimal:
     return -quantity if position.side is PositionSide.SHORT else quantity
 
 
-def short_value(quantities: Mapping[str, Decimal], prices: Mapping[str, Decimal]) -> Decimal:
-    """Value of the shorts, as a positive amount.
-
-    Args:
-        quantities: Signed shares per symbol.
-        prices: Price per share; needed for the short symbols only.
-    """
-    return sum((-quantity * prices[symbol] for symbol, quantity in quantities.items() if quantity < 0), Decimal(0))
+def held_quantity(positions: Iterable[Position], symbol: str) -> Decimal:
+    """Signed shares held in one stock: negative for a short, 0 without a position."""
+    return signed_quantity(next((position for position in positions if position.asset.symbol == symbol), None))
 
 
 def is_opening(order: Order) -> bool:

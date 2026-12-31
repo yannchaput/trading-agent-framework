@@ -22,7 +22,7 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.stats_store import LLMStatsStore, llm_stats_db_path
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
-from trading_agent_framework.brokers.shorting import is_opening, refusal, signed_quantity
+from trading_agent_framework.brokers.shorting import held_quantity, is_opening, refusal, signed_quantity
 from trading_agent_framework.config.env import TradingMode, find_project_root
 from trading_agent_framework.core.executor import StrategyExecutor
 from trading_agent_framework.core.indicators import Indicators
@@ -708,7 +708,7 @@ class Strategy:
         # Used by a closing order only, whose side is the closing side: every open order on it is a closing one.
         open_closing = sum(((o.quantity or Decimal(0)) - o.filled_quantity for o in orders if o.asset == order.asset and o.side is order.side), Decimal(0))
         positions = self.broker.pull_positions()
-        held = signed_quantity(next((p for p in positions if p.asset.symbol == order.asset.symbol), None))
+        held = held_quantity(positions, order.asset.symbol)
         if reason := refusal(order, held, open_closing, allow_short=self.broker.allow_short):
             raise OrderValidationError(reason)
         if opens:

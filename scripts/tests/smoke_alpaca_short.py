@@ -44,7 +44,6 @@ from collections.abc import Callable, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
-from types import FrameType
 from typing import Any, NamedTuple, cast
 
 from dotenv import load_dotenv
@@ -100,10 +99,10 @@ def _load_credentials() -> AlpacaCredentials:
 
 
 def _wait_until[T](read: Callable[[], T | None], what: str) -> T:
-    """Poll `read` until it returns something."""
+    """Poll `read` until its answer is truthy, and return it."""
     deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        if (result := read()) is not None:
+        if result := read():
             return result
         time.sleep(POLL_INTERVAL_SECONDS)
     raise SmokeTestFailure(f"Timed out after {WAIT_TIMEOUT_SECONDS}s waiting for {what}")
@@ -156,9 +155,9 @@ def _clean_up(broker: AlpacaBroker) -> bool:
     """
     steps: list[tuple[str, Callable[[], object]]] = [
         ("cancel the open orders", lambda: _cancel_open_orders(broker)),
-        ("see the orders ended", lambda: _wait_until(lambda: None if _open_orders(broker) else True, "the open orders to end")),
+        ("see the orders ended", lambda: _wait_until(lambda: not _open_orders(broker), "the open orders to end")),
         ("close the position", lambda: broker.close_position(Asset(SYMBOL))),
-        ("see the position gone", lambda: _wait_until(lambda: None if _is_held(broker) else True, "the position to be gone")),
+        ("see the position gone", lambda: _wait_until(lambda: not _is_held(broker), "the position to be gone")),
     ]
     clean = True
     for what, step in steps:
@@ -279,7 +278,7 @@ def _close_during_the_cancel(broker: AlpacaBroker, stop: Order) -> str:
         # Accepted now, so the stop was the reason.
         close = broker.submit_order(_market_order(stop.side, OrderIntent.CLOSE))
     closed = _wait_for_status(broker, close, "filled")
-    _wait_until(lambda: None if _is_held(broker) else True, "the position to be gone")
+    _wait_until(lambda: not _is_held(broker), "the position to be gone")
     if refusal is not None:
         return "PASS"
     sent_at, ended_at = getattr(closed.raw, "submitted_at", None), getattr(ended.raw, "canceled_at", None)
@@ -333,18 +332,13 @@ def _print_verdict(what: str, verdict: str) -> None:
     print(f"\n{verdict}: {what}.")
 
 
-def _interrupt(signum: int, frame: FrameType | None) -> None:
-    """A SIGTERM ends the script as Ctrl-C does, with its cleanup."""
-    raise KeyboardInterrupt
-
-
 def main() -> int:
     """Run the check on the paper account.
 
     Returns:
         The process exit code: 0 when every answer is PASS, 3 when one is NOT SEEN, 1 on failure.
     """
-    previous = signal.signal(signal.SIGTERM, _interrupt)
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)  # a SIGTERM ends the script as Ctrl-C does, with its cleanup
     try:
         return _run()
     finally:

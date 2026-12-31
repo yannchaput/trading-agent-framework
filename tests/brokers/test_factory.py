@@ -48,7 +48,7 @@ def test_the_alpaca_builder_reads_trading_and_data_credentials_but_not_news(monk
 
     captured: dict[str, object] = {}
 
-    def fake_from_credentials(cls, strategy_name, *, trading, data, news, with_stream=True):
+    def fake_from_credentials(cls, strategy_name, *, trading, data, news, with_stream=True, allow_short=False):
         captured.update(trading=trading, data=data, news=news)
         return _fake_broker(strategy_name)
 

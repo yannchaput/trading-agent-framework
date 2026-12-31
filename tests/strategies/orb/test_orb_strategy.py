@@ -395,7 +395,7 @@ def test_an_unexpected_error_is_not_fatal_on_paper(tmp_path: Path, monkeypatch: 
     def fails(strategy: OrbStrategy) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(OrbStrategy, "_picks", fails)
+    monkeypatch.setattr(OrbStrategy, "_live_picks", fails)
 
     clock = FakeClock(et(2026, 9, 14, 9, 36), [make_session(date(2026, 9, 14))])
     with pytest.raises(RuntimeError, match="boom"):  # the executor logs it and goes on to the next minute

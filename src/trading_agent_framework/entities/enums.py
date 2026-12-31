@@ -91,6 +91,9 @@ ACTIVE_ORDER_STATUSES: frozenset[OrderStatus] = frozenset(
     }
 )
 
+# What a venue may report for an order that will not change again (UNKNOWN is a gap in our mapping, not an outcome).
+ENDED_ORDER_STATUSES: frozenset[OrderStatus] = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
+
 _OPEN_EQUIVALENCE_CLASS = frozenset({OrderStatus.OPEN, OrderStatus.NEW, OrderStatus.SUBMITTED})
 
 

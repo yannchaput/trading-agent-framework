@@ -22,7 +22,7 @@ from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus
+from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -31,8 +31,6 @@ from trading_agent_framework.utils.errors import OrderValidationError
 
 logger = logging.getLogger(__name__)
 
-# What a venue may report for an order that will not change again (UNKNOWN is a gap in our mapping, not an outcome).
-_SETTLED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
 _LOST_ORDER_LIMIT = 500  # recent orders searched for a lost one: the most Alpaca returns in one request
 
 
@@ -107,7 +105,7 @@ class Broker(ABC):
             BrokerError: the lookup failed; `order` is unchanged and may still be live.
         """
         real = answer or self.pull_order(order.identifier)
-        if real is None or real is order or real.status not in _SETTLED:
+        if real is None or real is order or real.status not in ENDED_ORDER_STATUSES:
             return
         logger.warning("%s %s is %s at the broker: no event was received", order.side, order.asset.symbol, real.status)
         with self.tracker.lock:  # a stream event of the same fill comes wholly before (overwritten) or after (ignored)
@@ -137,7 +135,7 @@ class Broker(ABC):
                 continue
             order.set_identifier(real.identifier)
             order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
-            if real.status not in _SETTLED and self.get_tracked_order(order.identifier) is None:
+            if real.status not in ENDED_ORDER_STATUSES and self.get_tracked_order(order.identifier) is None:
                 self.tracker.track_unprocessed(order)
             found.append(order)
         return found

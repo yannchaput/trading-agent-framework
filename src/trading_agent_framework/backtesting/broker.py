@@ -27,7 +27,7 @@ from trading_agent_framework.backtesting.ledger import EquitySample, FillRecord,
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
 from trading_agent_framework.brokers.news import NewsProvider
-from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, short_value, signed_quantity
+from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, signed_quantity
 from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.config.env import find_project_root
 from trading_agent_framework.entities.account import AccountBalances
@@ -76,7 +76,9 @@ class _Projection:
     """What `BacktestBroker._pending` will have done to the account once it all fills."""
 
     cash: Decimal
-    pending_sells: dict[Asset, Decimal]
+    # Pending quantity on each side of each asset. A position never crosses zero, so on the side that closes a
+    # holding every pending order is a closing one.
+    pending_by_side: dict[tuple[Asset, OrderSide], Decimal]
 
 
 _TWO_THREADS = (
@@ -516,14 +518,12 @@ class BacktestBroker(Broker):
 
         A short filled after `cutoff` is valued at that fill: its proceeds entered cash at that price.
         """
-        quantities: dict[str, Decimal] = {}
-        prices: dict[str, Decimal] = {}
+        shorts = Decimal(0)
         for asset, position in self._positions.items():
             if position.side is PositionSide.SHORT:
                 filled_at, fill_price = self._last_fills[asset]
-                quantities[asset.symbol] = signed_quantity(position)
-                prices[asset.symbol] = fill_price if filled_at > cutoff else self._holding_price(asset, position, cutoff)
-        return free_cash(self._cash, short_value(quantities, prices))
+                shorts += position.quantity * (fill_price if filled_at > cutoff else self._holding_price(asset, position, cutoff))
+        return free_cash(self._cash, shorts)
 
     # --- pending-order projection -------------------------------------------------------
 
@@ -543,7 +543,7 @@ class BacktestBroker(Broker):
         return None if bar is None else bar.close
 
     def _projection(self, cutoff: datetime) -> _Projection:
-        """Cash and per-asset sell quantity once every currently pending order has filled.
+        """Cash once every currently pending order has filled.
 
         Pending sells are *credited* here, deliberately: orders fill in submission order, so a
         rebalance that submits its sells before its buys really is funded by those sells (the
@@ -554,13 +554,13 @@ class BacktestBroker(Broker):
         back (a cover spends it once and frees it twice), and a closing stop gives nothing as it may never trigger.
         """
         cash = self._free_cash(cutoff) if self.allow_short else self._cash
-        pending_sells: dict[Asset, Decimal] = {}
+        pending_by_side: dict[tuple[Asset, OrderSide], Decimal] = {}
         for pending in self._pending.values():
             order = pending.order
             if order.quantity is None:  # notional orders never reach `_pending`
                 continue
-            if order.side is OrderSide.SELL:
-                pending_sells[order.asset] = pending_sells.get(order.asset, Decimal(0)) + order.quantity
+            key = (order.asset, order.side)
+            pending_by_side[key] = pending_by_side.get(key, Decimal(0)) + order.quantity
             if self.allow_short and not is_opening(order) and order.order_type in _STOP_TYPES:
                 continue
             price = self._estimated_price(order, cutoff)
@@ -571,7 +571,7 @@ class BacktestBroker(Broker):
                 cash -= notional + fee
             else:
                 cash += notional - fee
-        return _Projection(cash=cash, pending_sells=pending_sells)
+        return _Projection(cash=cash, pending_by_side=pending_by_side)
 
     def _projected_rejection_reason(self, order: Order) -> str | None:
         """Why submitting `order` is already impossible given what is pending, else `None`.
@@ -585,16 +585,15 @@ class BacktestBroker(Broker):
         symbol = order.asset.symbol
         now = self.clock.now()
         projection = self._projection(now)
+        pending = projection.pending_by_side.get((order.asset, order.side), Decimal(0))
         if self.allow_short or order.intent is not None:
-            # A position never crosses zero, so any open order on the closing side is a closing one.
-            open_closing = sum((p.order.quantity or Decimal(0) for p in self._pending.values() if p.asset == order.asset and p.order.side is order.side), Decimal(0))
-            refused = refusal(order, signed_quantity(self._positions.get(order.asset)), open_closing, allow_short=self.allow_short)
+            refused = refusal(order, signed_quantity(self._positions.get(order.asset)), pending, allow_short=self.allow_short)
             if refused is not None or not is_opening(order):
                 return refused
         elif order.side is OrderSide.SELL:
             existing = self._positions.get(order.asset)
             held = existing.quantity if existing is not None and existing.side is PositionSide.LONG else Decimal(0)
-            available = held - projection.pending_sells.get(order.asset, Decimal(0))
+            available = held - pending
             if order.quantity > available:
                 pending_note = "" if available == held else f" ({held} held, the rest already pending sale)"
                 return f"insufficient position: selling {order.quantity} {symbol}, available {available}{pending_note}"

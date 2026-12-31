@@ -33,8 +33,7 @@ class DayPagedData(BacktestDataSource):
         Args:
             inner: Source of the sessions, of the other timesteps and of the company data.
             days: Cache of one day of minute bars.
-            keep_days: Number of sessions held in memory, at least 1; also how far back `bars()` looks, so a stock without a
-                trade in them has no price. Use 1 only for a strategy that holds nothing overnight.
+            keep_days: Number of sessions held in memory, at least 1; also how far back `bars()` looks.
             prepare: Applied once to each asset's session bars as they are loaded (e.g. to add columns).
         """
         self._inner = inner

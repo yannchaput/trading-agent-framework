@@ -37,7 +37,7 @@ from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
 from trading_agent_strategies.common.json_state import atomic_write_json
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.live_data import daily_frames, live_list, still_changing
+from trading_agent_strategies.orb.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
 from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
@@ -493,9 +493,11 @@ def test_the_picks_bars_are_read_once_more_after_the_close_for_the_log_only(day:
     assert ("AAA high 101.0 -> 101.5, low 99.5 -> 99.5" in told[0]) is changed
 
 
-@pytest.mark.parametrize("error", [RuntimeError("connection lost"), make_api_error(429)], ids=["failure", "too many requests"])
-def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception) -> None:
-    monkeypatch.setattr("trading_agent_strategies.common.all_stocks.intraday.sleep", lambda seconds: pytest.fail("a wait in real time"))
+@pytest.mark.parametrize(("error", "waits"), [(RuntimeError("connection lost"), []), (make_api_error(429), [60.0])], ids=["failure", "too many requests"])
+def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception, waits: list[float]) -> None:
+    """After the close, too many requests may be waited out once: no order is pending any more."""
+    waited: list[float] = []
+    monkeypatch.setattr("trading_agent_strategies.common.all_stocks.intraday.sleep", waited.append)
 
     def bar() -> tuple[float, float, float, float, float]:
         if day.clock.now() >= _at(DAY, "16:00"):
@@ -504,7 +506,7 @@ def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pyt
 
     reads = _today_as(day, bar)
     day.run(_at(DAY, "08:00"))
-    assert len([moment for moment, _ in reads if moment >= "09:36:00"]) == 1
+    assert waited == waits and len([moment for moment, _ in reads if moment >= "09:36:00"]) == 1 + len(waits)
     assert len([message for message in _logged(caplog, logging.WARNING) if "since the entries" in message]) == 1
     assert _logged(caplog) == [] and day.entries() == ["AAA", "BBB"]
 
@@ -1386,3 +1388,13 @@ def test_the_requests_of_a_morning_with_1000_stocks(day: LiveDay, monkeypatch: p
     assert day.market.count("1Day") == 28
     # 2 batches of 500 for each of the 14 past days, then four readings of today.
     assert day.market.count("5Min") == 28 + 8
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, "iex"), ("", "iex"), ("iex", "iex"), (" SIP ", "sip")])
+def test_alpaca_data_feed(raw: str | None, expected: str) -> None:
+    assert alpaca_data_feed({} if raw is None else {"ALPACA_DATA_FEED": raw}) == expected
+
+
+def test_alpaca_data_feed_rejects_an_unknown_feed() -> None:
+    with pytest.raises(ConfigurationError, match="ALPACA_DATA_FEED"):
+        alpaca_data_feed({"ALPACA_DATA_FEED": "otc"})

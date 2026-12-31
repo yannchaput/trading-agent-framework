@@ -23,7 +23,7 @@ from trading_agent_framework.backtesting.time_window import PredefinedWindow, ba
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client
 from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient
 from trading_agent_framework.brokers.base import Broker
-from trading_agent_framework.config.env import AlpacaCredentials, TradingMode, alpaca_data_feed
+from trading_agent_framework.config.env import AlpacaCredentials, TradingMode
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
@@ -36,7 +36,7 @@ from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.data import ATR_BARS, FEED, OrbData, orb_data, split_today
 from trading_agent_strategies.orb.desk import Desk
-from trading_agent_strategies.orb.live_data import LiveData, Morning, split_this_morning
+from trading_agent_strategies.orb.live_data import LiveData, Morning, alpaca_data_feed, split_this_morning
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Candidate, Pick, build_candidates, enough_bars, select
 from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
@@ -167,7 +167,7 @@ class OrbStrategy(OrderLoggingStrategy):
             raise FatalStrategyError(f"positions held overnight, although ORB closes everything: {held}")
         self.clock.max_wait_slice = 60.0  # on this run's clock only, and before the first entry is sent
         try:
-            self.desk.enter(self._picks())
+            self.desk.enter(self._backtest_picks())
         except FatalStrategyError:
             raise
         except Exception as exc:  # the executor would log it and go on: a failed day would look like a quiet one
@@ -261,7 +261,7 @@ class OrbStrategy(OrderLoggingStrategy):
         if self._state.day == today:
             return
         deadline = datetime.combine(today, self.settings.entry_deadline, MARKET_TZ)
-        picks = self._picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute
+        picks = self._live_picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute
         if self.executor.stopped:
             return
         if self.clock.now() >= deadline:
@@ -284,7 +284,7 @@ class OrbStrategy(OrderLoggingStrategy):
         return self._morning
 
     def _live_picks(self) -> list[Pick]:
-        """The day's trades in paper and live."""
+        """The day's trades in paper and live, none when too many opening bars are missing."""
         assert self._live is not None
         morning = self._prepare()
         limit = self.settings.max_missing_iex if alpaca_data_feed() == "iex" else self.settings.max_missing_sip
@@ -299,10 +299,6 @@ class OrbStrategy(OrderLoggingStrategy):
 
     # --- the selection at 09:35 --------------------------------------------------------
 
-    def _picks(self) -> list[Pick]:
-        """The day's trades, none when too many opening bars are missing."""
-        return self._backtest_picks() if self.is_backtesting else self._live_picks()
-
     def _select(self, candidates: Mapping[str, Candidate]) -> list[Pick]:
         """The trades of these candidates, logged."""
         picks = select(candidates, self.get_portfolio_value(), self.settings)
@@ -311,7 +307,7 @@ class OrbStrategy(OrderLoggingStrategy):
         return picks
 
     def _backtest_picks(self) -> list[Pick]:
-        """The day's trades in a backtest."""
+        """The day's trades in a backtest, none when too many opening bars are missing."""
         assert self._data is not None and self._stocks is not None
         now = self.clock.now()
         today = market_day(now)

@@ -17,8 +17,9 @@ import pandas as pd
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import PositionSide
-from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
+from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_strategies.common.indicators import true_range
+from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.parameters import OrbParameters
 
 # `split_ratios` only counts a split that moved the opening price by half of it or more, so below this move a missed one is at most 4%.
@@ -154,7 +155,7 @@ def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping
     so_far = split_ratios(daily).cumprod()
     shares_now = so_far.iloc[-1] / so_far * split  # today's shares for one share of each session
     # A day without a daily bar is one of the company that had the ticker before.
-    past = [volumes[day] * factor for stamp, factor in shares_now.items() if (day := cast(pd.Timestamp, stamp).astimezone(MARKET_TZ).date()) in volumes]
+    past = [volumes[day] * factor for stamp, factor in shares_now.items() if (day := market_day(cast(pd.Timestamp, stamp))) in volumes]
     volume = relative_volume(first["volume"], past, params.min_opening_bars)
     if volume is None:
         return None

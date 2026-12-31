@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from itertools import pairwise
 
@@ -24,6 +24,22 @@ def orb_stocks(start: date, end: date) -> AllStocks:
     It refuses to be built for months before `FIRST_MONTH`, a limit of other strategies: `backtest_lists` ranks those itself.
     """
     return ensure_all_stocks(max(start, FIRST_MONTH), max(end, FIRST_MONTH))
+
+
+def rank_months(frames: Mapping[str, pd.DataFrame], sessions: Sequence[date], months: Sequence[str], params: OrbParameters) -> dict[str, tuple[str, ...]]:
+    """ORB's ranking rule: a price above the limit, then the highest dollar volume of the last session before the month.
+
+    Args:
+        frames: Daily bars by stock, with `traded_close` and `traded_volume`.
+        sessions: Market sessions, from the last one before the first month on.
+        months: Months to rank ("YYYY-MM").
+        params: Price limit and number of stocks.
+
+    Returns:
+        The keys of `frames` by month, highest first.
+    """
+    above = math.nextafter(params.min_price, math.inf)
+    return monthly_lists(frames, sessions, months, min_price=above, min_dollar_volume=0, top_n=params.universe_size, lookback=1)
 
 
 def backtest_lists(stocks: AllStocks, sessions: Sequence[date], start: date, end: date, params: OrbParameters) -> dict[str, tuple[str, ...]]:
@@ -50,7 +66,6 @@ def backtest_lists(stocks: AllStocks, sessions: Sequence[date], start: date, end
     for listing in stocks.listings:
         bars = read_bars(stocks.cache_dir, listing.file, ["traded_close", "traded_volume"]).loc[listing.first_session.isoformat() : listing.last_session.isoformat()]
         frames[listing.key] = bars.loc[pd.DatetimeIndex(bars.index).tz_localize(None).normalize().isin(ranked_on)]
-    above = math.nextafter(params.min_price, math.inf)
-    by_key = monthly_lists(frames, sessions, _month_keys(start, end), min_price=above, min_dollar_volume=0, top_n=params.universe_size, lookback=1)
+    by_key = rank_months(frames, sessions, _month_keys(start, end), params)
     ticker_of = {listing.key: listing.ticker for listing in stocks.listings}
     return {month: tuple(ticker_of[key] for key in keys) for month, keys in by_key.items()}

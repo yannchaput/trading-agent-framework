@@ -21,10 +21,10 @@ def _build_alpaca(strategy_name: str, settings: BrokerSettings, env: Mapping[str
 
     return AlpacaBroker.from_credentials(
         strategy_name,
-        **({"allow_short": True} if settings.allow_short else {}),
         trading=AlpacaCredentials.for_trading(env),
         data=AlpacaCredentials.for_data(env),
         news=lambda: AlpacaCredentials.for_news(env),
+        allow_short=settings.allow_short,
     )
 
 

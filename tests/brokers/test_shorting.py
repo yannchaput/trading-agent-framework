@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from tests.fakes import FakeBroker, FakeClock, et
 
-from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, short_value, signed_quantity
+from trading_agent_framework.brokers.shorting import free_cash, held_quantity, is_opening, refusal, signed_quantity
 from trading_agent_framework.entities import Asset, Order, OrderIntent, OrderSide, Position, PositionSide
 from trading_agent_framework.utils.errors import OrderValidationError
 
@@ -73,11 +73,10 @@ def test_signed_quantity_of_no_position_is_zero() -> None:
     assert signed_quantity(None) == 0
 
 
-def test_short_value_counts_only_the_shorts_as_a_positive_amount() -> None:
-    quantities = {"AAPL": Decimal(-10), "MSFT": Decimal(5), "TSLA": Decimal(-2)}
-    prices = {"AAPL": Decimal(100), "TSLA": Decimal(50)}
+def test_held_quantity_is_signed_and_0_without_a_position() -> None:
+    positions = [Position("test", Asset("MSFT"), Decimal(5), PositionSide.LONG), Position("test", Asset("AAPL"), Decimal(10), PositionSide.SHORT)]
 
-    assert short_value(quantities, prices) == Decimal(1100)
+    assert [held_quantity(positions, symbol) for symbol in ("AAPL", "MSFT", "TSLA")] == [-10, 5, 0]
 
 
 def test_free_cash_takes_the_shorts_twice() -> None:

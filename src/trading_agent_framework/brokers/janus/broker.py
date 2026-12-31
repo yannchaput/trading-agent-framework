@@ -21,7 +21,7 @@ from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.janus.config import load_budgets, load_short_strategies
 from trading_agent_framework.brokers.janus.ledger import Holding, JanusLedger, LedgerOrder
 from trading_agent_framework.brokers.news import NewsProvider
-from trading_agent_framework.brokers.shorting import free_cash, is_opening, refusal, signed_quantity
+from trading_agent_framework.brokers.shorting import free_cash, held_quantity, is_opening, refusal, signed_quantity
 from trading_agent_framework.entities.account import AccountBalances, DividendActivity
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
@@ -428,7 +428,7 @@ class JanusBroker(Broker):
             self._check_opening(order)
             return
         assert order.quantity is not None  # `refusal` stops a closing notional order
-        real = self._real_quantity(self.real.pull_positions(), symbol)
+        real = held_quantity(self.real.pull_positions(), symbol)
         closable = max(real if order.side == OrderSide.SELL else -real, Decimal(0))
         if order.quantity + same_side > closable:
             raise self._refused(order, f"the shared account holds {closable} shares to close, {same_side} of them already in this slice's open orders.")
@@ -449,11 +449,6 @@ class JanusBroker(Broker):
         account_free = min(account.buying_power, account.portfolio_value - _positions_value(self.real, positions))
         if cost > account_free:
             raise self._refused(order, f"it costs ${cost} but the shared account has ${account_free} free.")
-
-    @staticmethod
-    def _real_quantity(positions: list[Position], symbol: str) -> Decimal:
-        """The account's signed shares in one stock."""
-        return signed_quantity(next((p for p in positions if p.asset.symbol == symbol), None))
 
     def _other_slices(self) -> list[str]:
         """Every other strategy that ever sent an order."""
@@ -492,7 +487,7 @@ class JanusBroker(Broker):
         if not self.allow_short and not self._blocking_rows(symbol) and not any(self._held(name, symbol) for name in blockers):
             return
         sharing = [self.strategy_name, *(name for name in self._other_slices() if name not in blockers)]
-        rest = self._real_quantity(positions, symbol) - sum((self._held(name, symbol) for name in sharing), Decimal(0))
+        rest = held_quantity(positions, symbol) - sum((self._held(name, symbol) for name in sharing), Decimal(0))
         if rest != 0:
             raise self._refused(order, f"the account holds {rest} {symbol} shares of another strategy or of none, and a strategy that may short shares no stock.")
 

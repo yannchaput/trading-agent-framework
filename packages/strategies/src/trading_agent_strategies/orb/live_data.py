@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
-import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -19,18 +19,18 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
-from trading_agent_framework.backtesting.data.base import FULL_HISTORY
 from trading_agent_framework.backtesting.data.day_cache import DayCache
-from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, build_bars_request, chunk_assets, parse_bars
+from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, chunk_assets
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
-from trading_agent_framework.utils.errors import BacktestDataError
+from trading_agent_framework.utils.errors import BacktestDataError, ConfigurationError
 from trading_agent_strategies.common.all_stocks.bars import download_bars
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
-from trading_agent_strategies.common.universe_history import market_day, monthly_lists
+from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import enough_bars, split_ratios
+from trading_agent_strategies.orb.universe import rank_months
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -46,6 +46,19 @@ READ_AGAIN_FOR = timedelta(seconds=30)
 NOT_BEFORE = time(9, 35, 15)  # two equal readings can both lack the last minute: they count from here on
 
 _FIGURES = ["high", "low", "close", "volume"]
+_DATA_FEEDS = ("iex", "sip")
+
+
+def alpaca_data_feed(env: Mapping[str, str] | None = None) -> str:
+    """The feed of the opening bars (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan.
+
+    Nothing else reads it: the other market data requests name their feed themselves.
+    """
+    source = env if env is not None else os.environ
+    feed = (source.get("ALPACA_DATA_FEED") or "iex").strip().lower()
+    if feed not in _DATA_FEEDS:
+        raise ConfigurationError(f"ALPACA_DATA_FEED must be iex or sip, got {feed!r}")
+    return feed
 
 
 @dataclass(frozen=True)
@@ -78,7 +91,7 @@ class LiveData:
             list_file: The stocks saved by `uv run batch-universe --all-stocks`.
             params: Strategy values.
         """
-        self._client, self._feed, self._list_file, self._params = client, feed, list_file, params
+        self._client, self._list_file, self._params = client, list_file, params
         self._today: date | None = None
         self._fetch = intraday_fetch(client, feed=feed, minutes=5, start=OPEN, end=OPENING_END)
         self._opening = DayCache(cache_dir / "intraday" / "live" / feed / "5min_0930-0935", self._checked_fetch)
@@ -132,9 +145,7 @@ class LiveData:
     def log_late_changes(self, day: date, used: Mapping[Asset, pd.DataFrame], strategy: Strategy) -> None:
         """After the close, read the picks' opening bars once more and log which ones changed since the entries. It only informs."""
         try:
-            first, last = datetime.combine(day, OPEN, MARKET_TZ), datetime.combine(day, OPENING_END, MARKET_TZ) - timedelta(seconds=1)
-            request = build_bars_request(list(used), "minute", first, last, feed=self._feed, adjustment="raw", minutes=5)
-            now = {asset: bars.df for asset, bars in parse_bars(self._client.get_stock_bars(request), list(used), "minute", FULL_HISTORY).items()}
+            now = self._fetch(day, list(used))
         except Exception as exc:  # whatever it is: nothing depends on this reading
             strategy.log_warning(f"the opening bars could not be read again to see whether they changed since the entries: {exc}")
             return
@@ -180,9 +191,8 @@ def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: 
     last = [session for session in sessions if market_day(session.open) < today.replace(day=1)][-1:]
     frames = _download(tickers, last, client)
     month = f"{today:%Y-%m}"
-    above = math.nextafter(params.min_price, math.inf)
     days = [*(market_day(session.open) for session in last), today]
-    return list(monthly_lists(frames, days, [month], min_price=above, min_dollar_volume=0, top_n=params.universe_size, lookback=1)[month])
+    return list(rank_months(frames, days, [month], params)[month])
 
 
 def daily_frames(tickers: Sequence[str], sessions: Sequence[MarketSession], client: AlpacaStockDataClient) -> dict[str, pd.DataFrame]:

@@ -27,7 +27,6 @@ class TradingMode(StrEnum):
 TRADING_MODES: frozenset[str] = frozenset(mode.value for mode in TradingMode)
 
 _FALSE_PAPER_VALUES = frozenset({"false", "0", "no"})
-_DATA_FEEDS = ("iex", "sip")
 
 # Old name -> new name. Still present = a stale env file: fail loudly, no alias.
 _RENAMED_VARIABLES = {"ALPACA_IS_PAPER": "BROKER_API_IS_PAPER"}
@@ -117,18 +116,6 @@ def _int_setting(source: Mapping[str, str], name: str, default: int) -> int:
         return int(raw.strip())
     except ValueError:
         raise ConfigurationError(f"{name} must be an integer, got {raw!r}") from None
-
-
-def alpaca_data_feed(env: Mapping[str, str] | None = None) -> str:
-    """The feed of ORB's opening bars on paper and live (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan.
-
-    Nothing else reads it: the other market data requests name their feed themselves.
-    """
-    source = env if env is not None else os.environ
-    feed = (source.get("ALPACA_DATA_FEED") or "iex").strip().lower()
-    if feed not in _DATA_FEEDS:
-        raise ConfigurationError(f"ALPACA_DATA_FEED must be iex or sip, got {feed!r}")
-    return feed
 
 
 def _allow_short(raw: str | None) -> bool:

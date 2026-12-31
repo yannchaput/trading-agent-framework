@@ -7,6 +7,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.entities.enums import (
     ACTIVE_ORDER_STATUSES,
+    ENDED_ORDER_STATUSES,
     AssetType,
     OrderEvent,
     OrderIntent,
@@ -27,6 +28,7 @@ __version__ = get_version("trading_agent_framework")
 
 __all__ = [
     "ACTIVE_ORDER_STATUSES",
+    "ENDED_ORDER_STATUSES",
     "AccountBalances",
     "Asset",
     "AssetType",
