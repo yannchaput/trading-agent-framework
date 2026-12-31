@@ -119,18 +119,6 @@ def _fill_price(order: Order) -> Decimal | None:
     return sum((t.quantity * t.price for t in order.transactions), Decimal(0)) / filled
 
 
-def heal_missing_prices(real: Broker, ledger: JanusLedger) -> None:
-    """Read again the orders of any strategy booked as filled without a price: one such row blocks every slice.
-
-    Nothing is asked when there is none. An older version could leave one behind.
-    """
-    for row in ledger.unpriced_orders():
-        order = real.pull_order(row.identifier)
-        if order is not None and order.avg_fill_price is not None and order.filled_quantity >= row.filled_quantity:
-            ledger.book_missing_price(row.identifier, order.filled_quantity, order.avg_fill_price)
-            logger.warning("Janus: order %s of %s (%s) had no fill price, booked at %s.", row.identifier, row.strategy, row.symbol, order.avg_fill_price)
-
-
 class JanusBroker(Broker):
     """The real broker seen through one strategy's slice of a shared account.
 
@@ -259,7 +247,6 @@ class JanusBroker(Broker):
         Raises:
             BrokerError: See `_sync_fills_locked`.
         """
-        heal_missing_prices(self.real, self.ledger)
         today = self.clock.now().date()
         fetched = self._fetch_dividends() if self._dividend_day != today else None
         with self.ledger.write_lock():

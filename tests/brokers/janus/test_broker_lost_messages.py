@@ -168,29 +168,6 @@ def test_a_read_that_changes_nothing_does_not_take_the_write_lock(broker: JanusB
     assert broker.pull_order(order.identifier) is not None
 
 
-@pytest.mark.parametrize("status", [FILL, CANCELED])
-def test_a_filled_row_without_a_price_heals_whichever_slice_reads(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, config: Path, order: Order, status: OrderStatus) -> None:
-    other_venue = _venue("two")
-    other = JanusBroker(other_venue, ledger, config, lambda after: [])
-    with ledger.write_lock():  # what a race of an older version left behind
-        ledger.update_order(order.identifier, status, D(6), None, NOW)
-    other_venue.answers(order, 6, status)
-    other.pull_positions()
-    row = ledger.order("one", order.identifier)
-    assert row is not None and (row.status, row.filled_quantity, row.avg_fill_price) == (status.value, D(6), D(100))
-    assert _held(broker) == 6 and venue.reads == 0
-
-
-def test_a_row_without_a_price_waits_for_an_answer_that_is_not_older(broker: JanusBroker, venue: CountingBroker, ledger: JanusLedger, order: Order) -> None:
-    with ledger.write_lock():
-        ledger.update_order(order.identifier, FILL, D(6), None, NOW)
-    venue.answers(order, 2)
-    with pytest.raises(BrokerError, match="no fill price"):
-        broker.pull_positions()
-    venue.answers(order, 6, FILL)
-    assert _held(broker) == 6
-
-
 def test_a_reader_never_sees_the_sum_of_a_doubled_message(broker: JanusBroker, venue: CountingBroker, order: Order) -> None:
     venue.message(order, 4, total=4)
     counts: list[D] = []

@@ -294,18 +294,6 @@ class JanusLedger:
         rows = self._execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE strategy = ? ORDER BY rowid", (strategy,))
         return [order for order in map(_to_ledger_order, rows) if order.filled_quantity > 0]
 
-    def unpriced_orders(self) -> list[LedgerOrder]:
-        """Every strategy's orders with filled shares but no price: `holdings` and `cash_flow` refuse them."""
-        rows = self._execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE avg_fill_price IS NULL AND CAST(filled_quantity AS REAL) > 0")
-        return [_to_ledger_order(row) for row in rows]
-
-    def book_missing_price(self, identifier: str, filled_quantity: Decimal, avg_fill_price: Decimal) -> None:
-        """Give an unpriced order its fill, unless another process did; its status stays."""
-        self._execute(
-            "UPDATE orders SET filled_quantity = ?, avg_fill_price = ? WHERE identifier = ? AND avg_fill_price IS NULL",
-            (str(filled_quantity), str(avg_fill_price), identifier),
-        )
-
     def cash_flow(self, strategy: str) -> Decimal:
         """Money in minus money out of a slice: sell proceeds, minus buy costs, plus dividend shares."""
         total = sum((amount for _, amount in self.dividends(strategy)), Decimal(0))
