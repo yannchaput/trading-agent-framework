@@ -347,6 +347,37 @@ The dashboard opens on the Live tab, and its layout adapts to a phone: same figu
 
 **Why:** Rapidly compare strategy performance, debug LLM agent behavior (token usage, latency, call counts), and validate that config changes (model, tools, prompts) produce measurable improvements.
 
+## 🚧 ORB
+
+[`orb`](#-orb--opening-range-breakout-on-stocks-in-play-long-and-short-no-llm) buys or sells short the stocks that move with an unusual volume in the first five minutes, and closes everything at 15:55. The code is ready for a backtest, for paper on Alpaca and for live trading on a [Tastytrade margin account](#orb-live-on-tastytrade). It has never traded on a real or paper account yet.
+
+### Pending items
+
+**Backtest**
+
+- [ ] Run the [backtest](#backtest) over a long window, with the fees of the broker to be used (`BROKER=tastytrade` for Tastytrade).
+- [ ] Look at the trades whose stop is within the minute of the entry: there the backtest is optimistic.
+- [ ] Decide from the result whether to go on to paper, and whether to pay for Alpaca's `sip` feed. With the free `iex` feed most picks are not those of the backtest.
+
+**Paper, on Alpaca** ([steps](#before-you-run-it-on-paper))
+
+- [ ] Build the list of stocks: `uv run batch-universe --all-stocks`, then again about once a month.
+- [ ] Run `scripts/tests/smoke_alpaca_short.py` during market hours. It must exit with 0 before ORB runs on paper.
+- [ ] Run ORB on paper, and compare its trades with those of a backtest of the same days.
+
+**Live, on Tastytrade** ([steps](#orb-live-on-tastytrade))
+
+- [ ] Create the Tastytrade API grant and fill in `env/.env.orb.live`.
+- [ ] Run the live check on the margin account, during market hours: `scripts/tests/live_check_tastytrade_short.py`. It trades one share of F with **real money**. It must exit with 0 before ORB runs live.
+- [ ] If the live check says `LATE`, change ORB before going live: a trade could be without a stop for up to a minute.
+- [ ] Start the first live day well before the open, and watch the first entries, their stops and the 15:55 exit in Tastytrade's own app.
+
+**Code, not urgent**
+
+- [ ] Before ORB runs live on Alpaca: when a stop is refused, make sure that a stop accepted without an answer has not already filled before closing at market. The close could reverse the position.
+- [ ] Dashboard: once a Tastytrade or Alpaca account has sold short, shares that came by a transfer or a split and are then sold show as a short.
+- [ ] Janus: an order sent just before a crash is not booked for the strategies that do not sell short.
+
 ## 📈 Strategies
 
 ### 📈 `triple_screen` — NASDAQ Triple Screen
