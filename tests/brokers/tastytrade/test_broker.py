@@ -21,6 +21,7 @@ from tests.fakes import (
 )
 
 from trading_agent_framework.brokers.alpaca.data import AlpacaMarketData
+from trading_agent_framework.brokers.tastytrade import orders
 from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPError
 from trading_agent_framework.config.env import AlpacaCredentials, TastytradeSettings
@@ -1849,6 +1850,7 @@ def test_a_failed_lookup_of_a_lost_order_raises(broker: TastytradeBroker, sessio
 
 def test_the_lost_orders_of_an_earlier_process_cost_one_request(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
     filled, live, absent = (_saved(name) for name in "abc")
+    absent.status = OrderStatus.SUBMITTED  # as the desk restores it
     session.responses[("GET", ORDERS)] = {"items": [make_tt_order(order_id=2, status="Routed", external="s:b"), make_tt_order(order_id=1, status="Filled", external="s:a", fills=[make_tt_fill()])]}
 
     found = broker.find_lost_orders([filled, live, absent])
@@ -1897,3 +1899,67 @@ def test_a_submit_interrupted_by_ctrl_c_is_judged_by_the_resolver(broker: Tastyt
         _later(broker)
 
     assert order.status is OrderStatus.ERROR and broker.tracker.get_tracked_order(order.identifier) is None
+
+
+def test_an_order_that_was_never_sent_is_not_judged(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    """The strategy's checks failed before it left: nothing to follow, and nothing that blocks its shares."""
+    session.responses[("GET", ORDERS)] = {"items": []}
+    order = _saved("a")
+
+    assert broker.find_lost_orders([order]) == []
+
+    assert broker._unknown == {} and broker.tracker.get_tracked_order("a") is None
+
+
+def test_a_fill_told_while_a_lost_order_is_handed_to_the_resolver_is_kept(broker: TastytradeBroker, session: FakeTastytradeSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    session.responses[("POST", ORDERS)] = KeyboardInterrupt()
+    session.responses[("GET", f"{ORDERS}/live")] = {"items": []}
+    order = _limit()
+    with pytest.raises(KeyboardInterrupt):
+        broker.submit_order(order)
+    listed: list[bool] = []
+    session.responses[("GET", ORDERS)] = lambda json, params: listed.append(True) or {"items": []}
+    id_of = broker._events.tt_id_of
+
+    def tell() -> None:
+        if broker._events._lock.acquire(blocking=False):  # else the stream has to wait
+            broker._events.apply(_filled(order))
+            broker._events._lock.release()
+
+    def id_then_message(asked: Order) -> str | None:
+        found = id_of(asked)
+        if listed:
+            stream = threading.Thread(target=tell)
+            stream.start()
+            stream.join()
+        return found
+
+    monkeypatch.setattr(broker._events, "tt_id_of", id_then_message)
+    broker.find_lost_orders([order])
+
+    assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(10))
+
+
+def test_a_refresh_does_not_put_an_older_answer_over_the_end_the_stream_told(broker: TastytradeBroker) -> None:
+    order = broker.submit_order(_limit())
+    older = orders.parse_order(make_tt_order(status="Cancelled", external=order.client_order_id, fills=[make_tt_fill("f1", "3")]), "s")
+    broker._events.apply(make_tt_order(status="Cancelled", external=order.client_order_id, fills=[make_tt_fill("f1", "3"), make_tt_fill("f2", "1")]))
+
+    broker.refresh_order(order, older)
+
+    assert (order.status, order.filled_quantity) == (OrderStatus.CANCELED, D(4))
+
+
+def test_a_filled_order_whose_fills_never_all_show_is_filled_after_a_while(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_limit())
+    session.responses[("GET", f"{ORDERS}/1001")] = make_tt_order(status="Filled", external=order.client_order_id, fills=[make_tt_fill("f1", "4")])
+    first = broker.pull_order(order.identifier)
+    _later(broker)
+    second = broker.pull_order(order.identifier)
+
+    assert first is not None and (first.status, first.filled_quantity) == (OrderStatus.PARTIAL_FILL, D(4))
+    assert second is not None and (second.status, second.filled_quantity) == (OrderStatus.FILL, D(10))
+
+    broker.refresh_order(order, second)
+    broker._events.apply(make_tt_order(status="Filled", external=order.client_order_id, fills=[make_tt_fill("f1", "4"), make_tt_fill("f2", "6")]))
+    assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(10))

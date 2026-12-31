@@ -56,6 +56,7 @@ _CONFIRMED_MISSES = 2  # counted conclusive lookups that must miss an unknown wr
 # A miss counts only this long after the write was recorded and after the previous counted miss: Tastytrade's
 # listings lag a fresh order, so lookups made back to back prove nothing.
 UNKNOWN_WRITE_GRACE = timedelta(seconds=30)
+_MISSING_FILLS_GRACE = timedelta(seconds=20)  # then a `Filled` order counts as filled whole, although some fills never showed
 _SEARCH_LIMIT = 1000  # newest orders searched for one whose Tastytrade id is not known
 
 
@@ -127,6 +128,7 @@ class TastytradeBroker(Broker):
         # Writes whose outcome is unknown: only _resolve_unknown_writes decides them (serialized by this lock).
         self._resolve_lock = threading.RLock()
         self._unknown: dict[str, _Unknown] = {}
+        self._fills_missing_since: dict[str, datetime] = {}  # by order identifier: when it first read `Filled` without all its fills
         connect: dict[str, Any] = {"connect": stream_connect} if stream_connect is not None else {}
         self._stream = TastytradeAccountStream(streamer_url, account_number, session.access_token, self._events.apply, self.reconcile, **connect)
 
@@ -540,7 +542,14 @@ class TastytradeBroker(Broker):
             external = orders.external_identifier_for(self.strategy_name, identifier)
             items = self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=_SEARCH_LIMIT)
             found = next((item for item in items if item.get("external-identifier") == external or str(item.get("id")) == identifier), None)
-        return orders.parse_order(found, self.strategy_name) if found is not None and orders.is_parsable_order(found) else None
+        if found is None or not orders.is_parsable_order(found):
+            return None
+        order = orders.parse_order(found, self.strategy_name)
+        if found.get("status") == "Filled" and order.is_active():  # some of its fills do not show
+            now = self.clock.now()
+            if now - self._fills_missing_since.setdefault(identifier, now) >= _MISSING_FILLS_GRACE:
+                order.status, order.filled_quantity = OrderStatus.FILL, order.quantity or order.filled_quantity
+        return order
 
     def _read_known_order(self, identifier: str) -> dict[str, Any] | None:
         """The snapshot of an order whose Tastytrade id is known; None without an id, or when Tastytrade does not find it."""
@@ -560,6 +569,8 @@ class TastytradeBroker(Broker):
         if real is None or real.status not in ENDED_ORDER_STATUSES:
             return
         with self._events.locked():
+            if not order.is_active():  # the stream told its end since `answer` was read
+                return
             super().refresh_order(order, real)
             self._events.register(order, str(real.raw["id"]), snapshot=real.raw)
 
@@ -576,11 +587,12 @@ class TastytradeBroker(Broker):
                 order = sent.get(str(item.get("external-identifier")))
                 if order is not None and self._with_id(item) is not None:
                     self._adopt_lost(order, item)
-        with self._resolve_lock:
+        with self._resolve_lock, self._events.locked():
             for order in sent.values():
                 tracked = self.get_tracked_order(order.identifier)
-                # Not judged yet: a Ctrl-C ended its submit (tracked), or its process is dead (not tracked; one ruled out has ended).
-                if self._events.tt_id_of(order) is None and order.identifier not in self._unknown and (tracked is order or (tracked is None and order.is_active())):
+                # Not judged yet: a Ctrl-C ended its submit (tracked), or its process is dead (not tracked, but restored as
+                # submitted). One that is not tracked and not submitted never left.
+                if self._events.tt_id_of(order) is None and order.identifier not in self._unknown and (tracked is order or (tracked is None and order.status is OrderStatus.SUBMITTED)):
                     order.status = OrderStatus.SUBMITTED
                     if tracked is None:
                         self.tracker.track_unprocessed(order)

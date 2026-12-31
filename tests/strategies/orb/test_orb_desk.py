@@ -385,6 +385,48 @@ def test_stop_refused_before_the_position_shows_is_retried_by_reconcile(tmp_path
     assert trade.stop_order_id == rig.stops()[0].identifier and rig.markets() == []
 
 
+@pytest.mark.parametrize("pick", [LONG_PICK, SHORT_PICK])
+@pytest.mark.parametrize("shown", [D(0), D(3)])
+def test_shares_that_show_just_after_the_stop_was_checked_get_the_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pick: Pick, shown: D) -> None:
+    """The check of the stop reads 0 or 3 of the 4 shares, the next read all of them."""
+    rig = LiveRig(tmp_path)
+    rig.desk.enter([pick])
+    entry = rig.order(rig.trade(pick.symbol).entry_order_id)
+    rig.broker.fill(entry, pick.entry, moves_position=False)
+    if shown:
+        rig.broker.move(entry, shown)
+    check = rig.strategy._check_short_rules
+
+    def check_then_show(order: Order) -> None:
+        try:
+            check(order)
+        except OrderValidationError:
+            rig.broker.move(entry, D(4) - shown)
+            raise
+
+    monkeypatch.setattr(rig.strategy, "_check_short_rules", check_then_show)
+    rig.deliver()
+    assert [stop.quantity for stop in rig.stops()] == [D(4)] and rig.markets() == []
+    assert rig.trade(pick.symbol).exit_reason is None
+
+
+def test_a_stop_that_our_own_check_refuses_twice_closes_at_market(tmp_path: Path) -> None:
+    rig = LiveRig(tmp_path)
+    refused: list[Order] = []
+
+    def refuse(order: Order) -> Exception | None:
+        if order.order_type is not OrderType.STOP or order.intent is not OrderIntent.CLOSE:
+            return None
+        refused.append(order)
+        return OrderValidationError("bad price")
+
+    rig.broker.refuse = refuse
+    rig.desk.enter([LONG_PICK])
+    rig.broker.fill(rig.order(rig.trade("AAA").entry_order_id), D(101))
+    rig.deliver()
+    assert len(refused) == 2 and len(rig.markets()) == 1 and rig.broker.positions == []
+
+
 def test_refused_close_is_retried_by_reconcile(tmp_path: Path) -> None:
     rig = LiveRig(tmp_path)
     rig.broker.refuse = lambda order: BrokerError("down") if order.intent is OrderIntent.CLOSE else None

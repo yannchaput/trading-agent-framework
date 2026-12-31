@@ -88,6 +88,14 @@ def test_a_buy_over_spendable_raises_with_the_max_quantity() -> None:
     assert broker.submitted == []
 
 
+def test_a_buy_that_closes_a_short_needs_no_money() -> None:
+    """Also when shorts are off by now."""
+    broker = _broker()
+    strategy = Strategy(broker)
+    strategy.submit_order(strategy.create_order("AAA", 101, "buy", intent="close"))
+    assert len(broker.submitted) == 1
+
+
 def test_a_buy_at_spendable_passes() -> None:
     broker = _broker()
     strategy = Strategy(broker)

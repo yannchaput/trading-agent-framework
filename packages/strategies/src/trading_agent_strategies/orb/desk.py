@@ -33,7 +33,7 @@ from trading_agent_framework.brokers.shorting import held_quantity
 from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError, OrderValidationError
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.lost_orders import SETTLE_TIME, SentOrder, UnansweredOrders
@@ -95,6 +95,8 @@ class Desk:
         """
         self.trades, self._unanswered.orders, self._cancelled_at = state.trades, state.sent, state.cancelled_at
         intents = {sent.order.client_order_id: sent.order.intent for sent in state.sent}
+        for sent in state.sent:
+            sent.order.status = OrderStatus.SUBMITTED  # it may have left: only the broker can tell
         for trade in self.trades.values():
             intents |= {trade.entry_order_id: OrderIntent.OPEN, **dict.fromkeys(trade.exits, OrderIntent.CLOSE)}
         for order in self._strategy.broker.tracker.get_active_orders():
@@ -426,8 +428,11 @@ class Desk:
         self._strategy.log_info(f"[orb] {trade.symbol}: {trade.side} closed ({trade.exit_reason}), P&L {pnl:.2f}")
         del self.trades[trade.symbol]
 
-    def _protect(self, trade: OrbTrade, quantity: Decimal) -> None:
-        """Send the protective stop; when it is refused (its price may be passed already), close at market instead."""
+    def _protect(self, trade: OrbTrade, quantity: Decimal, *, again: bool = True) -> None:
+        """Send the protective stop; when it is refused (its price may be passed already), close at market instead.
+
+        One that our own check refused is tried `again` once: the shares may have shown just after the check.
+        """
         try:
             order = self._strategy.create_order(trade.symbol, quantity, closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
             self._add_exit(trade, self._unanswered.submit(order))
@@ -438,7 +443,9 @@ class Desk:
             if not self._find_unanswered() or trade.stop_order_id is not None:
                 return
             shares = self._shares_to_close(trade)
-            if shares >= quantity:
+            if shares >= quantity and again and isinstance(exc, OrderValidationError):
+                self._protect(trade, quantity, again=False)
+            elif shares >= quantity:
                 self._strategy.log_error(f"[orb] {trade.symbol}: stop refused, closing at market: {exc}")
                 trade.exit_reason = "stop_refused"
                 self._close(trade)  # refused, should the stop work after all: the next pass looks for both

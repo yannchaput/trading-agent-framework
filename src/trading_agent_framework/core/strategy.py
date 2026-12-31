@@ -723,7 +723,7 @@ class Strategy:
         """
         if self.broker.allow_short:
             self._check_short_rules(order)
-        elif order.side is OrderSide.BUY:
+        elif order.side is OrderSide.BUY and order.intent is not OrderIntent.CLOSE:  # a short can outlive the setting
             self._check_buy_budget(order, None, None, [])
         return self.broker.submit_order(order)
 

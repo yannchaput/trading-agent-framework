@@ -49,6 +49,7 @@ class TastytradeVenue(FakeTastytradeSession):
         self.reversed: list[str] = []  # orders that Tastytrade made opening ones, and positions taken across zero
         self.not_borrowable: set[str] = set()
         self.arrival, self.cancelling, self.listing, self.settling = 0.2, 0.2, 0.0, 0.0  # until an order works, is cancelled, is listed; until a fill shows in the positions
+        self.rest_shows: float | None = 1.0  # when the fills an order was `Filled` without show; None: never
         self.fate: Callable[[Body], str | None] = lambda body: None  # "accepted" or "lost": the POST times out
         self.fails: Callable[[str, str], bool] = lambda method, path: False  # a GET that fails, or a DELETE without an answer
         self.message_delay: Callable[[Body], float | None] = lambda order: 0.0  # None: the message is lost
@@ -118,8 +119,8 @@ class TastytradeVenue(FakeTastytradeSession):
         price = str(order.get("stop-trigger") or PRICES[symbol])
         shown = quantity if shows is None else shows
         self._show_fill(order, shown, price)
-        if shown < quantity:
-            self.later(1, lambda: self._show_fill(order, quantity - shown, price))
+        if shown < quantity and self.rest_shows is not None:
+            self.later(self.rest_shows, lambda: self._show_fill(order, quantity - shown, price))
 
     def _show_fill(self, order: Body, quantity: D, price: str) -> None:
         self._count += 1
@@ -400,6 +401,34 @@ def test_an_order_without_an_answer_is_not_called_refused(one: TastytradeDay, ca
     assert not [message for message in _logged(caplog) if "refused" in message]
 
 
+@pytest.mark.parametrize(("moment", "reason"), [("09:50", "stop_refused"), ("15:55", "close")])
+def test_an_order_stopped_by_a_failed_read_before_it_left_blocks_nothing(one: TastytradeDay, moment: str, reason: str) -> None:
+    """The first read of the positions is the hook's or the exit's own, the second one checks the stop or the close."""
+    reads: list[str] = []
+
+    def fails(method: str, path: str) -> bool:
+        if one.clock.now() >= _at(DAY, moment) and path.endswith("/positions"):
+            reads.append(path)
+        return len(reads) == 2 and path.endswith("/positions")
+
+    one.account.fails = fails
+    one.fills_at("09:50")
+    one.strategy.executor.run()
+    [closed_at] = [at for at, body in one.account.sent if body["order-type"] == "Market"]
+    assert closed_at - _at(DAY, moment) <= timedelta(seconds=10)
+    assert one.booked() == [(one.symbol, one.shares(), reason)]
+    one.ends_flat()
+
+
+@pytest.mark.parametrize("delay", [0.25, 0.3])
+def test_a_position_that_shows_just_after_the_stop_was_checked_is_protected(one: TastytradeDay, delay: float) -> None:
+    one.account.took, one.account.settling = lambda: 0.1, delay
+    one.fills_at("09:50")
+    one.strategy.executor.run()
+    assert one.requests()[1:] == [("09:50", "Stop", one.closes), ("15:55", "Market", one.closes)]
+    one.ends_flat()
+
+
 # --- late fills ----------------------------------------------------------------------------
 
 
@@ -408,6 +437,16 @@ def test_an_entry_that_reads_filled_before_all_its_fills_is_protected_whole(one:
     one.strategy.executor.run()
     stops = [D(order["legs"][0]["quantity"]) for order in one.account.orders.values() if order["order-type"] == "Stop" and order["legs"][0]["action"] == one.closes]
     assert sum(stops) == one.shares() > 5
+    one.ends_flat()
+
+
+def test_an_entry_whose_fills_never_all_show_is_protected_whole(one: TastytradeDay) -> None:
+    one.account.rest_shows = None
+    one.fills_at("09:50", shows=D(5))
+    one.strategy.executor.run()
+    [stop] = [body for _, body in one.account.sent if body["order-type"] == "Stop" and body["legs"][0]["action"] == one.closes]
+    assert D(stop["legs"][0]["quantity"]) == one.shares()
+    assert one.booked() == [(one.symbol, one.shares(), "close")]
     one.ends_flat()
 
 
