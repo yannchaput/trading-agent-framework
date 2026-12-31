@@ -688,20 +688,27 @@ class JanusBroker(Broker):
     def find_lost_orders(self, orders: Sequence[Order]) -> list[Order]:
         """The real broker looks for them; those found are booked to this slice, as `submit_order` could not."""
         found = self.real.find_lost_orders(orders)
-        if found:
+        self._book_missing(found)
+        return found
+
+    def _book_missing(self, orders: Sequence[Order]) -> None:
+        """Book this strategy's orders that have no row: the answer to their submit was lost, or the process died before the booking."""
+        if orders:
             with self.ledger.write_lock():
-                for order in found:
+                for order in orders:
                     if self.ledger.order(self.strategy_name, order.identifier) is None:
                         self.ledger.record_order(self.strategy_name, order, self.clock.now())
-        return found
 
     def pull_orders(self, limit: int = 100) -> list[Order]:
         """The real broker's recent orders."""
         return self.real.pull_orders(limit)
 
     def sync_open_orders(self) -> list[Order]:
-        """The real broker adopts this strategy's open orders into the shared tracker."""
-        return self.real.sync_open_orders()
+        """The real broker adopts this strategy's open orders into the shared tracker; a slice that may short books those without a row."""
+        adopted = self.real.sync_open_orders()
+        if self.allow_short:
+            self._book_missing(adopted)
+        return adopted
 
     def refresh_order(self, order: Order, answer: Order | None = None) -> None:
         """The real broker re-reads a tracked order's status; the end in `answer` closes the row, which an older answer would leave open."""

@@ -28,6 +28,20 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **Shares closed twice are reported, never closed by the desk**: without Janus they cannot be told from somebody else's position in the same stock.
 - **One strategy per stock under Janus**: while ORB is in a stock, no other slice may open it, and ORB skips a stock another slice holds.
 
+## Paper and live
+
+- **ORB must not run on paper before `scripts/tests/smoke_alpaca_short.py` has answered**: the exit counts on Alpaca refusing a close while the stop is still being cancelled. If Alpaca accepts it, both can fill and the position is reversed: the 20-second wait must come back in the exit.
+- **Without Janus, ORB needs an account of its own**: it sizes its trades on the whole account, and at the broker its shares look like anybody's.
+- **On IEX the picks are not a backtest's**: most of the 20 stocks differ, so such a run tests the orders, not the returns.
+- **A run that is stopped closes everything first**, by `strategy.stop()` or Ctrl-C, because nobody would watch the stops, nor close at the end of the day. It is done in `on_strategy_end`, never in `on_abrupt_closing`, which the framework also calls after a bad minute.
+- **An order is in the state file before it leaves**, under its client order id: whatever moment the process dies at, the next one finds it at the broker. Without a file that can be written no entry is sent; stops and closes still are.
+- **A state file that cannot be read stops the start**, and so does not use `JsonStateStore`, which would go on with an empty state: it may name open positions.
+- **An order or position that no saved trade explains is reported and never touched**: it may be the user's own.
+- **No order while the market is closed**: a machine that slept over the exit would queue it for the next open, unseen. What is left is closed at the next open, by `close_leftovers`.
+- **A day gets its entries once, before 09:40**: a failed selection is tried again until then, a restart after the first entry sends no other.
+- **Opening bars are read until two readings in a row show as many stocks**, for 30 seconds at most: some come late, others never do.
+- **A split effective today is read between the adjusted and the traded bars**, as Alpaca's adjusted bars of this morning already hold it.
+
 ## Known optimism of the backtest
 
 - A stop works from the minute after its entry, so a stop crossed inside the entry minute is seen late.
@@ -36,4 +50,6 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 
 ## Known gaps
 
+- Paper and live: a split that Alpaca has not put in its adjusted bars before the open gives that stock a wrong ATR and relative volume that day.
+- Paper and live: a stock halted through the close, or a machine down at the exit, stays held overnight; its stop ends with the day.
 - A split and a spin-off on the same day (`HRI`, `LQ`, `RRD`, `HTZ` in 2016-2018, and a few more) are read wrongly for up to 14 sessions.

@@ -495,7 +495,7 @@ def test_too_many_closed_shares_are_reported_as_what_they_are(rig: LiveRig, capl
     trade = rig.open(pick)
     trade.exits["twice"] = (D(5), D(500))
     trade.stop_order_id = None
-    rig.desk._report_unfinished()
+    rig.desk.report_unfinished()
     message = caplog.records[-1].getMessage()
     assert f"now {now} 1 shares of {pick.symbol}" in message and "by hand" in message and "next open" not in message
     rig.desk._settle(trade)
@@ -603,3 +603,29 @@ def test_an_entry_that_expires_at_the_close_sends_no_close(rig: LiveRig) -> None
     rig.clock.advance((et(2026, 9, 2, 9, 30) - rig.clock.now()).total_seconds())
     rig.desk.close_leftovers()
     assert len(rig.markets()) == 1 and rig.broker.positions == []
+
+
+def test_an_entry_of_yesterday_found_late_is_closed_not_protected(rig: LiveRig) -> None:
+    _lose_once(rig, _entry)
+    rig.desk.enter([LONG_PICK])
+    _fill_at_venue(rig, rig.broker.submitted[0])
+    rig.clock.advance((et(2026, 9, 2, 9, 35) - rig.clock.now()).total_seconds())
+    rig.desk.reconcile()
+    assert rig.stops() == [] and len(rig.markets()) == 1 and rig.broker.positions == []
+
+
+def test_a_slow_check_leaves_the_other_stocks_to_the_exit(rig: LiveRig) -> None:
+    for pick in (LONG_PICK, SHORT_PICK):
+        rig.desk.enter([pick])
+    rig.clock.advance((EXIT - rig.clock.now()).total_seconds() - 5)
+    reads: list[str] = []
+    pull_order = rig.broker.pull_order
+
+    def slow(identifier: str) -> Order | None:
+        reads.append(identifier)
+        rig.clock.advance(6)
+        return pull_order(identifier)
+
+    rig.broker.pull_order = slow
+    rig.desk.reconcile(EXIT)
+    assert set(reads) == {rig.trade("AAA").entry_order_id}

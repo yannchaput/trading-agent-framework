@@ -43,6 +43,7 @@ from trading_agent_strategies.orb.trades import OrbTrade, closing_side, too_many
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
+    from trading_agent_strategies.orb.state import OrbState
 
 # What one stock's failure may raise. `BrokerError` covers every refusal: `OrderValidationError`, `JanusRefusedError`.
 _ERRORS = (BrokerError, BacktestError)
@@ -60,29 +61,64 @@ _EXIT_CANCEL_WAIT = 2.0  # seconds; one slow cancel must not hold back the other
 class Desk:
     """The order desk of one ORB run. `trades` holds the trades that are not finished, by symbol."""
 
-    def __init__(self, strategy: Strategy, params: OrbParameters, trade_log: Callable[[], Path | None]) -> None:
+    def __init__(
+        self, strategy: Strategy, params: OrbParameters, trade_log: Callable[[], Path | None], *, save: Callable[[], bool] = lambda: True, market_is_open: Callable[[], bool] = lambda: True
+    ) -> None:
         """Create the desk.
 
         Args:
             strategy: Strategy whose broker receives the orders; it forwards its order hooks here.
             params: Strategy values.
             trade_log: Returns the JSONL file closed trades are added to, or None to not log them.
+            save: Writes the state file, after every step of a stock and before every order; False when it could not.
+            market_is_open: Whether an order sent now can fill now, not at the next open.
         """
         self.trades: dict[str, OrbTrade] = {}
         self._strategy = strategy
         self._params = params
         self._trade_log = RunLog(trade_log, what="trade log")
-        self._unanswered = UnansweredOrders(strategy)
+        self._save = save
+        self._market_is_open = market_is_open
+        self.given_up = False  # a second Ctrl-C ended the exit: nothing more is closed
+        self._unanswered = UnansweredOrders(strategy, save)
         self._deadline: datetime | None = None  # the close of the session whose exit began last
         self._positions: list[Position] | None = None  # read once for all the closes of one pass of the exit
         self._cancelled_at: dict[str, datetime] = {}  # orders cancelled, or read as such, whose end is not confirmed: since when
         self._fewer_since: dict[str, datetime] = {}  # when the broker first showed fewer shares than the desk counts
 
+    # --- the state file --------------------------------------------------------------------
+
+    def restore(self, state: OrbState) -> None:
+        """Take over what an earlier process saved, and tell its orders, already adopted from the broker, what they are for.
+
+        An order of ORB that the state does not explain is reported and left alone.
+        """
+        self.trades, self._unanswered.orders, self._cancelled_at = state.trades, state.sent, state.cancelled_at
+        intents = {sent.order.client_order_id: sent.order.intent for sent in state.sent}
+        for trade in self.trades.values():
+            intents |= {trade.entry_order_id: OrderIntent.OPEN, **dict.fromkeys(trade.exits, OrderIntent.CLOSE)}
+        for order in self._strategy.broker.tracker.get_active_orders():
+            order.intent = intents.get(order.identifier) or intents.get(order.client_order_id)
+            if order.intent is None:
+                self._strategy.log_error(f"[orb] {order.asset.symbol}: no saved trade explains the {order.order_type} {order.side} of {order.quantity} at work, left as it is: check it at the broker")
+
+    def write_to(self, state: OrbState) -> None:
+        """Put what must survive this process in `state`."""
+        state.trades, state.sent, state.cancelled_at = self.trades, self._unanswered.orders, self._cancelled_at
+
     # --- entries -------------------------------------------------------------------------
 
-    def enter(self, picks: Sequence[Pick]) -> None:
-        """Send a stop entry for each pick; one that is refused or cannot be borrowed is skipped, not replaced."""
+    def enter(self, picks: Sequence[Pick], until: datetime | None = None) -> None:
+        """Send a stop entry for each pick; one that is refused or cannot be borrowed is skipped, not replaced.
+
+        Args:
+            picks: The day's trades.
+            until: No entry is sent from then on.
+        """
         for pick in picks:
+            if until is not None and self._strategy.get_datetime() >= until:
+                self._strategy.log_warning(f"[orb] {pick.symbol}: too late for an entry")
+                continue
             if pick.symbol in self.trades or self._unanswered.has(pick.symbol):
                 self._strategy.log_warning(f"[orb] {pick.symbol}: an earlier trade is not finished, no entry")
                 continue
@@ -103,6 +139,7 @@ class Desk:
             stop_price=pick.stop,
             quantity=pick.quantity,
             entry_order_id=entry.identifier,
+            exit_reason=None if day == self._today() else "leftover",
             day=day,
         )
         self._fewer_since.pop(pick.symbol, None)
@@ -176,10 +213,16 @@ class Desk:
 
     # --- the check of every minute, the exit, the next day ---------------------------------
 
-    def reconcile(self) -> None:
-        """Paper and live, every minute: book lost events, send a missing stop or close, stop a partly filled entry."""
+    def reconcile(self, until: datetime | None = None) -> None:
+        """Paper and live, every minute: book lost events, send a missing stop or close, stop a partly filled entry.
+
+        Args:
+            until: The time of the exit: a slow check leaves the other stocks to it from then on.
+        """
         self._start_pass()
         for trade in list(self.trades.values()):
+            if until is not None and self._strategy.get_datetime() >= until:
+                return
             if trade.symbol not in self.trades:  # finished by a hook during a wait below
                 continue
             with self._one_stock(trade.symbol):
@@ -189,7 +232,7 @@ class Desk:
                 if (trade.entered > 0 and self._entry_is_open(trade)) or self._stop_is_to_cancel(trade):
                     self._cancel_and_advance(trade)
 
-    def flatten(self, deadline: datetime) -> None:
+    def flatten(self, deadline: datetime, *, interrupted: bool = False) -> None:
         """Cancel every entry and stop, then close every position at market.
 
         Paper and live try again until everything is closed or 5 seconds before `deadline`, even once the run was asked
@@ -198,22 +241,31 @@ class Desk:
 
         Args:
             deadline: The session's close.
+            interrupted: A Ctrl-C is the reason of this exit: the next one is the second.
         """
         self._deadline = deadline
+        interrupts = 1 if interrupted else 0
         for trade in self.trades.values():
             trade.close_refusals = trade.skip_passes = 0
         try:
-            self._close_all(deadline)
-        except KeyboardInterrupt:
-            self._strategy.log_warning("[orb] interrupted during the exit: closing the positions first, interrupt again to leave them open")
-            self._close_all(deadline)
-            raise
+            while True:
+                try:
+                    self._close_all(deadline)
+                    break
+                except KeyboardInterrupt:
+                    interrupts += 1
+                    if interrupts > 1:
+                        self.given_up = True
+                        raise
+                    self._strategy.log_warning("[orb] interrupted during the exit: closing the positions first, interrupt again to leave them open")
         finally:
             if not self._strategy.is_backtesting:
-                self._report_unfinished()
+                self.report_unfinished()
+        if interrupts and not interrupted:
+            raise KeyboardInterrupt
 
-    def _report_unfinished(self) -> None:
-        """Log what the exit leaves open."""
+    def report_unfinished(self) -> None:
+        """Log what is left open."""
         for trade in self.trades.values():
             if trade.held < 0:
                 self._strategy.log_error(too_many_closed(trade))
@@ -270,6 +322,8 @@ class Desk:
         # Judged on what was booked: an order's status can change under us, on the stream's thread.
         # What stays open: an order that read as cancelled can still fill between the read above and the order below.
         if trade.entry_price is None or trade.held <= 0 or trade.stop_order_id or trade.exit_order_id or self._unanswered.may_be_working(trade.symbol):
+            return
+        if not self._market_is_open():  # an event read at night, by a machine that slept over the exit
             return
         if trade.exit_reason is None:
             self._protect(trade, trade.held)
@@ -538,8 +592,10 @@ class Desk:
 
     @contextmanager
     def _one_stock(self, symbol: str) -> Generator[None]:
-        """Log what goes wrong with one stock instead of letting it stop the others."""
+        """Log what goes wrong with one stock instead of letting it stop the others, and save what changed."""
         try:
             yield
         except _ERRORS as exc:
             self._strategy.log_error(f"[orb] {symbol}: {exc}")
+        finally:
+            self._save()

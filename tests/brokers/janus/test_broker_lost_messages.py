@@ -303,3 +303,17 @@ def test_a_lost_order_is_booked_once_found(broker: JanusBroker, venue: CountingB
         assert broker.find_lost_orders([order])[0] is order
     assert _held(broker) == filled and order.status is status
     assert len(ledger.open_orders("one")) == (status is not FILL)
+
+
+@pytest.mark.parametrize(("allow_short", "booked"), [(True, 4), (False, 0)])
+def test_an_adopted_order_without_a_row_is_booked_when_the_slice_may_short(venue: CountingBroker, ledger: JanusLedger, tmp_path: Path, allow_short: bool, booked: int) -> None:
+    """The process died after the send and before the booking. A long-only slice behaves as it always did."""
+    path = tmp_path / "shorts.json"
+    path.write_text(json.dumps({"strategies": [{"name": "one", "budget": 5000, "allow_short": allow_short}]}))
+    venue.allow_short = True
+    broker = JanusBroker(venue, ledger, path, lambda after: [])
+    left = Order("one", Asset("AAPL"), OrderSide.BUY, quantity=D(6), client_order_id="one:x", status=PART, filled_quantity=D(4), avg_fill_price=D(100))
+    venue.orders_to_sync = [left]
+    assert broker.sync_open_orders() == [left]
+    assert broker.sync_open_orders() == [left]  # booked once
+    assert _held(broker) == booked and len(ledger.open_orders("one")) == (1 if allow_short else 0)

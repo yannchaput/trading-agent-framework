@@ -68,7 +68,7 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
         for batch in batched(assets, STOCKS_PER_REQUEST, strict=False):
             bars_request = build_bars_request(batch, "minute", first, last, feed=feed, adjustment="raw", asof=asof, minutes=minutes)
             try:
-                answer = parse_bars(_patiently(partial(client.get_stock_bars, bars_request)), batch, "minute", FULL_HISTORY)
+                answer = parse_bars(patiently(partial(client.get_stock_bars, bars_request)), batch, "minute", FULL_HISTORY)
             except Exception as exc:
                 raise BacktestDataError(f"failed to fetch the {minutes}-minute bars of {day} for {len(batch)} stocks (starting with {batch[0].symbol}): {exc}") from exc
             for asset, bars in answer.items():
@@ -124,7 +124,7 @@ def intraday_fetch(client: AlpacaStockDataClient, *, feed: str, minutes: int, st
     return fetch
 
 
-def _patiently[T](download: Callable[[], T]) -> T:
+def patiently[T](download: Callable[[], T]) -> T:
     """The result of `download`, tried again after a wait in real time when Alpaca got too many requests: a first run sends many."""
     try:
         return download()

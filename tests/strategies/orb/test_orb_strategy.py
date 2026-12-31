@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 from alpaca.data.enums import DataFeed
 from alpaca.data.requests import StockBarsRequest
-from tests.fakes import ET, FakeBroker, FakeClock, FakeTradingClient, et, make_alpaca_calendar
+from tests.fakes import ET, FakeBroker, FakeClock, FakeTradingClient, et, make_alpaca_calendar, make_session
 from tests.strategies.common.all_stocks.all_stocks_helpers import daily_bars, stocks_with_bars, weekdays
 
 from trading_agent_framework.backtesting.broker import BacktestBroker
@@ -397,8 +397,9 @@ def test_an_unexpected_error_is_not_fatal_on_paper(tmp_path: Path, monkeypatch: 
 
     monkeypatch.setattr(OrbStrategy, "_picks", fails)
 
+    clock = FakeClock(et(2026, 9, 14, 9, 36), [make_session(date(2026, 9, 14))])
     with pytest.raises(RuntimeError, match="boom"):  # the executor logs it and goes on to the next minute
-        OrbStrategy(FakeBroker(FakeClock(et(2026, 9, 14, 10)), "orb"), mode=TradingMode.PAPER, project_root=tmp_path).on_trading_iteration()
+        OrbStrategy(FakeBroker(clock, "orb"), mode=TradingMode.PAPER, project_root=tmp_path).on_trading_iteration()
 
 
 def test_a_new_month_uses_its_own_list_from_its_first_day(rig: Rig) -> None:

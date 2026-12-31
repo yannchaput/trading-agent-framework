@@ -23,6 +23,7 @@ from trading_agent_strategies.orb.signals import add_flat_bars
 
 FEED = "sip"
 OPEN, OPENING_END, CLOSE = time(9, 30), time(9, 35), time(16, 0)
+ATR_BARS = 100  # daily bars read per stock: Wilder's average forgets its first value slowly
 
 
 @dataclass(frozen=True)

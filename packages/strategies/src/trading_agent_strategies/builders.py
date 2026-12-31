@@ -89,7 +89,10 @@ def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: M
 
 
 def build_orb(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
-    """Build the opening range breakout strategy (its backtest ranks its own monthly lists: no universe file)."""
+    """Build the opening range breakout strategy; None (with a warning) in paper/live while the list of all stocks was never built."""
+    if mode is not TradingMode.BACKTESTING and not (default_output_dir() / LIVE_FILE).exists():
+        logger.warning("Stock list not found — run `uv run batch-universe --all-stocks` before executing this strategy.")
+        return None
     return OrbStrategy(broker=broker, mode=mode, parameters=parameters)
 
 

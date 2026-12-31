@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
+from trading_agent_framework.entities.enums import OrderIntent
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import OrderValidationError
 from trading_agent_strategies.orb.signals import Pick
@@ -28,14 +30,16 @@ class SentOrder(NamedTuple):
 class UnansweredOrders:
     """The orders whose fate is unknown. Any error, even a refusal, or an interruption may hide that one was accepted."""
 
-    def __init__(self, strategy: Strategy) -> None:
+    def __init__(self, strategy: Strategy, save: Callable[[], bool]) -> None:
         """Start without any.
 
         Args:
             strategy: Strategy whose broker receives the orders.
+            save: Writes the state file; False when it could not.
         """
         self.orders: list[SentOrder] = []
         self._strategy = strategy
+        self._save = save
         self._asked = False  # the broker, in this pass
         self._absent: list[SentOrder] = []  # those its answer of this pass does not show
 
@@ -52,11 +56,19 @@ class UnansweredOrders:
         return any(sent.order.asset.symbol == symbol and sent not in self._absent for sent in self.orders)
 
     def submit(self, order: Order, pick: Pick | None = None) -> Order:
-        """Send an order through the strategy, remembered until its fate is known."""
+        """Send an order through the strategy, remembered until its fate is known.
+
+        It is in the state file before it leaves, under the id the broker will know it by: a process that dies here finds
+        it again. An entry is not sent without that; a stop or a close is, as it only makes the position safer.
+        """
         if self._strategy.is_backtesting:
             return self._strategy.submit_order(order)
+        order.client_order_id = order.client_order_id or f"{self._strategy.name}:{order.identifier}"
         sent = SentOrder(order, self._strategy.get_datetime(), pick)
         self.orders.append(sent)
+        if not self._save() and order.intent is OrderIntent.OPEN:
+            self.orders.remove(sent)
+            raise OrderValidationError("the state file cannot be written, no entry without it")
         try:
             accepted = self._strategy.submit_order(order)
         except OrderValidationError:  # refused here, before it was sent

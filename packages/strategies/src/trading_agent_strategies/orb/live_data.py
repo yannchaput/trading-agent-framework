@@ -1,0 +1,153 @@
+"""ORB's data on paper and live: the month's list, the daily bars and the opening bars, read from Alpaca each morning.
+
+The daily bars are always SIP, as in a backtest: a free account may read them once they are 15 minutes old. The opening
+bars, today's and the past ones they are compared with, come from one feed: `ALPACA_DATA_FEED`.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from functools import partial
+from pathlib import Path
+
+import pandas as pd
+
+from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
+from trading_agent_framework.backtesting.data.day_cache import DayCache
+from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, chunk_assets
+from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.errors import BacktestDataError
+from trading_agent_strategies.common.all_stocks.bars import download_bars
+from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
+from trading_agent_strategies.common.universe_history import market_day, monthly_lists
+from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END, split_ratios
+from trading_agent_strategies.orb.parameters import OrbParameters
+
+CALENDAR_DAYS = timedelta(days=160)  # holds 100 sessions, and the last one of the month before
+OUTAGE_STOCKS = 100  # a past day without an opening bar for any of this many stocks is a failed answer: it must not be kept on disk
+
+
+@dataclass(frozen=True)
+class Morning:
+    """What is known before the open of `day`.
+
+    Attributes:
+        day: The day to trade.
+        tickers: The month's list.
+        daily: Daily bars through yesterday, by ticker.
+        past: The previous opening bars, by day.
+    """
+
+    day: date
+    tickers: list[str]
+    daily: dict[str, pd.DataFrame]
+    past: dict[date, dict[Asset, pd.DataFrame]]
+
+
+class LiveData:
+    """Reads what the selection needs. Every method downloads; past opening bars are kept on disk."""
+
+    def __init__(self, client: AlpacaStockDataClient, *, feed: str, cache_dir: Path, list_file: Path, params: OrbParameters) -> None:
+        """Create the reader.
+
+        Args:
+            client: Alpaca market-data client.
+            feed: Feed of the opening bars, `iex` or `sip`.
+            cache_dir: The project's `cache` folder; the opening bars go to `intraday/live/<feed>/` in it.
+            list_file: The stocks saved by `uv run batch-universe --all-stocks`.
+            params: Strategy values.
+        """
+        self._client, self._feed, self._list_file, self._params = client, feed, list_file, params
+        self._today: date | None = None
+        self._fetch = intraday_fetch(client, feed=feed, minutes=5, start=OPEN, end=OPENING_END)
+        self._opening = DayCache(cache_dir / "intraday" / "live" / feed / "5min_0930-0935", self._checked_fetch)
+
+    def prepare(self, now: datetime, month_list: Sequence[str]) -> Morning:
+        """Everything that can be read before the open.
+
+        Args:
+            now: The current time.
+            month_list: This month's list when it is known already, else empty.
+        """
+        today = market_day(now)
+        sessions = AlpacaBacktestData(now - CALENDAR_DAYS, now, client=self._client).sessions(now - CALENDAR_DAYS, now)
+        past = [session for session in sessions if market_day(session.open) < today]
+        tickers = list(month_list)
+        if not tickers:
+            symbols = json.loads(self._list_file.read_text(encoding="utf-8"))["symbols"]
+            tickers = live_list(symbols, past, today, self._client, self._params)
+        assets = [Asset(ticker) for ticker in tickers]
+        days = [market_day(session.open) for session in past[-self._params.volume_days :]]
+        return Morning(today, tickers, daily_frames(tickers, past, self._client), {day: self._opening.read(day, assets) for day in days})
+
+    def opening_bars(self, morning: Morning) -> dict[Asset, pd.DataFrame]:
+        """Today's opening bars as Alpaca has them now; not kept, as some may still be missing."""
+        self._today = morning.day
+        return self._opening.read(morning.day, [Asset(ticker) for ticker in morning.tickers], save=False)
+
+    def _checked_fetch(self, day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
+        """`intraday_fetch`, refusing an empty answer for a past day."""
+        frames = self._fetch(day, assets)
+        if not frames and day != self._today and len(assets) >= OUTAGE_STOCKS:
+            raise BacktestDataError(f"Alpaca has no opening bar of {day} for any of {len(assets)} stocks")
+        return frames
+
+
+def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: date, client: AlpacaStockDataClient, params: OrbParameters) -> list[str]:
+    """The stocks of `today`'s month, by dollar volume of the last session before it, highest first: a backtest's list.
+
+    Args:
+        tickers: Every stock listed.
+        sessions: Market sessions, from the month before on.
+        today: Any day of the month.
+        client: Alpaca market-data client.
+        params: Price limit and number of stocks.
+
+    Raises:
+        BacktestDataError: Alpaca has no bar at all for that session.
+    """
+    last = [session for session in sessions if market_day(session.open) < today.replace(day=1)][-1:]
+    frames = _download(tickers, last, client)
+    month = f"{today:%Y-%m}"
+    above = math.nextafter(params.min_price, math.inf)
+    days = [*(market_day(session.open) for session in last), today]
+    return list(monthly_lists(frames, days, [month], min_price=above, min_dollar_volume=0, top_n=params.universe_size, lookback=1)[month])
+
+
+def daily_frames(tickers: Sequence[str], sessions: Sequence[MarketSession], client: AlpacaStockDataClient) -> dict[str, pd.DataFrame]:
+    """The daily bars of the last 100 of these sessions, adjusted, with `traded_close` and `traded_volume`; a stock without any is absent."""
+    return _download(tickers, sessions[-ATR_BARS:], client)
+
+
+def _download(tickers: Sequence[str], sessions: Sequence[MarketSession], client: AlpacaStockDataClient) -> dict[str, pd.DataFrame]:
+    """The daily bars of these sessions, by ticker."""
+    start, end = market_day(sessions[0].open), market_day(sessions[-1].open)
+    frames: dict[str, pd.DataFrame] = {}
+    for assets in chunk_assets(Asset(ticker) for ticker in tickers):
+        answer = patiently(partial(download_bars, assets, start, end, None, client, sessions))
+        missing = [asset for asset in assets if asset not in answer]
+        if answer and missing:  # Alpaca leaves out a stock asked for beside another one that has its old bars (DOW beside DD)
+            answer |= patiently(partial(download_bars, missing, start, end, None, client, sessions))
+        frames |= {asset.symbol: frame for asset, frame in answer.items()}
+    if not frames:
+        raise BacktestDataError(f"Alpaca has no daily bar from {start} to {end} for any of {len(tickers)} stocks")
+    return frames
+
+
+def split_this_morning(daily: pd.DataFrame, opening_price: float) -> float:
+    """Shares today for one share of the last daily bar; 1.0 without a split.
+
+    This morning's adjusted bars already hold a split effective today, and the traded ones do not: the ratio is between
+    them. `split_ratios` decides whether it is real, from today's first price.
+
+    Args:
+        daily: The company's daily bars through yesterday.
+        opening_price: Today's first price.
+    """
+    today = pd.DataFrame({"open": opening_price, "close": opening_price, "volume": 1.0, "traded_close": opening_price, "traded_volume": 1.0}, index=[daily.index[-1] + timedelta(days=1)])
+    return split_ratios(pd.concat([daily.tail(1), today])).iloc[-1]

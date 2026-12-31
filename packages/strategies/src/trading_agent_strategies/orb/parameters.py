@@ -26,10 +26,16 @@ class OrbParameters:
     max_position: float = 0.049  # of the portfolio
 
     # --- the day ---
-    entry_deadline: time = time(9, 40)  # market time
+    entry_deadline: time = time(9, 40)  # market time; no entry is sent from then on
+    exit_minutes_before_close: int = 1  # paper and live; a backtest always closes one minute before
 
     # --- data and order handling ---
     max_missing_sip: float = 0.10  # share of the list without an opening bar above which the day is not traded
     max_missing_iex: float = 0.40
     cancel_wait_seconds: float = 10.0
     close_retry_seconds: float = 5.0
+
+    def __post_init__(self) -> None:
+        """Refuse an exit that would come after the last order of the session."""
+        if self.exit_minutes_before_close < 1:
+            raise ValueError(f"exit_minutes_before_close must be 1 or more, got {self.exit_minutes_before_close}: nothing is held overnight")
