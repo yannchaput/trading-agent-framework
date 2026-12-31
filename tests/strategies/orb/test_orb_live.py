@@ -423,8 +423,8 @@ def test_late_opening_bars_are_read_again_for_at_most_30_seconds(day: LiveDay, l
     day.market.before_request = before
     day.run(_at(DAY, "08:00"))
     seconds = [(read - _at(DAY, "09:35")).total_seconds() for read in reads]
-    # 15 is the first complete answer, 20 the one that confirms that nothing more comes, 60 the reading for the log.
-    assert seconds == ([0, 5, 10, 15, 20, 60] if entry else [0, 5, 10, 15, 20, 25, 30])
+    # 15 is the first complete answer, 20 the one that confirms that nothing more comes; the last one, for the log, is at the close.
+    assert seconds == ([0, 5, 10, 15, 20, 385 * 60] if entry else [0, 5, 10, 15, 20, 25, 30])
     assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == ([entry, entry] if entry else [])
 
 
@@ -476,17 +476,17 @@ def test_two_equal_readings_before_0935_15_may_both_be_unfinished(day: LiveDay, 
 def test_a_start_after_0935_15_needs_two_readings_only(day: LiveDay) -> None:
     reads = _today_as(day, lambda: UP)
     day.run(_at(DAY, "09:37"))
-    assert [moment for moment, _ in reads] == ["09:37:00", "09:37:05", "09:38:00"]
+    assert [moment for moment, _ in reads] == ["09:37:00", "09:37:05", "16:00:00"]
 
 
 @pytest.mark.parametrize("changed", [True, False])
-def test_the_picks_bars_are_read_once_more_for_the_log_only(day: LiveDay, caplog: pytest.LogCaptureFixture, changed: bool) -> None:
+def test_the_picks_bars_are_read_once_more_after_the_close_for_the_log_only(day: LiveDay, caplog: pytest.LogCaptureFixture, changed: bool) -> None:
     day.set_list("AAA", "BBB", "QQQ")
     day.settings = OrbParameters(max_missing_iex=0.5)
     later = (100.0, 101.5, 99.5, 100.8, 3000.0)
     reads = _today_as(day, lambda: later if changed and day.clock.now() >= _at(DAY, "09:35:30") else UP)
     day.run(_at(DAY, "08:00"))
-    assert [asked for moment, asked in reads if moment > "09:35:59"] == [{"AAA", "BBB"}]
+    assert [read for read in reads if read[0] > "09:35:59"] == [("16:00:00", {"AAA", "BBB"})]
     assert [order.stop_price for _, order in day.sent] == [D(101), D(49)] and day.broker.canceled[0].stop_price == D(101)
     told = [message for message in _logged(caplog, logging.WARNING if changed else logging.INFO) if "since the entries" in message]
     assert len(told) == 1 and f"{int(changed)} of 2" in told[0]
@@ -495,10 +495,10 @@ def test_the_picks_bars_are_read_once_more_for_the_log_only(day: LiveDay, caplog
 
 @pytest.mark.parametrize("error", [RuntimeError("connection lost"), make_api_error(429)], ids=["failure", "too many requests"])
 def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception) -> None:
-    monkeypatch.setattr("trading_agent_strategies.common.all_stocks.intraday.sleep", lambda seconds: pytest.fail("a wait in real time would hold back the stops"))
+    monkeypatch.setattr("trading_agent_strategies.common.all_stocks.intraday.sleep", lambda seconds: pytest.fail("a wait in real time"))
 
     def bar() -> tuple[float, float, float, float, float]:
-        if day.clock.now() >= _at(DAY, "09:36"):
+        if day.clock.now() >= _at(DAY, "16:00"):
             raise error
         return UP
 
@@ -507,6 +507,38 @@ def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pyt
     assert len([moment for moment, _ in reads if moment >= "09:36:00"]) == 1
     assert len([message for message in _logged(caplog, logging.WARNING) if "since the entries" in message]) == 1
     assert _logged(caplog) == [] and day.entries() == ["AAA", "BBB"]
+
+
+def test_the_reading_for_the_log_follows_an_early_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = LiveDay(tmp_path, monkeypatch, closes={DAY: "13:00"})
+    day.breakouts(DAY)
+    reads = _today_as(day, lambda: UP)
+    day.run(_at(DAY, "08:00"))
+    assert [moment for moment, _ in reads if moment > "09:35:59"] == ["13:00:00"]
+
+
+def test_no_reading_for_the_log_without_a_pick(day: LiveDay) -> None:
+    day.market.opening["BBB", DAY] = (50.0, 50.2, 49.0, 50.0, 2000.0)  # neither up nor down
+    reads = _today_as(day, lambda: (100.0, 101.0, 99.5, 100.0, 3000.0))
+    day.run(_at(DAY, "08:00"))
+    assert day.sent == [] and reads and max(moment for moment, _ in reads) == "09:35:15"
+
+
+def test_no_reading_for_the_log_after_a_restart(day: LiveDay) -> None:
+    reads = _today_as(day, lambda: UP)
+    day.run_until_killed(_at(DAY, "08:00"), _at(DAY, "10:30"))
+    day.run(_at(DAY, "11:00"))
+    assert max(moment for moment, _ in reads) == "09:35:15"
+
+
+def test_the_bars_of_a_day_without_its_last_hook_are_not_compared_the_next_day(day: LiveDay, caplog: pytest.LogCaptureFixture) -> None:
+    """The machine sleeps from the afternoon to the next one: the second day has no selection, only a close."""
+    day.last_day = NEXT_DAY
+    day.start(_at(DAY, "08:00"))
+    day.clock.at(_at(DAY, "15:30"), lambda: day.clock.advance((_at(NEXT_DAY, "11:00") - day.clock.now()).total_seconds()))
+    day.strategy.executor.run()
+    assert day.clock.now() >= _at(NEXT_DAY, "16:00")
+    assert not [record for record in caplog.records if "since the entries" in record.getMessage()]
 
 
 @pytest.mark.parametrize("place", [1, 2, 3, 4], ids=["high", "low", "close", "volume"])

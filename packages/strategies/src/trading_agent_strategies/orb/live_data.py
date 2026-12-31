@@ -130,10 +130,7 @@ class LiveData:
         return opening
 
     def log_late_changes(self, day: date, used: Mapping[Asset, pd.DataFrame], strategy: Strategy) -> None:
-        """Read the picks' opening bars once more and log which ones changed since the entries. It only informs.
-
-        Not through `patiently`: its wait of a minute would hold back the stops.
-        """
+        """After the close, read the picks' opening bars once more and log which ones changed since the entries. It only informs."""
         try:
             first, last = datetime.combine(day, OPEN, MARKET_TZ), datetime.combine(day, OPENING_END, MARKET_TZ) - timedelta(seconds=1)
             request = build_bars_request(list(used), "minute", first, last, feed=self._feed, adjustment="raw", minutes=5)

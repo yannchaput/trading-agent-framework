@@ -120,7 +120,10 @@ def _int_setting(source: Mapping[str, str], name: str, default: int) -> int:
 
 
 def alpaca_data_feed(env: Mapping[str, str] | None = None) -> str:
-    """The Alpaca stock feed of paper and live (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan."""
+    """The feed of ORB's opening bars on paper and live (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan.
+
+    Nothing else reads it: the other market data requests name their feed themselves.
+    """
     source = env if env is not None else os.environ
     feed = (source.get("ALPACA_DATA_FEED") or "iex").strip().lower()
     if feed not in _DATA_FEEDS:

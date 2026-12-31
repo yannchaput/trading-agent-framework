@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import IO, Any, cast
 
@@ -82,7 +82,7 @@ class OrbStrategy(OrderLoggingStrategy):
         self._lock: IO[str] | None = None  # held until the process dies
         self._live: LiveData | None = None
         self._morning: Morning | None = None
-        self._used_bars: dict[Asset, pd.DataFrame] = {}  # the opening bars of today's picks, until they were read once more
+        self._used_bars: dict[date, dict[Asset, pd.DataFrame]] = {}  # the opening bars of the last picks, by day, until they are read again after the close
         self._written: dict[str, Any] | None = None  # what the state file holds
         self._can_save = True
         # Set by `run_backtesting`.
@@ -187,6 +187,12 @@ class OrbStrategy(OrderLoggingStrategy):
             self.desk.flatten(session.close)
         self.clock.max_wait_slice = math.inf  # each step keeps an equity sample in memory: none for nights and weekends
 
+    def after_market_closes(self) -> None:
+        """Paper and live: log which picks' opening bars changed since the entries. Not earlier: a request that hangs would hold back a stop."""
+        today = market_day(self.clock.now())
+        if self._live is not None and (used := self._used_bars.pop(today, None)):
+            self._live.log_late_changes(today, used, self)
+
     def on_strategy_end(self) -> None:
         """Paper and live: a run that stops during the day closes everything first. Backtest: report a position that survived the last close."""
         if self.is_backtesting:
@@ -253,9 +259,6 @@ class OrbStrategy(OrderLoggingStrategy):
         self.desk.reconcile(self._exit_time(session))
         today = market_day(self.clock.now())
         if self._state.day == today:
-            if self._used_bars and self._live is not None:
-                used, self._used_bars = self._used_bars, {}
-                self._live.log_late_changes(today, used, self)
             return
         deadline = datetime.combine(today, self.settings.entry_deadline, MARKET_TZ)
         picks = self._picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute
@@ -291,7 +294,7 @@ class OrbStrategy(OrderLoggingStrategy):
             return []
         daily = {Asset(ticker): bars for ticker, bars in morning.daily.items() if Asset(ticker) in opening}
         picks = self._select(build_candidates(opening, morning.past, daily, lambda asset: split_this_morning(daily[asset], opening[asset]["open"].iloc[0]), self.settings))
-        self._used_bars = {Asset(pick.symbol): opening[Asset(pick.symbol)] for pick in picks}
+        self._used_bars = {morning.day: {Asset(pick.symbol): opening[Asset(pick.symbol)] for pick in picks}}
         return picks
 
     # --- the selection at 09:35 --------------------------------------------------------
