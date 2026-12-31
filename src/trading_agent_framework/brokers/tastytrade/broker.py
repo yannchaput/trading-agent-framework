@@ -21,6 +21,7 @@ from trading_agent_framework.brokers.alpaca.data import AlpacaMarketData
 from trading_agent_framework.brokers.alpaca.news import lazy_news_provider
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.brokers.shorting import is_opening
 from trading_agent_framework.brokers.tastytrade import account, orders
 from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPError, TastytradeSession
 from trading_agent_framework.brokers.tastytrade.events import TastytradeOrderEvents
@@ -29,7 +30,7 @@ from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
+from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderEvent, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -55,6 +56,7 @@ _CONFIRMED_MISSES = 2  # counted conclusive lookups that must miss an unknown wr
 # A miss counts only this long after the write was recorded and after the previous counted miss: Tastytrade's
 # listings lag a fresh order, so lookups made back to back prove nothing.
 UNKNOWN_WRITE_GRACE = timedelta(seconds=30)
+_SEARCH_LIMIT = 1000  # newest orders searched for one whose Tastytrade id is not known
 
 
 @dataclass(slots=True)
@@ -214,7 +216,7 @@ class TastytradeBroker(Broker):
                 return f"Tastytrade restricts this account ({flag}): it cannot sell short."
         equity = self.get_account().portfolio_value
         if equity < _MIN_SHORT_EQUITY:
-            return f"The Tastytrade account has ${equity} of equity: short selling needs at least $2,000."
+            return f"The Tastytrade account has ${equity} of equity: short selling needs at least ${_MIN_SHORT_EQUITY:,}."
         return self._dry_run_problem()
 
     def _dry_run_problem(self) -> str | None:
@@ -288,6 +290,8 @@ class TastytradeBroker(Broker):
     def _submit_order(self, order: Order) -> Order:
         """Submit `order` to Tastytrade with a deterministic external identifier so an unconfirmed write can be reconciled later."""
         order.client_order_id = self._external_identifier(order)
+        if self.allow_short and order.intent is None:  # what the shared rules assume, so that every close is strict
+            order.intent = OrderIntent.OPEN if is_opening(order) else OrderIntent.CLOSE
         body = orders.build_order_json(order)
         external = order.client_order_id
         self.tracker.track_unprocessed(order)  # before posting: the stream can report the order before the call returns
@@ -421,9 +425,10 @@ class TastytradeBroker(Broker):
             return False
 
     def cancel_order(self, order: Order) -> None:
-        """Cancel `order` once its Tastytrade id is known."""
+        """Cancel `order` once its Tastytrade id is known: from the events, or for an order they do not follow from its snapshot."""
         self._require_resolved(order, "cancel")
-        tt_id = self._tt_id(order)
+        pulled = self._with_id(order.raw) if self.get_tracked_order(order.identifier) is None else None
+        tt_id = str(pulled["id"]) if pulled is not None else self._tt_id(order)
         self._write_once_arrived(tt_id, lambda: self._session.delete(self._path(f"/orders/{tt_id}")))
 
     def modify_order(
@@ -528,12 +533,76 @@ class TastytradeBroker(Broker):
             logger.exception("Re-reading Tastytrade order %s after a failed replace failed", tt_id)
 
     def pull_order(self, identifier: str) -> Order | None:
-        """Fetch one order by identifier from the recent order history."""
+        """Fetch one order by identifier: directly when its Tastytrade id is known, else from the recent order history."""
         self._resolve_unknown_writes()
-        external = orders.external_identifier_for(self.strategy_name, identifier)
-        items = self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=1000)
-        found = next((item for item in items if item.get("external-identifier") == external or str(item.get("id")) == identifier), None)
+        found = self._read_known_order(identifier)
+        if found is None:
+            external = orders.external_identifier_for(self.strategy_name, identifier)
+            items = self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=_SEARCH_LIMIT)
+            found = next((item for item in items if item.get("external-identifier") == external or str(item.get("id")) == identifier), None)
         return orders.parse_order(found, self.strategy_name) if found is not None and orders.is_parsable_order(found) else None
+
+    def _read_known_order(self, identifier: str) -> dict[str, Any] | None:
+        """The snapshot of an order whose Tastytrade id is known; None without an id, or when Tastytrade does not find it."""
+        tt_id = self._events.tt_id_for(identifier)
+        if tt_id is None:
+            return None
+        try:
+            return self._session.get(self._path(f"/orders/{tt_id}"))
+        except TastytradeHTTPError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+    def refresh_order(self, order: Order, answer: Order | None = None) -> None:
+        """`Broker.refresh_order`; the fills it takes over are marked as counted, so that their late message adds nothing."""
+        real = answer or self.pull_order(order.identifier)
+        if real is None or real.status not in ENDED_ORDER_STATUSES:
+            return
+        with self._events.locked():
+            super().refresh_order(order, real)
+            self._events.register(order, str(real.raw["id"]), snapshot=real.raw)
+
+    def find_lost_orders(self, orders: Sequence[Order]) -> list[Order]:
+        """`Broker.find_lost_orders`, beside the resolver of the unknown writes, which stays the only judge of an absent order.
+
+        Nothing else may ask during an exit, so each call lets the resolver look too. An order that is found goes through
+        the order events, as if the stream had reported it: each of its fills counts once, whoever tells it first.
+        """
+        sent = {order.client_order_id: order for order in orders if order.client_order_id is not None}
+        self._resolve_unknown_writes()
+        if any(self._events.tt_id_of(order) is None for order in sent.values()):
+            for item in self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=_SEARCH_LIMIT):
+                order = sent.get(str(item.get("external-identifier")))
+                if order is not None and self._with_id(item) is not None:
+                    self._adopt_lost(order, item)
+        with self._resolve_lock:
+            for order in sent.values():
+                tracked = self.get_tracked_order(order.identifier)
+                # Not judged yet: a Ctrl-C ended its submit (tracked), or its process is dead (not tracked; one ruled out has ended).
+                if self._events.tt_id_of(order) is None and order.identifier not in self._unknown and (tracked is order or (tracked is None and order.is_active())):
+                    order.status = OrderStatus.SUBMITTED
+                    if tracked is None:
+                        self.tracker.track_unprocessed(order)
+                    self._unknown[order.identifier] = _Unknown(order, "submit", self.clock.now())
+        found = [order for order in sent.values() if self._events.tt_id_of(order) is not None]
+        for order in found:
+            tracked = self.get_tracked_order(order.identifier)
+            if tracked is not None and tracked is not order:  # adopted at the start of this process
+                order.status, order.filled_quantity, order.avg_fill_price = tracked.status, tracked.filled_quantity, tracked.avg_fill_price
+        return found
+
+    def _adopt_lost(self, order: Order, snapshot: Mapping[str, Any]) -> None:
+        """Follow an order whose submit had no answer, from the snapshot that shows it; the stream may have adopted it already."""
+        with self._resolve_lock, self._events.locked():
+            self._unknown.pop(order.identifier, None)
+            if self._events.tt_id_of(order) is None:
+                self._events.register(order, str(snapshot["id"]))
+                if self.get_tracked_order(order.identifier) is None:  # of an earlier process, or ruled out too early
+                    order.status, order.error_message = OrderStatus.SUBMITTED, None
+                    self.tracker.track_unprocessed(order)
+                order.update_raw(dict(snapshot))
+            self._apply(snapshot)
 
     def pull_orders(self, limit: int = 100) -> list[Order]:
         """The newest `limit` orders of the account (equity orders this framework models)."""
@@ -691,11 +760,7 @@ class TastytradeBroker(Broker):
         found, conclusive = self._find_order(lambda item: item.get("external-identifier") == external, entry.recorded_at.date())
         snapshot = self._with_id(found)
         if snapshot is not None:
-            self._unknown.pop(order.identifier, None)
-            if self._events.tt_id_of(order) is None:
-                self._events.register(order, str(snapshot["id"]))
-            order.update_raw(dict(snapshot))
-            self._apply(snapshot)
+            self._adopt_lost(order, snapshot)
             return
         if not conclusive or not self._counted_miss(entry):
             return

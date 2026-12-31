@@ -83,8 +83,12 @@ class TastytradeOrderEvents:
         Returns:
             The live Tastytrade order id, or None if the order was never registered.
         """
+        return self.tt_id_for(order.identifier)
+
+    def tt_id_for(self, identifier: str) -> str | None:
+        """The current Tastytrade id of the order with this identifier of ours, None if it was never registered."""
         with self._lock:
-            return self._current.get(order.identifier)
+            return self._current.get(identifier)
 
     def knows(self, tt_id: str) -> bool:
         """True when `tt_id` is a registered Tastytrade order id (current or superseded)."""
@@ -184,6 +188,8 @@ class TastytradeOrderEvents:
             if not order.is_active():
                 # The order already ended: a tracker fill event would move it out of its terminal bucket.
                 logger.warning("Fill %s of %s arrived after order %s ended (%s); counted without changing its status", fill.fill_id, fill.quantity, order.identifier, order.status)
+                if order.intent is not None:  # on a margin account these shares may be a position nobody watches
+                    logger.error("%s: %s %s filled after order %s had ended, check the position", order.asset.symbol, order.side, fill.quantity, order.identifier)
                 self._update_average(order, fill, counted)
                 order.add_transaction(fill.price, fill.quantity)
                 continue

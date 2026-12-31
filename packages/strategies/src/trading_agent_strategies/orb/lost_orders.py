@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from trading_agent_framework.entities.enums import OrderIntent
+from trading_agent_framework.entities.enums import OrderIntent, OrderStatus
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import OrderValidationError
 from trading_agent_strategies.orb.signals import Pick
@@ -85,7 +85,8 @@ class UnansweredOrders:
         """The orders that the broker has after all, no longer remembered here.
 
         Those it still ignores 20 seconds after they were sent are forgotten. A stock is not blocked once its order was not
-        found, so a lost stop or close can show after another was sent.
+        found, so a lost stop or close can show after another was sent. But a broker that judges its lost orders itself
+        (Tastytrade) counts them as open until then: they are kept, and block their stock, as long as it does.
 
         Raises:
             BrokerError: The broker could not answer; it is not asked again in this pass.
@@ -96,6 +97,13 @@ class UnansweredOrders:
         found = self._strategy.broker.find_lost_orders([sent.order for sent in self.orders])
         now = self._strategy.get_datetime()
         taken = [sent for sent in self.orders if any(sent.order is order for order in found)]
-        self._absent = [sent for sent in self.orders if sent not in taken and now - sent.at < SETTLE_TIME]
-        self.orders = list(self._absent)
+        missing = [sent for sent in self.orders if sent not in taken]
+        undecided = [sent for sent in missing if self._broker_undecided(sent.order)]
+        self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < SETTLE_TIME]
+        self.orders = undecided + self._absent
         return taken
+
+    def _broker_undecided(self, order: Order) -> bool:
+        """Whether the broker still follows, as submitted, an order it does not find."""
+        tracked = self._strategy.broker.get_tracked_order(order.identifier)
+        return tracked is not None and tracked.status is OrderStatus.SUBMITTED

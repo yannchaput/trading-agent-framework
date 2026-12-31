@@ -191,6 +191,18 @@ def test_cancel_deletes_the_current_tastytrade_id(broker: TastytradeBroker, sess
     assert session.calls[-1][:2] == ("DELETE", f"{ORDERS}/1001")
 
 
+def test_cancel_uses_the_id_of_the_snapshot_for_an_order_that_is_not_followed(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    """One that the list showed only after the adoption of the open orders at the start."""
+    session.responses[("GET", ORDERS)] = {"items": [make_tt_order(order_id=1007, status="Live", external="s:late")]}
+    session.responses[("DELETE", f"{ORDERS}/1007")] = {}
+    order = broker.pull_order("late")
+    assert order is not None
+
+    broker.cancel_order(order)
+
+    assert session.calls[-1][:2] == ("DELETE", f"{ORDERS}/1007")
+
+
 def test_modify_replaces_the_order_and_returns_the_same_order(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
     order = broker.submit_order(_limit())
     session.responses[("PUT", f"{ORDERS}/1001")] = make_tt_order(order_id=1002, status="Contingent", external=order.client_order_id, **{"replaces-order-id": 1001})
@@ -1706,3 +1718,182 @@ def test_with_shorts_on_close_all_positions_closes_both_sides(short_broker: Tast
 
     assert [(o.asset, o.side, o.intent) for o in closed] == [(MSFT, OrderSide.BUY, OrderIntent.CLOSE), (AAPL, OrderSide.SELL, OrderIntent.CLOSE)]
     assert [body["legs"][0]["action"] for body in session.posted(ORDERS)] == ["Buy to Close", "Sell to Close"]
+
+
+@pytest.mark.parametrize(("side", "action"), [(OrderSide.BUY, "Buy to Open"), (OrderSide.SELL, "Sell to Close")])
+def test_with_shorts_on_an_order_without_an_intent_gets_the_assumed_one(short_broker: TastytradeBroker, session: FakeTastytradeSession, side: OrderSide, action: str) -> None:
+    order = short_broker.submit_order(_buy(side=side))
+
+    [body] = session.posted(ORDERS)
+    assert body["legs"][0]["action"] == action
+    assert ("advanced-instructions" in body) is (side is OrderSide.SELL)  # the strict flag of a close
+    assert order.intent is (OrderIntent.OPEN if side is OrderSide.BUY else OrderIntent.CLOSE)
+
+
+def test_with_shorts_off_an_order_keeps_no_intent(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_buy(side=OrderSide.SELL))
+
+    assert "advanced-instructions" not in session.posted(ORDERS)[0]
+    assert order.intent is None
+
+
+# --- one order read directly ------------------------------------------------------------------------------
+
+
+def _reads(session: FakeTastytradeSession) -> list[str]:
+    return [path for method, path, _, _ in session.calls if method == "GET" and path.startswith(ORDERS)]
+
+
+def test_pull_order_reads_a_known_order_directly(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_limit())
+    session.responses[("GET", f"{ORDERS}/1001")] = make_tt_order(status="Live", external=order.client_order_id)
+
+    pulled = broker.pull_order(order.identifier)
+
+    assert pulled is not None and pulled is not order
+    assert (pulled.identifier, pulled.status) == (order.identifier, OrderStatus.NEW)
+    assert _reads(session) == [f"{ORDERS}/1001"]
+
+
+def test_pull_order_searches_when_the_direct_read_finds_nothing(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_limit())  # no route for its id: a 404
+    session.responses[("GET", ORDERS)] = {"items": [make_tt_order(order_id=1001, status="Live", external=order.client_order_id)]}
+
+    pulled = broker.pull_order(order.identifier)
+
+    assert pulled is not None and pulled.status is OrderStatus.NEW
+    assert _reads(session) == [f"{ORDERS}/1001", ORDERS]
+
+
+def test_pull_order_does_not_search_after_a_failed_direct_read(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_limit())
+    session.responses[("GET", f"{ORDERS}/1001")] = TastytradeHTTPError(503, "down")
+
+    with pytest.raises(BrokerError, match="down"):
+        broker.pull_order(order.identifier)
+
+    assert _reads(session) == [f"{ORDERS}/1001"]
+
+
+def test_a_fill_message_after_a_refresh_is_not_counted_twice(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = broker.submit_order(_limit())
+    filled = make_tt_order(status="Filled", external=order.client_order_id, fills=[make_tt_fill()])
+    session.responses[("GET", f"{ORDERS}/1001")] = filled
+    broker.refresh_order(order)
+
+    broker._events.apply(filled)
+
+    assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(10))
+
+
+# --- orders whose submit failed ---------------------------------------------------------------------------
+
+
+def _saved(name: str) -> Order:
+    """An order as a state file gives it back to a later process."""
+    return _buy(order_type=OrderType.LIMIT, limit_price=D(150), identifier=name, client_order_id=f"s:{name}")
+
+
+def _filled(order: Order) -> dict[str, Any]:
+    return make_tt_order(order_id=1001, status="Filled", external=order.client_order_id, fills=[make_tt_fill()])
+
+
+def test_a_lost_order_found_by_its_external_identifier_counts_its_fills_once(broker: TastytradeBroker, session: FakeTastytradeSession, seen: list[OrderEvent]) -> None:
+    order = _unknown_submit(broker, session)
+    session.responses[("GET", ORDERS)] = {"items": [_filled(order)]}
+
+    assert broker.find_lost_orders([order]) == [order]
+    broker._events.apply(_filled(order))  # the stream's message, late
+
+    assert (order.status, order.filled_quantity) == (OrderStatus.FILL, D(10))
+    assert seen == [OrderEvent.FILLED]
+    assert broker._unknown == {}
+
+
+def test_a_lost_order_the_stream_adopted_is_found_without_a_request(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = _unknown_submit(broker, session)
+    broker._events.apply(_filled(order))
+    before = len(session.calls)
+
+    [found] = broker.find_lost_orders([order])
+
+    assert found is order and order.filled_quantity == D(10)
+    assert len(session.calls) == before
+
+
+def test_an_order_refused_before_it_was_sent_is_not_looked_for(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    assert broker.find_lost_orders([_limit()]) == []
+    assert session.calls == []
+
+
+def test_a_conclusive_miss_finds_nothing_and_leaves_the_judgement_to_the_resolver(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = _unknown_submit(broker, session, lookups="empty")
+
+    assert broker.find_lost_orders([order]) == []
+    assert order.is_active() and order.identifier in broker._unknown
+
+    for _ in range(2):  # it drives the resolver: nothing else asks during an exit
+        _later(broker)
+        assert broker.find_lost_orders([order]) == []
+    assert order.status is OrderStatus.ERROR and broker._unknown == {}
+
+
+def test_a_failed_lookup_of_a_lost_order_raises(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = _unknown_submit(broker, session)
+
+    with pytest.raises(BrokerError, match="down"):
+        broker.find_lost_orders([order])
+
+    assert order.is_active() and order.identifier in broker._unknown
+
+
+def test_the_lost_orders_of_an_earlier_process_cost_one_request(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    filled, live, absent = (_saved(name) for name in "abc")
+    session.responses[("GET", ORDERS)] = {"items": [make_tt_order(order_id=2, status="Routed", external="s:b"), make_tt_order(order_id=1, status="Filled", external="s:a", fills=[make_tt_fill()])]}
+
+    found = broker.find_lost_orders([filled, live, absent])
+
+    assert found == [filled, live] and found[0] is filled and found[1] is live
+    assert (filled.status, filled.filled_quantity, filled.avg_fill_price) == (OrderStatus.FILL, D(10), D(150))
+    assert live.status is OrderStatus.SUBMITTED and broker.tracker.get_tracked_order("b") is live
+    assert _reads(session) == [ORDERS]
+    assert list(broker._unknown) == ["c"] and broker.tracker.get_tracked_order("c") is absent  # the resolver judges it from now on
+
+
+def test_a_lost_order_adopted_at_the_restart_brings_the_state_of_the_adopted_one(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", f"{ORDERS}/live")] = {"items": [make_tt_order(external="s:a", fills=[make_tt_fill("f1", "4")])]}
+    [adopted] = broker.sync_open_orders()
+    saved = _saved("a")
+
+    [found] = broker.find_lost_orders([saved])
+
+    assert found is saved and (saved.status, saved.filled_quantity, saved.avg_fill_price) == (OrderStatus.PARTIAL_FILL, D(4), D(150))
+    assert broker.tracker.get_tracked_order("a") is adopted
+
+
+def test_an_order_ruled_out_too_early_is_live_again_once_it_is_found(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    order = _unknown_submit(broker, session, lookups="empty")
+    for _ in range(2):
+        _later(broker)
+        broker.settle_unknown_orders()
+    assert order.status is OrderStatus.ERROR
+    session.responses[("GET", ORDERS)] = {"items": [make_tt_order(status="Live", external=order.client_order_id)]}
+
+    assert broker.find_lost_orders([order]) == [order]
+
+    assert (order.status, order.error_message) == (OrderStatus.NEW, None)
+    assert broker.tracker.get_tracked_order(order.identifier) is order
+
+
+def test_a_submit_interrupted_by_ctrl_c_is_judged_by_the_resolver(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("POST", ORDERS)] = KeyboardInterrupt()
+    session.responses[("GET", ORDERS)] = session.responses[("GET", f"{ORDERS}/live")] = {"items": []}
+    order = _limit()
+    with pytest.raises(KeyboardInterrupt):
+        broker.submit_order(order)
+
+    for _ in range(3):
+        assert broker.find_lost_orders([order]) == []
+        _later(broker)
+
+    assert order.status is OrderStatus.ERROR and broker.tracker.get_tracked_order(order.identifier) is None

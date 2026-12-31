@@ -356,7 +356,10 @@ def parse_order(data: Mapping[str, Any], strategy_name: str) -> Order:
         order.filled_quantity = sum((f.quantity for f in fills), Decimal(0))
         if order.filled_quantity > 0:
             order.avg_fill_price = sum((f.quantity * f.price for f in fills), Decimal(0)) / order.filled_quantity
-    order.status = map_status(str(data.get("status", "")), has_fills=bool(fills))
+    status = str(data.get("status", ""))
+    if status == "Filled" and order.quantity is not None and order.filled_quantity < order.quantity:
+        status = "Live"  # Tastytrade says Filled before all the fills are in the legs: not over yet for us
+    order.status = map_status(status, has_fills=bool(fills))
     if order.status is OrderStatus.ERROR:
         order.error_message = str(data.get("reject-reason") or "rejected by Tastytrade")
     order.update_raw(dict(data))

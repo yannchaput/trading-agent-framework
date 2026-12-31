@@ -152,10 +152,14 @@ class LiveDay:
     def state(self) -> Path:
         return self.folder / "data" / "orb" / "orb_state_paper.json"
 
-    def start(self, at: datetime) -> OrbStrategy:
-        """A new process at this time: the venue keeps its positions and orders, everything else is new."""
+    def new_clock(self, at: datetime) -> None:
+        """The clock of a new process, after the end of the last one."""
         end_processes()
         self.clock = ScriptedClock(at, [session for session in self.sessions if session.open.date() <= self.last_day])
+
+    def start(self, at: datetime) -> OrbStrategy:
+        """A new process at this time: the venue keeps its positions and orders, everything else is new."""
+        self.new_clock(at)
         old, self.venue = self.venue, LiveBroker(self.clock)
         self.venue.last_prices = {"AAA": D(100), "BBB": D(50)}
         self.venue.account = dataclasses.replace(self.venue.account, cash=D(25000), buying_power=D(50000))
@@ -187,6 +191,10 @@ class LiveDay:
             config.write_text(json.dumps({"strategies": [{"name": "orb", "budget": 25000, "allow_short": True}]}))
             _ledgers.append(JanusLedger(self.folder / "ledger.db"))
             broker = JanusBroker(self.venue, _ledgers[-1], config, lambda after: [])
+        return self.launch(broker)
+
+    def launch(self, broker: Broker) -> OrbStrategy:
+        """The strategy's process on this broker."""
         self.strategy = OrbStrategy(broker, mode=TradingMode.PAPER, project_root=self.folder, settings=self.settings)
         self.strategy.run_id = "run"
         _processes.append(self.strategy)
@@ -816,16 +824,12 @@ def _trade_open_at(day: LiveDay, killed_at: str) -> None:
         day.strategy.executor.run()
 
 
-@pytest.mark.parametrize("why", ["cannot short", "no data key", "ctrl-c"])
+@pytest.mark.parametrize("why", ["no data key", "ctrl-c"])
 def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, why: str) -> None:
     _trade_open_at(day, "10:30")
     day.start(_at(DAY, "11:00"))
     caplog.clear()
-    if why == "cannot short":
-        monkeypatch.setattr(day.broker, "shorting_problem", lambda: "shorting is off")
-        with pytest.raises(FatalStrategyError, match="shorting is off"):
-            day.strategy.executor.run()
-    elif why == "no data key":
+    if why == "no data key":
         monkeypatch.delenv("ALPACA_DATA_API_KEY")
         with pytest.raises(ConfigurationError, match="ALPACA_DATA_API_KEY"):
             day.strategy.executor.run()
@@ -834,6 +838,63 @@ def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatc
         day.strategy.executor.run()
     assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
     lock_state(day.state).close()  # free again
+
+
+def _cannot_short(day: LiveDay, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """The account may not short any more, or nobody can tell."""
+
+    def check() -> str:
+        if how == "failed check":
+            raise BrokerError("the account cannot be read")
+        return "the account cannot be read by short sellers"
+
+    monkeypatch.setattr(day.broker, "shorting_problem", check)
+
+
+@pytest.mark.parametrize("how", ["obstacle", "failed check"])
+def test_open_trades_are_managed_and_closed_without_shorting_but_nothing_is_entered(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str) -> None:
+    _trade_open_at(day, "10:30")
+    day.sent.clear()
+    day.last_day = NEXT_DAY
+    day.breakouts(NEXT_DAY)
+    day.start(_at(DAY, "11:00"))
+    _cannot_short(day, monkeypatch, how)
+    caplog.clear()
+    day.strategy.executor.run()
+    assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
+    assert day.entries() == []  # not on the next day either
+    assert len([message for message in _logged(caplog) if "the account cannot be read" in message]) == 1
+
+
+def test_an_order_without_an_answer_is_followed_without_shorting(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process died while it sent an entry, which was accepted and has filled since: no trade is saved, only the order."""
+    day.start(_at(DAY, "08:00"))
+    accept = day.broker._submit_order
+
+    def die(order: Order) -> Order:
+        accept(order)
+        day.kill()
+        raise AssertionError
+
+    day.broker._submit_order = die
+    with pytest.raises(Killed):
+        day.strategy.executor.run()
+    day.fill("AAA")
+    day.sent.clear()
+    day.start(_at(DAY, "09:36"))
+    _cannot_short(day, monkeypatch, "obstacle")
+    day.strategy.executor.run()
+    assert day.orders() == [("09:36", "AAA", OrderSide.SELL, OrderType.STOP), ("15:55", "AAA", OrderSide.SELL, OrderType.MARKET)]
+    assert day.broker.positions == []
+
+
+@pytest.mark.parametrize(("how", "error"), [("obstacle", FatalStrategyError), ("failed check", BrokerError)])
+def test_without_open_trades_a_broker_that_cannot_short_is_refused(day: LiveDay, monkeypatch: pytest.MonkeyPatch, how: str, error: type[Exception]) -> None:
+    day.start(_at(DAY, "08:00"))
+    _cannot_short(day, monkeypatch, how)
+    with pytest.raises(error, match="the account cannot be read"):
+        day.strategy.executor.run()
+    assert day.sent == []
 
 
 def test_a_start_goes_on_when_the_positions_cannot_be_read(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

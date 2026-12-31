@@ -84,6 +84,7 @@ class OrbStrategy(OrderLoggingStrategy):
         self._used_bars: dict[date, dict[Asset, pd.DataFrame]] = {}  # the opening bars of the last picks, by day, until they are read again after the close
         self._written: dict[str, Any] | None = None  # what the state file holds
         self._can_save = True
+        self._no_entries = False  # shorting is not possible: this run only finishes the saved trades
         # Set by `run_backtesting`.
         self._stocks: AllStocks | None = None
         self._data: OrbData | None = None
@@ -92,7 +93,7 @@ class OrbStrategy(OrderLoggingStrategy):
     # --- lifecycle -------------------------------------------------------------------
 
     def initialize(self) -> None:
-        """Refuse a broker that cannot short; in paper and live, take over what an earlier process left."""
+        """Refuse a broker that cannot short, unless trades are open; in paper and live, take over what an earlier process left."""
         self.minutes_before_closing = self.settings.exit_minutes_before_close  # `before_market_closes`, and so the exit; early closes included
         if self.is_backtesting:
             self._refuse_without_shorts()
@@ -114,9 +115,19 @@ class OrbStrategy(OrderLoggingStrategy):
         if (problem := self.broker.shorting_problem()) is not None:
             raise FatalStrategyError(problem)
 
+    def _check_shorts(self) -> None:
+        """End the run when the broker cannot short, but not while trades or orders of an earlier process need somebody to close them."""
+        try:
+            self._refuse_without_shorts()
+        except (FatalStrategyError, BrokerError) as exc:
+            if not (self._state.trades or self._state.sent):
+                raise
+            self._no_entries = True
+            self.log_error(f"ORB cannot sell short, so it only follows and closes the trades still open, and enters nothing in this run: {exc}")
+
     def _start_paper_or_live(self) -> None:
         """The checks and the data client of paper and live, once the state is loaded."""
-        self._refuse_without_shorts()
+        self._check_shorts()
         feed = alpaca_data_feed()
         client = cast(AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data()))
         self._live = LiveData(client, feed=feed, cache_dir=self.project_root / "cache", list_file=default_output_dir() / LIVE_FILE, params=self.settings)
@@ -256,6 +267,8 @@ class OrbStrategy(OrderLoggingStrategy):
         if session is None:
             return
         self.desk.reconcile(self._exit_time(session))
+        if self._no_entries:
+            return
         today = market_day(self.clock.now())
         if self._state.day == today:
             return

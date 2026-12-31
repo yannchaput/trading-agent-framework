@@ -33,7 +33,7 @@ from trading_agent_framework.brokers.shorting import held_quantity
 from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import BacktestError, BrokerError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerUncertainError
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.lost_orders import SETTLE_TIME, SentOrder, UnansweredOrders
@@ -83,6 +83,7 @@ class Desk:
         self._deadline: datetime | None = None  # the close of the session whose exit began last
         self._positions: list[Position] | None = None  # read once for all the closes of one pass of the exit
         self._cancelled_at: dict[str, datetime] = {}  # orders cancelled, or read as such, whose end is not confirmed: since when
+        self._missing_since: dict[str, datetime] = {}  # when the broker first did not find an order this process does not track
         self._fewer_since: dict[str, datetime] = {}  # when the broker first showed fewer shares than the desk counts
 
     # --- the state file --------------------------------------------------------------------
@@ -341,7 +342,9 @@ class Desk:
 
     def _settle(self, trade: OrbTrade) -> None:
         """Book what the trade's orders filled, and take the trade out of the book when no share is left."""
-        if trade.entry_price is None or trade.entry_order_id in self._cancelled_at:
+        entry = self._strategy.broker.get_tracked_order(trade.entry_order_id)
+        fills_came_late = entry is not None and entry.filled_quantity > trade.entered  # after its end was booked
+        if trade.entry_price is None or trade.entry_order_id in self._cancelled_at or fills_came_late:
             self._settle_entry(trade)
         if trade.entry_price is None:
             return
@@ -429,6 +432,8 @@ class Desk:
             order = self._strategy.create_order(trade.symbol, quantity, closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
             self._add_exit(trade, self._unanswered.submit(order))
             self._fewer_since.pop(trade.symbol, None)
+        except BrokerUncertainError:  # not refused: the broker looks for it, and it blocks the stock until then
+            raise
         except _ERRORS as exc:
             if not self._find_unanswered() or trade.stop_order_id is not None:
                 return
@@ -458,6 +463,8 @@ class Desk:
         try:
             order = self._strategy.create_order(trade.symbol, shares, closing_side(trade), intent=OrderIntent.CLOSE)
             self._add_exit(trade, self._unanswered.submit(order))
+        except BrokerUncertainError:  # not refused, as in `_protect`
+            raise
         except _ERRORS as exc:  # caught here so that `reconcile` still cancels an entry that may be the reason
             trade.skip_passes = min(trade.close_refusals, _PASSES_TO_SKIP)
             trade.close_refusals += 1
@@ -538,6 +545,8 @@ class Desk:
         order = self._strategy.broker.pull_order(identifier) or tracked
         if order is not None and tracked is not None and tracked.filled_quantity > order.filled_quantity:
             order = replace(order, filled_quantity=tracked.filled_quantity, avg_fill_price=tracked.avg_fill_price)
+        if order is None and self._just_missing(identifier):
+            return None, False
         if order is None or order.status in ENDED_ORDER_STATUSES - {OrderStatus.CANCELED}:
             self._confirm_end(identifier, order)
             return order, True
@@ -562,6 +571,11 @@ class Desk:
         """Whether the desk cancelled this order too recently to believe a broker that calls it cancelled."""
         cancelled_at = self._cancelled_at.get(identifier)
         return cancelled_at is not None and self._strategy.get_datetime() - cancelled_at < SETTLE_TIME
+
+    def _just_missing(self, identifier: str) -> bool:
+        """Whether the broker may only be late to show this order: after a restart, one sent a moment ago can still be missing."""
+        now = self._strategy.get_datetime()
+        return now - self._missing_since.setdefault(identifier, now) < SETTLE_TIME
 
     def _stop_is_to_cancel(self, trade: OrbTrade) -> bool:
         """Whether the stop works although the trade must be closed, or covers fewer shares than now show at the broker."""

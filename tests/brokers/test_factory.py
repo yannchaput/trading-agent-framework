@@ -119,10 +119,9 @@ def test_the_tastytrade_builder_passes_settings_and_alpaca_data_credentials(monk
     assert captured["data"].api_key == "dk"
 
 
-@pytest.mark.parametrize("kind", ["ibkr"])
-def test_build_broker_refuses_shorting_outside_alpaca(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
-    monkeypatch.setitem(factory.BUILDERS, BrokerKind(kind), lambda *a: pytest.fail("a broker was built"))
-    env = {"BROKER": kind, "BROKER_API_IS_PAPER": "false", "BROKER_ALLOW_SHORT": "true"}
+def test_build_broker_refuses_shorting_at_ibkr(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(factory.BUILDERS, BrokerKind.IBKR, lambda *a: pytest.fail("a broker was built"))
+    env = {"BROKER": "ibkr", "BROKER_API_IS_PAPER": "false", "BROKER_ALLOW_SHORT": "true"}
 
     with pytest.raises(ConfigurationError, match="BROKER_ALLOW_SHORT"):
         factory.build_broker("s", env=env)
