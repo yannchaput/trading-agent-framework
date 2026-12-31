@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable, Iterator
 from decimal import Decimal as D
@@ -11,9 +12,9 @@ import pytest
 from tests.fakes import et
 from tests.strategies.orb.test_orb_desk import CLOSE, LONG_PICK, SELL, LiveRig, behind_janus
 
-from trading_agent_framework.entities.enums import OrderIntent, OrderStatus, OrderType
+from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
+from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
 
 EXIT = et(2026, 9, 1, 15, 59)
 
@@ -169,12 +170,28 @@ def test_an_order_the_broker_never_got_is_looked_for_during_20_seconds(rig: Live
     assert len(lookups) == 2 and rig.desk.trades == {} and rig.broker.submitted == []
 
 
-def test_an_order_the_broker_refused_is_not_looked_for(rig: LiveRig) -> None:
+def test_an_order_refused_before_it_was_sent_is_not_looked_for(rig: LiveRig) -> None:
     lookups = _count_lookups(rig)
-    rig.broker.refuse = lambda order: BrokerRefusedError("price passed")
+    rig.broker.refuse = lambda order: OrderValidationError("bad price")
     rig.desk.enter([LONG_PICK])
     rig.desk.reconcile()
     assert lookups == []
+
+
+def test_a_refused_stop_is_looked_for_then_the_position_closed_at_once(rig: LiveRig) -> None:
+    lookups = _count_lookups(rig)
+    rig.broker.refuse = lambda order: BrokerError("price passed") if _stop(order) else None
+    rig.desk.enter([LONG_PICK])
+    rig.broker.fill(rig.broker.submitted[0], D(101))
+    start = rig.clock.now()
+    rig.deliver()
+    assert len(lookups) >= 1 and len(rig.markets()) == 1 and rig.clock.now() == start
+
+
+def test_a_stop_refused_by_a_resend_although_it_was_accepted_still_protects(rig: LiveRig) -> None:
+    _lose_once(rig, _stop, BrokerError("403: insufficient qty available"))
+    trade = rig.open(LONG_PICK)
+    assert trade.stop_order_id == rig.stops()[0].identifier and rig.markets() == []
 
 
 def test_a_stock_whose_entry_is_unknown_is_not_entered_twice(rig: LiveRig) -> None:
@@ -184,7 +201,7 @@ def test_a_stock_whose_entry_is_unknown_is_not_entered_twice(rig: LiveRig) -> No
     assert len(rig.broker.submitted) == 1
 
 
-def test_a_close_found_after_its_trade_ended_is_cancelled(rig: LiveRig) -> None:
+def test_a_close_found_after_another_one_was_sent_is_cancelled_and_reported(rig: LiveRig, caplog: pytest.LogCaptureFixture) -> None:
     # The first close got no answer and was not known yet; the second one closed the trade.
     rig.broker.fills_markets = False
     rig.open(LONG_PICK)
@@ -201,6 +218,31 @@ def test_a_close_found_after_its_trade_ended_is_cancelled(rig: LiveRig) -> None:
     rig.clock.on_wait = fill_the_second
     rig.desk.flatten(CLOSE)
     assert rig.desk.trades == {} and rig.broker.canceled[-1] is rig.markets()[0]
+    errors = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert any("AAA" in error and "market sell of 4 shares" in error and "reversed" in error for error in errors)
+
+
+def test_a_close_found_after_another_one_ended_is_reported(rig: LiveRig, caplog: pytest.LogCaptureFixture) -> None:
+    # The second close is over: the trade has no order at work, but fewer shares left than the first one closes.
+    rig.broker.fills_markets = False
+    trade = rig.open(LONG_PICK)
+    trade.exit_reason = "close"
+    _to_exit(rig)
+    rig.broker.cancel_order(rig.stops()[0])
+    rig.deliver()
+    _lose_once(rig, _market)
+    pull_orders = rig.broker.pull_orders
+    rig.broker.pull_orders = lambda limit=100: []
+    rig.desk.reconcile()
+    rig.desk.reconcile()
+    first, second = rig.markets()
+    rig.broker.fill(second, D(100), D(3))
+    rig.broker.tracker.process_trade_event(second, OrderEvent.CANCELED, total_filled=D(3))
+    rig.broker.pull_orders = pull_orders
+    rig.deliver()
+    rig.desk.reconcile()
+    assert first in rig.broker.canceled
+    assert any("AAA" in record.getMessage() and "market sell of 4 shares" in record.getMessage() for record in caplog.records if record.levelno == logging.ERROR)
 
 
 # --- the end of the run during the exit ------------------------------------------------
@@ -324,3 +366,24 @@ def test_an_order_of_unknown_outcome_at_the_deadline_is_reported(rig: LiveRig, c
     rig.desk.flatten(CLOSE)
     error = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR][-1]
     assert "AAA" in error and "check the account" in error
+
+
+def test_a_cancelled_entry_keeps_the_shares_an_older_answer_does_not_show(rig: LiveRig) -> None:
+    rig.desk.enter([LONG_PICK])
+    entry = rig.broker.submitted[0]
+    rig.broker.fill(entry, D(101), D(3))
+    rig.broker.remote_orders[entry.identifier] = dataclasses.replace(entry, filled_quantity=D(1), status=OrderStatus.PARTIAL_FILL)
+    rig.broker.tracker.process_trade_event(entry, OrderEvent.CANCELED, total_filled=D(3))
+    rig.deliver()
+    assert [stop.quantity for stop in rig.stops()] == [D(3)]
+
+
+def test_shares_a_stop_sold_are_not_forgotten_by_an_older_answer(rig: LiveRig) -> None:
+    trade = rig.open(LONG_PICK)
+    stop = rig.stops()[0]
+    rig.broker.partial_at_venue(stop, D(3), D(100), OrderStatus.CANCELED)
+    rig.desk.reconcile()  # nobody confirms the end: the stop is read again
+    assert trade.exited == 3
+    rig.broker.remote_orders[stop.identifier].filled_quantity = D(1)
+    rig.desk.reconcile()
+    assert trade.exited == 3

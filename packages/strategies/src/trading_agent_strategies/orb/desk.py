@@ -8,7 +8,8 @@ Everything goes through `_advance`: it books what the ended orders filled, then 
 working. The order hooks, the check of every minute (`reconcile`, paper and live) and `flatten` all call it, so a step
 that failed is simply tried again by the next caller.
 
-Order events can be lost or sent twice, so what an order filled is read at the broker, except for a complete fill.
+Order events can be lost or sent twice, so what an order filled is read at the broker, except for a complete fill;
+an answer can be older than an event, so the larger fill of the two counts.
 One rule covers the entry, the stop and the close: an order that reads as cancelled although no event said so may still
 fill. The desk goes on without it, but reads it again before each new order, until its end is confirmed.
 
@@ -21,7 +22,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -31,7 +32,7 @@ from trading_agent_framework.brokers.shorting import signed_quantity
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerRefusedError, OrderValidationError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError, OrderValidationError
 from trading_agent_strategies.common.run_log import RunLog
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
@@ -41,7 +42,6 @@ if TYPE_CHECKING:
 
 # What one stock's failure may raise. `BrokerError` covers every refusal: `OrderValidationError`, `JanusRefusedError`.
 _ERRORS = (BrokerError, BacktestError)
-_NEVER_ACCEPTED = (OrderValidationError, BrokerRefusedError, BacktestError)  # after any other error the broker may have the order
 _ENDED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
 # How long the broker's reads are not trusted: Alpaca's `pending_cancel` reads as cancelled, a position can lag its fill.
 _SETTLE_TIME = timedelta(seconds=20)
@@ -140,21 +140,23 @@ class Desk:
     # --- orders without an answer ----------------------------------------------------------
 
     def _submit(self, order: Order, pick: Pick | None = None) -> Order:
-        """Send an order, remembered until its fate is known: an error, or an interruption, may hide that it was accepted."""
+        """Send an order, remembered until its fate is known: any error, even a refusal, or an interruption may hide that it was accepted."""
         if self._strategy.is_backtesting:
             return self._strategy.submit_order(order)
         sent = _Sent(order, self._strategy.get_datetime(), pick)
         self._unanswered.append(sent)
         try:
             accepted = self._strategy.submit_order(order)
-        except _NEVER_ACCEPTED:
+        except OrderValidationError:  # refused here, before it was sent
             self._unanswered.remove(sent)
             raise
         self._unanswered.remove(sent)
         return accepted
 
     def _find_unanswered(self, symbol: str) -> None:
-        """Take over the stock's orders that the broker has although it never answered, and forget those it still ignores after 20 seconds.
+        """Take over the stock's orders that the broker has although their submit failed, and forget those it still ignores after 20 seconds.
+
+        Meanwhile the stock is not blocked, so a lost stop or close can show after another was sent: it is cancelled and an error logged.
 
         Raises:
             BrokerError: The broker cannot be asked: nothing else may be sent for this stock until it can.
@@ -166,13 +168,16 @@ class Desk:
                     self._unanswered.remove(sent)
                 continue
             self._unanswered.remove(sent)
-            self._strategy.log_warning(f"[orb] {symbol}: the {order.order_type} {order.side} sent without an answer was accepted")
             trade = self.trades.get(symbol)
+            what = f"[orb] {symbol}: the {order.order_type} {order.side} of {order.quantity} shares whose submit failed was accepted"
             if sent.pick is not None:
+                self._strategy.log_warning(what)
                 self._add_trade(sent.pick, order, sent.at.astimezone(MARKET_TZ).date())
-            elif trade is not None and trade.exit_order_id is None:
+            elif trade is not None and not (trade.stop_order_id or trade.exit_order_id) and order.quantity is not None and order.quantity <= trade.held:
+                self._strategy.log_warning(what)
                 self._add_exit(trade, order)
-            else:  # a close sent since took its place: with both, the position would be reversed
+            else:
+                self._strategy.log_error(f"{what}, but another order closed these shares since: {order.filled_quantity} filled, the position may be reversed, check it at the broker")
                 if trade is not None:
                     trade.exits[order.identifier] = (Decimal(0), Decimal(0))
                     self._cancelled_at[order.identifier] = self._strategy.get_datetime()
@@ -328,7 +333,7 @@ class Desk:
         if trade.day < self._today():
             self._confirm_end(trade.entry_order_id)
             ended = True
-        filled = max(_filled(entry), trade.entered)
+        filled = max(entry.filled_quantity if entry is not None else Decimal(0), trade.entered)
         if not ended and trade.entry_price is None:
             trade.entered = filled  # `reconcile` cancels the rest
             return
@@ -345,8 +350,8 @@ class Desk:
     def _settle_exit(self, trade: OrbTrade, identifier: str) -> None:
         """Book what a stop or a close filled; one that works again after it read as cancelled is the trade's order again."""
         order, ended = self._read(identifier)
-        if order is not None:
-            trade.exits[identifier] = (_filled(order), _filled(order) * (order.avg_fill_price or trade.stop_price))
+        if order is not None and order.filled_quantity >= trade.exits[identifier][0]:  # an older answer shows fewer
+            trade.exits[identifier] = (order.filled_quantity, order.filled_quantity * (order.avg_fill_price or trade.stop_price))
         if ended:
             self._tell_tracker(identifier)  # even unconfirmed: the next closing order needs these shares
             if identifier == trade.stop_order_id:
@@ -490,7 +495,7 @@ class Desk:
         return order is not None and order.status not in _ENDED
 
     def _read(self, identifier: str) -> tuple[Order | None, bool]:
-        """An order with its fills as the broker has them, and whether the desk may go on without it.
+        """An order with the larger fill of the broker's answer and the events, and whether the desk may go on without it.
 
         An order that reads as cancelled with no event to confirm it stays in `_cancelled_at`: to be read again.
         """
@@ -500,6 +505,8 @@ class Desk:
             return tracked, True
         event_said_so = tracked is not None and tracked.status in _ENDED  # looked at before the fills are read
         order = self._strategy.broker.pull_order(identifier) or tracked
+        if order is not None and tracked is not None and tracked.filled_quantity > order.filled_quantity:
+            order = replace(order, filled_quantity=tracked.filled_quantity, avg_fill_price=tracked.avg_fill_price)
         if order is None or event_said_so or order.status in _ENDED - {OrderStatus.CANCELED}:
             self._confirm_end(identifier)
             return order, True
@@ -572,10 +579,3 @@ class Desk:
 def _closing_side(trade: OrbTrade) -> OrderSide:
     """The side of the orders that close the trade."""
     return OrderSide.SELL if trade.side is PositionSide.LONG else OrderSide.BUY
-
-
-def _filled(order: Order | None) -> Decimal:
-    """Shares traded. A filled order traded all of them, even when the event of a part was lost."""
-    if order is None:
-        return Decimal(0)
-    return order.quantity if order.is_filled() and order.quantity is not None else order.filled_quantity

@@ -21,7 +21,7 @@ from trading_agent_framework.entities.enums import (
     TimeInForce,
 )
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
+from trading_agent_framework.utils.errors import BrokerError
 from trading_agent_framework.utils.helpers import parse_insufficient_buying_power
 
 _BROKER_ORDER_ID = "11111111-1111-1111-1111-111111111111"
@@ -352,24 +352,3 @@ def test_start_stream_without_configured_stream_raises_broker_error() -> None:
 
     with pytest.raises(BrokerError, match="no TradingStream configured"):
         broker.start_stream()
-
-
-@pytest.mark.parametrize(
-    ("error", "refused"),
-    [(make_api_error(403), True), (make_api_error(422), True), (make_api_error(408), False), (make_api_error(500), False), (APIError("no answer"), False), (TimeoutError("read timed out"), False)],
-)
-def test_only_an_answer_from_alpaca_says_that_an_order_was_refused(error: Exception, refused: bool) -> None:
-    client = FakeTradingClient()
-    client.raise_on_submit = error
-    with pytest.raises(BrokerError) as raised:
-        AlpacaBroker("momentum", client).submit_order(_make_order())
-    assert isinstance(raised.value, BrokerRefusedError) is refused
-
-
-def test_a_client_id_already_used_means_that_an_earlier_try_was_accepted() -> None:
-    client = FakeTradingClient()
-    http_error = make_api_error(422)._http_error
-    client.raise_on_submit = APIError('{"code":40010001,"message":"client_order_id must be unique"}', http_error)
-    with pytest.raises(BrokerError) as raised:
-        AlpacaBroker("momentum", client).submit_order(_make_order())
-    assert not isinstance(raised.value, BrokerRefusedError)
