@@ -716,17 +716,17 @@ uv run agent --start 2016-02-01 --end 2016-12-31 orb backtesting     # 2016-02-0
 
 - **Data**: always SIP (every exchange), whatever `ALPACA_DATA_FEED` says.
 - **The first run of a long window is slow.** It builds the history of all stocks if needed, then downloads the opening bars of 1,000 stocks for every day, at the 200 requests a minute Alpaca allows: count hours for many years. The paper and live strategies that use the same data keys share this limit, so run it while the market is closed. The bars stay in `cache/`, and the next runs read them from there.
-- **The result is optimistic.** The stop only works from the minute after the entry, but the entry and the stop are often within the same minute: a stop hit in that minute is seen late. Orders also fill completely at any size, and every stock can be shorted for free. Read the result with care.
+- **The result is optimistic.** The stop only works from the minute after the entry, but the entry and the stop are often within the same minute: a stop hit in that minute is seen late. Orders also fill completely at any size, and every stock can be shorted for free. An entry whose price is already passed when it is sent fills at the next price: Alpaca may refuse such an order, and ORB then skips the stock. Read the result with care.
 - Each run writes `trades.jsonl` (one line per closed trade, with its side) next to its report.
 
 #### Before you run it on paper
 
 1. **Build the list of stocks**: `uv run batch-universe --all-stocks`, then again about once a month. Without this file ORB does not start.
-2. **Use a margin account with at least $2,000.** Alpaca allows no short selling below that. ORB checks it when it starts.
+2. **Use a margin account with at least $2,000.** Alpaca allows no short selling below that. ORB checks it when it starts. The old US limit of $25,000 for frequent day trading ("pattern day trader") ended in June 2026.
 3. **Allow short selling**: `BROKER_ALLOW_SHORT=true` in `env/.env.orb.paper`, or `allow_short` in the [Janus config](#a-strategy-that-sells-short) (then `BROKER_ALLOW_SHORT` is ignored).
 4. **Give ORB an account of its own, or run it under Janus.** Without Janus it sizes its trades on the whole account. Another strategy that starts on the same account would also switch short selling off.
 5. **Choose the feed** with `ALPACA_DATA_FEED`: `iex` (default) is free; `sip` needs Alpaca's paid plan. IEX sees a small part of the market, so most of its picks are not those of a backtest: such a run tests the orders, not the returns.
-6. **Run the smoke script** on the paper account during market hours: `uv run python scripts/tests/smoke_alpaca_short.py`. ORB must not run on paper before it has exited with 0.
+6. **Run the smoke script** during market hours. It uses the paper account of `env/.env.alpaca.integration-tests`, not ORB's: `uv run python scripts/tests/smoke_alpaca_short.py`. ORB must not run on paper before it has exited with 0.
    - `0`: all the answers are good.
    - `3`: one answer was not seen. Run it again, a few times if needed.
    - `1`: something failed. Do not run ORB, and read the output.
