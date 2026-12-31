@@ -352,6 +352,24 @@ def test_a_slow_cancel_is_asked_for_once(one: TastytradeDay, filled: bool, told:
     one.ends_flat()
 
 
+def test_a_cancel_that_never_ends_is_asked_for_again_every_minute(one: TastytradeDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    one.fills_at("09:50")
+    one.account.cancelling = 10**6
+    asked: list[datetime] = []
+    delete = one.account._delete
+
+    def noted(number: int, *, lost: bool) -> Body:
+        asked.append(one.clock.now())
+        return delete(number, lost=lost)
+
+    monkeypatch.setattr(one.account, "_delete", noted)
+    one.strategy.executor.run()
+    gaps = [later - earlier for earlier, later in zip(asked, asked[1:], strict=False)]
+    assert len(asked) >= 4
+    assert all(timedelta(seconds=60) <= gap <= timedelta(seconds=70) for gap in gaps)
+    assert [kind for _, kind, _ in one.requests()] == ["Stop", "Stop"]  # no close beside a stop that may work
+
+
 def test_a_cancel_that_was_rejected_is_asked_for_again(one: TastytradeDay) -> None:
     """The stop is `Live` again two seconds after its cancel, although the last message said `Cancel Requested`."""
     one.fills_at("09:50")

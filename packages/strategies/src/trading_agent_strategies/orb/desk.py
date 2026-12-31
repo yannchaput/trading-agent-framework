@@ -54,6 +54,7 @@ _DEADLINE_MARGIN = timedelta(seconds=5)
 _PASSES_TO_SKIP = 2
 _EVERY_PASS = 10.0
 _LAST_ORDER = timedelta(seconds=2)  # before the close: sending an order takes two requests, and a late one would wait for the next open
+_CANCEL_AGAIN = timedelta(seconds=60)  # a cancel still under way after this long may be stuck: it is asked for again
 _EXIT_CANCEL_WAIT = 2.0  # seconds; one slow cancel must not hold back the other stocks' closes
 
 
@@ -511,10 +512,10 @@ class Desk:
                 for order in self._entry_and_stop(trade):
                     with self._one_stock(trade.symbol):  # a refused cancel must not keep the other order alive
                         shown = self._strategy.broker.pull_order(order.identifier) if order.identifier in self._cancelled_at else None
-                        if shown is not None and shown.status is OrderStatus.CANCELLING:
+                        if shown is not None and shown.status is OrderStatus.CANCELLING and self._strategy.get_datetime() - self._cancelled_at[order.identifier] < _CANCEL_AGAIN:
                             sent.append(order)  # still waited for, but Tastytrade refuses a second cancel
                             continue
-                        # The time of the first cancel, unless it was rejected: an order that works again gets 20 new seconds.
+                        # The time of the first cancel, unless the order still shows as open: it gets 20 new seconds.
                         if order.identifier not in self._cancelled_at or (shown is not None and shown.status not in ENDED_ORDER_STATUSES):
                             self._cancelled_at[order.identifier] = self._strategy.get_datetime()
                         self._strategy.cancel_order(order)
