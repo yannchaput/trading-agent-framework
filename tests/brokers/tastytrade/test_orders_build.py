@@ -237,7 +237,7 @@ def test_the_intent_picks_the_action_and_a_closing_one_may_not_open(side: OrderS
     assert ("advanced-instructions" in body) is (instructions is not None)
 
 
-def test_replacing_a_closing_order_keeps_the_strict_flag() -> None:
+def test_replacing_a_closing_order_leaves_out_the_strict_flag_the_put_does_not_take() -> None:
     body = orders.build_replace_json(_order(side=OrderSide.BUY, order_type=OrderType.STOP, stop_price=D(160), intent=OrderIntent.CLOSE))
 
-    assert body["advanced-instructions"] == STRICT
+    assert body == {"time-in-force": "Day", "source": "trading-agent-framework", "external-identifier": "s:abc", "order-type": "Stop", "stop-trigger": "160.00"}

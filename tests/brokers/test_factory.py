@@ -97,7 +97,7 @@ def test_the_tastytrade_builder_passes_settings_and_alpaca_data_credentials(monk
 
     captured: dict[str, object] = {}
 
-    def fake_from_settings(cls, strategy_name, settings, *, data, news, session=None, market_data=None):
+    def fake_from_settings(cls, strategy_name, settings, *, data, news, session=None, market_data=None, allow_short=False):
         captured.update(settings=settings, data=data, news=news)
         return _fake_broker(strategy_name)
 

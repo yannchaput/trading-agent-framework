@@ -8,7 +8,6 @@ this module stays as light as `brokers/__init__.py`.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from functools import partial
 
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import AlpacaCredentials, BrokerKind, BrokerSettings, IbkrSettings, TastytradeSettings
@@ -43,14 +42,13 @@ def _build_ibkr(strategy_name: str, settings: BrokerSettings, env: Mapping[str, 
 def _build_tastytrade(strategy_name: str, settings: BrokerSettings, env: Mapping[str, str] | None) -> Broker:
     from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 
-    build = partial(
-        TastytradeBroker.from_settings,
+    return TastytradeBroker.from_settings(
         strategy_name,
         TastytradeSettings.from_env(settings.is_paper, env),
         data=AlpacaCredentials.for_data(env),
         news=lambda: AlpacaCredentials.for_news(env),
+        allow_short=settings.allow_short,
     )
-    return build(allow_short=True) if settings.allow_short else build()
 
 
 BUILDERS: dict[BrokerKind, BrokerBuilder] = {

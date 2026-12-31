@@ -199,9 +199,10 @@ def build_order_json(order: Order) -> dict[str, Any]:
 
 
 def build_replace_json(order: Order) -> dict[str, Any]:
-    """The `PUT /accounts/{a}/orders/{id}` body: the order without its legs (they can't change on a replace)."""
+    """The `PUT /accounts/{a}/orders/{id}` body: the order without its legs (they can't change on a replace) and the strict flag (not in the PUT's schema)."""
     body = build_order_json(order)
     del body["legs"]
+    body.pop("advanced-instructions", None)
     return body
 
 
