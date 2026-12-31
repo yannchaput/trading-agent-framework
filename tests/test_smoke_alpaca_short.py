@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal as D
+from types import SimpleNamespace
+
 import pytest
-from alpaca.trading.enums import OrderStatus, PositionSide
+from alpaca.trading.enums import OrderSide, OrderStatus, OrderType, PositionSide
 from alpaca.trading.models import AccountConfiguration, Order, Position
-from alpaca.trading.requests import ClosePositionRequest
+from alpaca.trading.requests import ClosePositionRequest, OrderRequest
 from scripts.tests import smoke_alpaca_short as smoke
 from tests.fakes import (
     FakeClock,
@@ -156,3 +161,122 @@ def test_shorting_is_switched_off_again_after_a_failed_trade(monkeypatch: pytest
     assert client.set_account_configuration_calls[-1].no_shorting is True
     assert len(client.close_position_calls) == 1
     assert ("F is still open on the paper account" in capsys.readouterr().out) is not close_fills
+
+
+class _Venue(FakeTradingClient):
+    """A paper account that fills market orders at once and takes `reads_to_cancel` reads to end a cancel."""
+
+    def __init__(self, *, refuses: bool, reads_to_cancel: int) -> None:
+        super().__init__()
+        self.refuses, self.reads_to_cancel = refuses, reads_to_cancel
+        self.now = datetime(2026, 9, 1, 14, 0, tzinfo=UTC)
+        self.orders: dict[str, Order] = {}
+        self.held = D(0)
+        self.activities = []
+        self.error: BaseException = make_api_error(403)
+
+    def submit_order(self, order_data: OrderRequest) -> Order:
+        self.now += timedelta(seconds=1)
+        self.submitted.append(order_data)
+        pending = [order for order in self.orders.values() if order.status is OrderStatus.PENDING_CANCEL]
+        if pending and self.refuses:
+            raise self.error
+        market = order_data.type is OrderType.MARKET
+        assert order_data.side is not None and order_data.qty is not None
+        order = make_alpaca_order(
+            symbol="F", side=order_data.side, status="filled" if market else "new", submitted_at=self.now, filled_avg_price="10" if market else None, filled_qty=str(order_data.qty) if market else "0"
+        )
+        self.orders[str(order.id)] = order
+        if market:
+            self.held += D(str(order_data.qty)) * (1 if order_data.side is OrderSide.BUY else -1)
+            self.activities.insert(0, {"order_id": str(order.id), "side": "sell_short"})
+        return order
+
+    def cancel_order_by_id(self, order_id: str) -> None:
+        self._set(order_id, status=OrderStatus.PENDING_CANCEL)
+        if self.reads_to_cancel == 0:
+            self._set(order_id, status=OrderStatus.CANCELED, canceled_at=self.now)
+
+    def _set(self, order_id: str, **update: object) -> None:
+        self.orders[order_id] = self.orders[order_id].model_copy(update=update)
+
+    def get_order_by_id(self, order_id: str) -> Order:
+        if self.orders[order_id].status is OrderStatus.PENDING_CANCEL:
+            self.reads_to_cancel -= 1
+            if self.reads_to_cancel <= 0:
+                self.now += timedelta(seconds=1)
+                self._set(order_id, status=OrderStatus.CANCELED, canceled_at=self.now)
+        return self.orders[order_id]
+
+    def get_orders(self, filter: object = None) -> list[Order]:
+        return list(self.orders.values())
+
+    def get_all_positions(self) -> list[Position]:
+        return [make_alpaca_position(symbol="F", qty=str(self.held), side=PositionSide.SHORT)] if self.held else []
+
+    def close_position(self, symbol_or_asset_id: str, close_options: ClosePositionRequest) -> Order:
+        self.held = D(0)
+        return make_alpaca_order(symbol="F")
+
+
+@pytest.mark.parametrize(
+    ("refuses", "reads", "verdict", "attempts", "passed"),
+    [(True, 3, "PASS", 1, True), (False, 3, "FAIL", 1, False), (True, 0, "NOT SEEN", 3, True)],
+)
+def test_the_answer_about_a_cover_sent_during_a_cancel(capsys: pytest.CaptureFixture[str], refuses: bool, reads: int, verdict: str, attempts: int, passed: bool) -> None:
+    client = _Venue(refuses=refuses, reads_to_cancel=reads)
+    client.account_response = make_alpaca_account(shorting_enabled=True)
+    client.assets["F"] = {"shortable": True, "borrow_status": "easy_to_borrow"}
+    broker = AlpacaBroker("smoke-test", client)
+    broker.allow_short = True
+
+    assert smoke._trade(broker, client) is passed
+
+    out = capsys.readouterr().out
+    assert f"\n{verdict}: a cover sent while the stop is being cancelled is refused" in out
+    assert f"Attempt {attempts} of 3" in out and f"Attempt {attempts + 1} of 3" not in out
+    assert client.held == 0 and all(order.status in (OrderStatus.FILLED, OrderStatus.CANCELED) for order in client.orders.values())
+
+
+@pytest.mark.parametrize(("error", "raised"), [(TimeoutError("no answer"), BrokerError), (KeyboardInterrupt(), KeyboardInterrupt)])
+def test_a_cover_without_an_answer_proves_nothing_and_leaves_nothing_behind(error: BaseException, raised: type[BaseException]) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=3)
+    client.account_response = make_alpaca_account(shorting_enabled=True)
+    client.assets["F"] = {"shortable": True, "borrow_status": "easy_to_borrow"}
+    broker = AlpacaBroker("smoke-test", client)
+    broker.allow_short = True
+    client.error = error
+
+    with pytest.raises(raised):
+        smoke._trade(broker, client)
+
+    assert client.held == 0
+
+
+def test_every_fill_message_of_the_stream_is_noted_and_still_handled(monkeypatch: pytest.MonkeyPatch) -> None:
+    broker = AlpacaBroker("smoke-test", FakeTradingClient())
+    monkeypatch.setattr(broker, "start_stream", lambda: None)
+    messages = smoke._watch_fills(broker)
+    handle = broker._ensure_alpaca_stream().handle_trade_update
+    for event, quantity, total in (("new", None, "0"), ("partial_fill", 4, "4"), ("fill", 6, "10")):
+        order = make_alpaca_order(id="6d1e2f9c-0000-4000-8000-000000000001", symbol="F", filled_qty=total)
+        asyncio.run(handle(SimpleNamespace(event=event, qty=quantity, price=10, order=order)))
+    assert [(message.quantity, message.filled_qty) for message in messages] == [(D(4), D(4)), (D(6), D(10))]
+
+
+def _message(order: str, quantity: int, filled_qty: int | None) -> smoke.FillMessage:
+    return smoke.FillMessage(order, D(quantity), None if filled_qty is None else D(filled_qty))
+
+
+@pytest.mark.parametrize(
+    ("messages", "verdict"),
+    [
+        ([], "NOT SEEN"),
+        ([_message("a", 10, 10), _message("b", 10, 10)], "NOT SEEN"),
+        ([_message("a", 4, 4), _message("b", 10, 10), _message("a", 6, 10)], "PASS"),
+        ([_message("a", 4, 4), _message("a", 6, 6)], "FAIL"),
+        ([_message("a", 10, None)], "FAIL"),
+    ],
+)
+def test_the_answer_about_the_total_of_a_fill_message(messages: list[smoke.FillMessage], verdict: str) -> None:
+    assert smoke._total_verdict(messages) == verdict
