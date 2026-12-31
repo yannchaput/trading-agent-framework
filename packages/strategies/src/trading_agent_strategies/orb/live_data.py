@@ -11,7 +11,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
+from trading_agent_framework.backtesting.data.base import FULL_HISTORY
 from trading_agent_framework.backtesting.data.day_cache import DayCache
-from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, chunk_assets
+from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, build_bars_request, chunk_assets, parse_bars
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.utils.clock import MarketSession
+from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError
 from trading_agent_strategies.common.all_stocks.bars import download_bars
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
@@ -42,6 +43,9 @@ OUTAGE_STOCKS = 100  # an answer without a bar for any of this many stocks is a 
 # Alpaca may show an opening bar a few seconds late, or before its last trades are in it.
 READ_AGAIN_EVERY = 5.0  # seconds
 READ_AGAIN_FOR = timedelta(seconds=30)
+NOT_BEFORE = time(9, 35, 15)  # two equal readings can both lack the last minute: they count from here on
+
+_FIGURES = ["high", "low", "close", "volume"]
 
 
 @dataclass(frozen=True)
@@ -102,7 +106,7 @@ class LiveData:
         return self._opening.read(morning.day, [Asset(ticker) for ticker in morning.tickers], save=False)
 
     def finished_opening_bars(self, morning: Morning, strategy: Strategy, limit: float) -> dict[Asset, pd.DataFrame]:
-        """Today's opening bars, read again until two readings are the same, for 30 seconds at most; the last reading.
+        """Today's opening bars, read again until two readings are the same, not before 09:35:15 and for 30 seconds at most; the last reading.
 
         Args:
             morning: The day's data.
@@ -110,16 +114,45 @@ class LiveData:
             limit: Largest share of the list that may be without a bar: with more missing, two equal readings are not the end.
         """
         begun, listed = strategy.clock.now(), len(morning.tickers)
-        opening, changing = self.opening_bars(morning), 0
+        not_before = datetime.combine(morning.day, NOT_BEFORE, MARKET_TZ)
+        opening = self.opening_bars(morning)
+        changes = []  # at each reading, how many stocks differ from the one before
         while strategy.clock.now() < begun + READ_AGAIN_FOR and not strategy.executor.stopped:
             strategy.sleep(READ_AGAIN_EVERY)
-            before, opening = opening, self.opening_bars(morning)
-            changing = still_changing(before, opening)
-            if not changing and enough_bars(len(opening), listed, limit):
+            asked, before, opening = strategy.clock.now(), opening, self.opening_bars(morning)
+            changes.append(still_changing(before, opening))
+            if not changes[-1] and asked >= not_before and enough_bars(len(opening), listed, limit):
                 break  # nothing more comes: the others did not trade
         took = (strategy.clock.now() - begun).total_seconds()
-        strategy.log_info(f"opening bars read for {took:.0f} s: {len(opening)} of {listed} stocks, {changing} stocks still changed at the last reading")
+        last = changes[-1] if changes else 0
+        each = ", ".join(map(str, changes))
+        strategy.log_info(f"opening bars read for {took:.0f} s: {len(opening)} of {listed} stocks, {last} stocks still changed at the last reading; changed at each reading: {each}")
         return opening
+
+    def log_late_changes(self, day: date, used: Mapping[Asset, pd.DataFrame], strategy: Strategy) -> None:
+        """Read the picks' opening bars once more and log which ones changed since the entries. It only informs.
+
+        Not through `patiently`: its wait of a minute would hold back the stops.
+        """
+        try:
+            first, last = datetime.combine(day, OPEN, MARKET_TZ), datetime.combine(day, OPENING_END, MARKET_TZ) - timedelta(seconds=1)
+            request = build_bars_request(list(used), "minute", first, last, feed=self._feed, adjustment="raw", minutes=5)
+            now = {asset: bars.df for asset, bars in parse_bars(self._client.get_stock_bars(request), list(used), "minute", FULL_HISTORY).items()}
+        except Exception as exc:  # whatever it is: nothing depends on this reading
+            strategy.log_warning(f"the opening bars could not be read again to see whether they changed since the entries: {exc}")
+            return
+        changed = []
+        for asset, bars in used.items():
+            old, new = bars[_FIGURES].iloc[0], now[asset][_FIGURES].iloc[0] if asset in now else None
+            if new is None:
+                changed.append(f"{asset.symbol} is gone")
+            elif old.tolist() != new.tolist():
+                changed.append(f"{asset.symbol} high {old['high']} -> {new['high']}, low {old['low']} -> {new['low']}")
+        text = f"opening bars changed since the entries: {len(changed)} of {len(used)}"
+        if changed:
+            strategy.log_warning(f"{text}: {'; '.join(changed)}")
+        else:
+            strategy.log_info(text)
 
     def _checked_fetch(self, day: date, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame]:
         """`intraday_fetch`, refusing an empty answer for a past day."""
@@ -131,8 +164,7 @@ class LiveData:
 
 def still_changing(before: Mapping[Asset, pd.DataFrame], now: Mapping[Asset, pd.DataFrame]) -> int:
     """How many stocks differ between two readings of the opening bars, one that came or went included."""
-    figures = ["high", "low", "close", "volume"]
-    return sum(asset not in before or asset not in now or not before[asset][figures].equals(now[asset][figures]) for asset in before.keys() | now.keys())
+    return sum(asset not in before or asset not in now or not before[asset][_FIGURES].equals(now[asset][_FIGURES]) for asset in before.keys() | now.keys())
 
 
 def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: date, client: AlpacaStockDataClient, params: OrbParameters) -> list[str]:

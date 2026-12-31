@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import json
 import logging
 import subprocess
@@ -19,7 +20,7 @@ import pandas as pd
 import pytest
 from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.requests import StockBarsRequest
-from tests.fakes import ET, FakeClock, FakeTradingClient, make_alpaca_calendar, make_session
+from tests.fakes import ET, FakeClock, FakeTradingClient, make_alpaca_calendar, make_api_error, make_session
 from tests.strategies.common.all_stocks.all_stocks_helpers import daily_bars
 from tests.strategies.orb.test_orb_desk import LiveBroker
 from tests.strategies.orb.test_orb_strategy import DAY, DAYS, DOWN, UP, Market, _at, _wide
@@ -34,12 +35,13 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
+from trading_agent_strategies.common.json_state import atomic_write_json
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
 from trading_agent_strategies.orb.live_data import daily_frames, live_list, still_changing
 from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.state import OrbState, load_state, lock_state, save_state
+from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
 from trading_agent_strategies.orb.trades import OrbTrade
 
 NEXT_DAY = date(2016, 3, 16)
@@ -421,8 +423,8 @@ def test_late_opening_bars_are_read_again_for_at_most_30_seconds(day: LiveDay, l
     day.market.before_request = before
     day.run(_at(DAY, "08:00"))
     seconds = [(read - _at(DAY, "09:35")).total_seconds() for read in reads]
-    # 15 is the first complete answer, 20 the one that confirms that nothing more comes.
-    assert seconds == ([0, 5, 10, 15, 20] if entry else [0, 5, 10, 15, 20, 25, 30])
+    # 15 is the first complete answer, 20 the one that confirms that nothing more comes, 60 the reading for the log.
+    assert seconds == ([0, 5, 10, 15, 20, 60] if entry else [0, 5, 10, 15, 20, 25, 30])
     assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == ([entry, entry] if entry else [])
 
 
@@ -444,6 +446,67 @@ def test_the_opening_bars_are_read_until_they_stop_changing(day: LiveDay, caplog
     assert [f"{moment:%H:%M:%S}" for moment, _ in day.sent] == [entry, entry]
     took = entry.removeprefix("09:35:")
     assert any(f"opening bars read for {took} s" in message and f"{changing} stocks still changed" in message for message in _logged(caplog, logging.INFO))
+
+
+def _today_as(day: LiveDay, bar: Callable[[], tuple[float, float, float, float, float]]) -> list[tuple[str, set[str]]]:
+    """AAA's opening bar of today is what `bar` says at each reading; returns the list of these readings, which grows."""
+    reads: list[tuple[str, set[str]]] = []
+
+    def before(request: StockBarsRequest) -> None:
+        if request.timeframe.value == "5Min" and request.start and request.start.date() == DAY:
+            reads.append((f"{day.clock.now():%H:%M:%S}", set(request.symbol_or_symbols)))
+            day.market.opening["AAA", DAY] = bar()
+
+    day.market.before_request = before
+    return reads
+
+
+UNFINISHED = (100.0, 100.5, 99.5, 100.2, 2500.0)  # UP without its last minute
+
+
+@pytest.mark.parametrize(("late", "entry", "changes"), [(7, "09:35:15", "0, 1, 0"), (12, "09:35:20", "0, 0, 1, 0")])
+def test_two_equal_readings_before_0935_15_may_both_be_unfinished(day: LiveDay, caplog: pytest.LogCaptureFixture, late: int, entry: str, changes: str) -> None:
+    """The last minute comes late for every stock: until then the readings are equal, and wrong."""
+    _today_as(day, lambda: UP if day.clock.now() >= _at(DAY, "09:35") + timedelta(seconds=late) else UNFINISHED)
+    day.run(_at(DAY, "08:00"))
+    assert [(f"{moment:%H:%M:%S}", order.stop_price) for moment, order in day.sent] == [(entry, D(101)), (entry, D(49))]
+    assert any(f"changed at each reading: {changes}" in message for message in _logged(caplog, logging.INFO))
+
+
+def test_a_start_after_0935_15_needs_two_readings_only(day: LiveDay) -> None:
+    reads = _today_as(day, lambda: UP)
+    day.run(_at(DAY, "09:37"))
+    assert [moment for moment, _ in reads] == ["09:37:00", "09:37:05", "09:38:00"]
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_the_picks_bars_are_read_once_more_for_the_log_only(day: LiveDay, caplog: pytest.LogCaptureFixture, changed: bool) -> None:
+    day.set_list("AAA", "BBB", "QQQ")
+    day.settings = OrbParameters(max_missing_iex=0.5)
+    later = (100.0, 101.5, 99.5, 100.8, 3000.0)
+    reads = _today_as(day, lambda: later if changed and day.clock.now() >= _at(DAY, "09:35:30") else UP)
+    day.run(_at(DAY, "08:00"))
+    assert [asked for moment, asked in reads if moment > "09:35:59"] == [{"AAA", "BBB"}]
+    assert [order.stop_price for _, order in day.sent] == [D(101), D(49)] and day.broker.canceled[0].stop_price == D(101)
+    told = [message for message in _logged(caplog, logging.WARNING if changed else logging.INFO) if "since the entries" in message]
+    assert len(told) == 1 and f"{int(changed)} of 2" in told[0]
+    assert ("AAA high 101.0 -> 101.5, low 99.5 -> 99.5" in told[0]) is changed
+
+
+@pytest.mark.parametrize("error", [RuntimeError("connection lost"), make_api_error(429)], ids=["failure", "too many requests"])
+def test_a_failed_reading_for_the_log_is_one_line(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception) -> None:
+    monkeypatch.setattr("trading_agent_strategies.common.all_stocks.intraday.sleep", lambda seconds: pytest.fail("a wait in real time would hold back the stops"))
+
+    def bar() -> tuple[float, float, float, float, float]:
+        if day.clock.now() >= _at(DAY, "09:36"):
+            raise error
+        return UP
+
+    reads = _today_as(day, bar)
+    day.run(_at(DAY, "08:00"))
+    assert len([moment for moment, _ in reads if moment >= "09:36:00"]) == 1
+    assert len([message for message in _logged(caplog, logging.WARNING) if "since the entries" in message]) == 1
+    assert _logged(caplog) == [] and day.entries() == ["AAA", "BBB"]
 
 
 @pytest.mark.parametrize("place", [1, 2, 3, 4], ids=["high", "low", "close", "volume"])
@@ -604,7 +667,7 @@ def test_a_failed_preparation_is_tried_again_a_few_times_before_the_open(day: Li
 
     day.market.fails = fails
     day.strategy.executor.run()
-    assert list(dict.fromkeys(seen)) == tries
+    assert [moment for moment in dict.fromkeys(seen) if moment <= "09:35"] == tries
     assert day.entries() == ["AAA", "BBB"]
 
 
@@ -665,7 +728,7 @@ def _full_state() -> OrbState:
 def test_the_state_survives_the_file(day: LiveDay) -> None:
     day.start(_at(DAY, "08:00"))
     state = _full_state()
-    assert save_state(day.state, state, day.strategy._log)
+    assert atomic_write_json(day.state, encode_state(state), log=day.strategy._log)
     loaded = load_state(day.state)
     assert dataclasses.replace(loaded, sent=[]) == dataclasses.replace(state, sent=[])
     assert [dataclasses.asdict(sent.order) for sent in loaded.sent] == [dataclasses.asdict(sent.order) for sent in state.sent]
@@ -697,7 +760,7 @@ def _without(field: str) -> Callable[[str], str]:
 )
 def test_an_unreadable_state_stops_the_start_and_is_left_as_it_is(day: LiveDay, damage: Callable[[str], str]) -> None:
     day.start(_at(DAY, "08:00"))
-    save_state(day.state, _full_state(), day.strategy._log)
+    atomic_write_json(day.state, encode_state(_full_state()), log=day.strategy._log)
     damaged = damage(day.state.read_text())
     day.state.write_text(damaged)
     with pytest.raises(FatalStrategyError, match="orb_state_paper.json") as failure:
@@ -835,11 +898,46 @@ def test_without_a_state_file_no_entry_is_sent_but_the_closes_are(day: LiveDay, 
     day.breakouts(NEXT_DAY)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
-    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "save_state", lambda *args: False))
+    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "atomic_write_json", lambda *args, **kwargs: False))
     day.strategy.executor.run()
     assert day.markets() == [("15 15:59", "AAA"), ("15 15:59", "BBB")]
     assert day.entries() == ["AAA", "BBB"]  # of the first day only
     assert any("state" in message and "no entry" in message for message in _logged(caplog))
+
+
+def test_the_state_is_written_only_when_it_changed(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[str] = []
+
+    def note(path: Path, payload: dict[str, object], **kwargs: object) -> bool:
+        written.append(json.dumps(payload, default=str))
+        return True
+
+    monkeypatch.setattr(agent_orb, "atomic_write_json", note)
+    day.start(_at(DAY, "08:00"))
+    day.fill_both_at(_at(DAY, "09:50"))
+    day.strategy.executor.run()
+    assert len(written) < 40 and all(one != other for one, other in itertools.pairwise(written))
+
+
+def test_a_full_disk_is_told_once_until_saving_works_again(day: LiveDay, caplog: pytest.LogCaptureFixture) -> None:
+    day.start(_at(DAY, "08:00"))
+    folder = day.state.parent
+
+    def full(at: str, until: str) -> None:
+        # The folder refuses new files, as a full disk does.
+        day.clock.at(_at(DAY, at), lambda: folder.chmod(0o500))
+        day.clock.at(_at(DAY, until), lambda: folder.chmod(0o700))
+
+    full("09:49", "10:30")
+    full("15:50", "16:30")
+    day.fill_both_at(_at(DAY, "09:50"))
+    try:
+        day.strategy.executor.run()
+    finally:
+        folder.chmod(0o700)
+    assert len([message for message in _logged(caplog, logging.WARNING) if "could not be saved" in message]) == 2
+    assert len([message for message in _logged(caplog, logging.INFO) if "can be saved again" in message]) == 1
+    assert len([order for _, order in day.sent if order.intent is CLOSED]) == 4 and day.broker.positions == []
 
 
 # --- crash and restart -------------------------------------------------------------------
@@ -1032,6 +1130,20 @@ def test_a_fill_is_protected_before_the_next_entry_is_sent(any_day: LiveDay, fil
         ("15:59", "AAA", OrderSide.SELL, OrderType.MARKET),
     ]
     assert day.sent[1][1].quantity == 12 and day.broker.positions == []
+
+
+def test_a_stop_between_two_entries_sends_no_other(any_day: LiveDay) -> None:
+    day = any_day
+    day.start(_at(DAY, "08:00"))
+    accept = day.broker._submit_order
+
+    def stop_after_it(order: Order) -> Order:
+        day.strategy.stop()
+        return accept(order)
+
+    day.broker._submit_order = stop_after_it
+    day.strategy.executor.run()
+    assert day.entries() == ["AAA"] and day.strategy.desk.trades == {}
 
 
 def test_a_trade_that_begins_and_ends_while_the_entries_are_sent_is_booked_once(any_day: LiveDay) -> None:
@@ -1240,5 +1352,5 @@ def test_the_requests_of_a_morning_with_1000_stocks(day: LiveDay, monkeypatch: p
     day.run(_at(DAY, "08:00"))
     # 7 batches of 150 stocks at most, adjusted and as traded: once for the month's list, once for the daily bars.
     assert day.market.count("1Day") == 28
-    # 2 batches of 500 for each of the 14 past days, then two readings of today.
-    assert day.market.count("5Min") == 28 + 4
+    # 2 batches of 500 for each of the 14 past days, then four readings of today.
+    assert day.market.count("5Min") == 28 + 8

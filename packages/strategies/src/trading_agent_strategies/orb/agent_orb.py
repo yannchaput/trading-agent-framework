@@ -16,6 +16,8 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import IO, Any, cast
 
+import pandas as pd
+
 from trading_agent_framework.backtesting.runner import BacktestResult
 from trading_agent_framework.backtesting.time_window import PredefinedWindow, backtest_window
 from trading_agent_framework.brokers.alpaca.client import build_stock_data_client
@@ -29,6 +31,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, AllStocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
+from trading_agent_strategies.common.json_state import atomic_write_json
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.orb.data import ATR_BARS, FEED, OrbData, orb_data, split_today
@@ -36,7 +39,7 @@ from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.live_data import LiveData, Morning, split_this_morning
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Candidate, Pick, build_candidates, enough_bars, select
-from trading_agent_strategies.orb.state import OrbState, load_state, lock_state, save_state
+from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
 from trading_agent_strategies.orb.universe import backtest_lists, orb_stocks
 
 PREPARE_AGAIN_AFTER = timedelta(minutes=1)
@@ -79,6 +82,9 @@ class OrbStrategy(OrderLoggingStrategy):
         self._lock: IO[str] | None = None  # held until the process dies
         self._live: LiveData | None = None
         self._morning: Morning | None = None
+        self._used_bars: dict[Asset, pd.DataFrame] = {}  # the opening bars of today's picks, until they were read once more
+        self._written: dict[str, Any] | None = None  # what the state file holds
+        self._can_save = True
         # Set by `run_backtesting`.
         self._stocks: AllStocks | None = None
         self._data: OrbData | None = None
@@ -227,7 +233,17 @@ class OrbStrategy(OrderLoggingStrategy):
         if self.is_backtesting:
             return True
         self.desk.write_to(self._state)
-        return save_state(self.state_file(), self._state, self._log)
+        content = encode_state(self._state)
+        if content == self._written:
+            return True
+        could_save = self._can_save
+        # A full disk is told once, not at every step.
+        self._can_save = atomic_write_json(self.state_file(), content, log=self._log if could_save else None)
+        if self._can_save:
+            self._written = content
+            if not could_save:
+                self.log_info("the state file can be saved again")
+        return self._can_save
 
     def _check_and_enter(self) -> None:
         """Every minute: check the trades, and send the day's entries once, before the deadline."""
@@ -237,6 +253,9 @@ class OrbStrategy(OrderLoggingStrategy):
         self.desk.reconcile(self._exit_time(session))
         today = market_day(self.clock.now())
         if self._state.day == today:
+            if self._used_bars and self._live is not None:
+                used, self._used_bars = self._used_bars, {}
+                self._live.log_late_changes(today, used, self)
             return
         deadline = datetime.combine(today, self.settings.entry_deadline, MARKET_TZ)
         picks = self._picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute
@@ -271,7 +290,9 @@ class OrbStrategy(OrderLoggingStrategy):
             self.log_error(f"no opening bar for {len(morning.tickers) - len(opening)} of {len(morning.tickers)} stocks, no trade today")
             return []
         daily = {Asset(ticker): bars for ticker, bars in morning.daily.items() if Asset(ticker) in opening}
-        return self._select(build_candidates(opening, morning.past, daily, lambda asset: split_this_morning(daily[asset], opening[asset]["open"].iloc[0]), self.settings))
+        picks = self._select(build_candidates(opening, morning.past, daily, lambda asset: split_this_morning(daily[asset], opening[asset]["open"].iloc[0]), self.settings))
+        self._used_bars = {Asset(pick.symbol): opening[Asset(pick.symbol)] for pick in picks}
+        return picks
 
     # --- the selection at 09:35 --------------------------------------------------------
 

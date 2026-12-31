@@ -328,6 +328,13 @@ def test_refused_entry_is_logged_and_not_retried(tmp_path: Path, caplog: pytest.
     assert [order.asset.symbol for order in rig.broker.submitted] == ["BBB"]
 
 
+def test_a_stop_ends_the_entries_in_a_backtest_too(tmp_path: Path) -> None:
+    rig = BacktestRig(tmp_path, {"AAA": [FLAT] * 3, "BBB": [FLAT] * 3})
+    rig.strategy.stop()
+    rig.desk.enter([LONG_PICK, SHORT_PICK])
+    assert rig.broker.tracker.get_active_orders() == []
+
+
 def test_stock_that_cannot_be_borrowed_is_skipped_and_not_replaced(tmp_path: Path) -> None:
     rig = LiveRig(tmp_path)
     rig.broker.unborrowable = {"AAA", "BBB"}  # matters for the short only

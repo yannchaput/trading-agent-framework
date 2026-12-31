@@ -116,6 +116,9 @@ class Desk:
             until: No entry is sent from then on.
         """
         for pick in picks:
+            if self._strategy.executor.stopped:
+                self._strategy.log_warning("[orb] asked to stop: no other entry is sent")
+                return
             if until is not None and self._strategy.get_datetime() >= until:
                 self._strategy.log_warning(f"[orb] {pick.symbol}: too late for an entry")
                 continue

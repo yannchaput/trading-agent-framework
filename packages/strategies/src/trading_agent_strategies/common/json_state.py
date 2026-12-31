@@ -19,10 +19,10 @@ from typing import Any
 from trading_agent_framework.utils.log import ColorLogger
 
 
-def atomic_write_json(path: Path, payload: Any, *, log: ColorLogger, what: str = "state") -> bool:
+def atomic_write_json(path: Path, payload: Any, *, log: ColorLogger | None, what: str = "state") -> bool:
     """Write `payload` as JSON to `path` atomically (temporary file in the same directory, then replace). True when written.
 
-    The payload is serialized before anything touches the disk; an I/O or serialization error is logged, the temporary file removed, and False returned.
+    The payload is serialized before anything touches the disk; an I/O or serialization error is logged (not without `log`), the temporary file removed, and False returned.
     """
     temporary: str | None = None
     try:
@@ -39,7 +39,8 @@ def atomic_write_json(path: Path, payload: Any, *, log: ColorLogger, what: str =
             handle.write(text)
         os.replace(temporary, path)
     except (OSError, TypeError, ValueError) as exc:
-        log.log_warning(f"{what} could not be saved to {path}: {exc}")
+        if log is not None:
+            log.log_warning(f"{what} could not be saved to {path}: {exc}")
         if temporary is not None:
             Path(temporary).unlink(missing_ok=True)
         return False

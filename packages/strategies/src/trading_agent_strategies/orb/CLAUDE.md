@@ -39,7 +39,8 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 - **An order or position that no saved trade explains is reported and never touched**: it may be the user's own.
 - **No order while the market is closed**: a machine that slept over the exit would queue it for the next open, unseen. What is left is closed at the next open, by `close_leftovers`.
 - **A day gets its entries once, before 09:40**: a failed selection is tried again until then, a restart after the first entry sends no other.
-- **Opening bars are read until two readings give the same high, low, close and volume for every stock**, for 30 seconds at most, then the last reading is used: a bar can show before its last trades are in it, and its high or low is the entry level. The log says how long it took and how many stocks still changed.
+- **Opening bars are read until two readings give the same high, low, close and volume for every stock**, not before 09:35:15 and for 30 seconds at most, then the last reading is used: a bar can show before its last trades are in it, and its high or low is the entry level. Before 09:35:15 two equal readings can both lack the last minute.
+- **The picks' opening bars are read once more a minute later, for the log only**: nothing else shows whether they were finished. It never changes an order.
 - **One process per state file** (a lock held until the process dies): two would send every entry twice. Another checkout of the project has its own file, so the lock does not see it.
 - **The order hooks run between two entries**, so that a fill does not wait for its stop until the last entry is sent.
 - **A split effective today is read between the adjusted and the traded bars**, as Alpaca's adjusted bars of this morning already hold it.

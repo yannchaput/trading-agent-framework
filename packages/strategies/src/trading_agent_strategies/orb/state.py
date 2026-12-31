@@ -14,8 +14,6 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import FatalStrategyError
-from trading_agent_framework.utils.log import ColorLogger
-from trading_agent_strategies.common.json_state import atomic_write_json
 from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.signals import Pick
 from trading_agent_strategies.orb.trades import OrbTrade
@@ -80,12 +78,7 @@ def load_state(path: Path) -> OrbState:
         ) from exc
 
 
-def save_state(path: Path, state: OrbState, log: ColorLogger) -> bool:
-    """Write the state; False when it could not be written, which is logged."""
-    return atomic_write_json(path, _encode(state), log=log)
-
-
-def _encode(state: OrbState) -> dict[str, Any]:
+def encode_state(state: OrbState) -> dict[str, Any]:
     """The JSON object of a state; `atomic_write_json` writes money and dates as text."""
     return {
         "version": VERSION,
