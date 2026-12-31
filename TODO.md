@@ -57,6 +57,7 @@
 ## Evolutions
 
 [ ] [Prediction Markets](https://alpaca.markets/blog/alpaca-launches-prediction-markets-for-paper-trading-on-trading-api/?utm_source=intercom&utm_medium=email&utm_campaign=alpaca-launches-prediction-markets-paper-trading) 
+[ ] Upgrade the Alpaca SDK (`alpaca-py`) from 0.44 to [0.45](https://github.com/alpacahq/alpaca-py/releases/tag/v0.45.0), on its own branch after ORB is merged: check the workaround for `stop()` in `brokers/alpaca/stream.py`, look for `DeprecationWarning` in the tests, then a run on the paper account
 
 ### Dashboard
 
