@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from alpaca.data.enums import DataFeed
@@ -143,3 +144,24 @@ def test_no_split_where_a_price_or_volume_is_missing(column: str, value: float, 
 
     unused = row == 0 and column in ("open", "close")  # of the session before, only the traded close and the volumes count
     assert split_ratios(bars).tolist() == [1.0, 4.0 if unused else 1.0]
+
+
+def _split_ratios_in_pandas(daily: pd.DataFrame) -> pd.Series:
+    """The rule of `split_ratios` as first written, one pandas column at a time."""
+    opens, closes, volumes, traded_closes, traded_volumes = (daily[column].where(daily[column] > 0) for column in ("open", "close", "volume", "traded_close", "traded_volume"))
+    scale = traded_volumes / volumes
+    ratio = scale / scale.shift()
+    move = opens * traded_closes / closes / traded_closes.shift()
+    return ratio.where(np.abs(np.log(move * ratio)) < np.abs(np.log(move)), 1.0)
+
+
+def test_split_ratios_are_those_of_the_rule_in_pandas() -> None:
+    before, after = DAYS[:10], DAYS[10:20]
+    bars = pd.concat([daily_bars(before, 499.23, volume=46_907_479.0, split=4.0), daily_bars(after, 129.04, volume=225_702_688.0)])
+    bars.iloc[3, bars.columns.get_indexer(["volume", "traded_volume"])] = 0.0
+    bars.iloc[6, bars.columns.get_indexer(["traded_close"])] = float("nan")
+    bars.iloc[15, bars.columns.get_indexer(["open"])] = float("nan")
+
+    assert split_ratios(bars).iloc[10] == pytest.approx(4.0)
+    for daily in (bars, bars.iloc[9:11], bars.iloc[3:5], bars.iloc[:1], bars.iloc[:0]):
+        pd.testing.assert_series_equal(split_ratios(daily), _split_ratios_in_pandas(daily), check_exact=True)

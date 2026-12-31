@@ -679,16 +679,8 @@ class BacktestBroker(Broker):
             length *= 2
         window = df[df.index > after]
         return [
-            (
-                fills.Bar(
-                    open=Decimal(str(row.open)),
-                    high=Decimal(str(row.high)),
-                    low=Decimal(str(row.low)),
-                    close=Decimal(str(row.close)),
-                ),
-                bar_time.to_pydatetime(),
-            )
-            for bar_time, row in zip(cast(Any, window.index), cast(Any, window.itertuples(index=False)), strict=True)
+            (fills.Bar(open=Decimal(str(o)), high=Decimal(str(h)), low=Decimal(str(low)), close=Decimal(str(c))), bar_time.to_pydatetime())
+            for bar_time, o, h, low, c in zip(cast(Any, window.index), window["open"], window["high"], window["low"], window["close"], strict=True)
         ]
 
     def _process_pending(self, cutoff: datetime) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
-from typing import cast
+from typing import Any, cast
 
 import pandas as pd
 
@@ -34,7 +34,7 @@ class DayPagedData(BacktestDataSource):
             inner: Source of the sessions, of the other timesteps and of the company data.
             days: Cache of one day of minute bars.
             keep_days: Number of sessions held in memory, at least 1; also how far back `bars()` looks.
-            prepare: Applied once to each asset's session bars as they are loaded (e.g. to add columns).
+            prepare: Applied once to each asset's session bars as they are loaded (e.g. to add columns); it must keep them oldest first.
         """
         self._inner = inner
         self._days = days
@@ -86,7 +86,8 @@ class DayPagedData(BacktestDataSource):
                 break
         if not frames:
             return None
-        return Bars(asset=asset, timestep=timestep, df=pd.concat(frames).tail(length))
+        df = frames[0] if len(frames) == 1 else pd.concat(frames)
+        return Bars(asset=asset, timestep=timestep, df=df.tail(length))
 
     def day_bars(self, day: date, assets: Sequence[Asset], cutoff: datetime) -> dict[Asset, pd.DataFrame]:
         """One day's minute bars for several assets, closed at or before `cutoff`.
@@ -138,7 +139,8 @@ class DayPagedData(BacktestDataSource):
     def _visible(self, session: MarketSession, assets: Sequence[Asset], cutoff: datetime) -> dict[Asset, pd.DataFrame]:
         """The session's bars closed at or before `cutoff`."""
         page = self._page(session, assets)
-        visible = {asset: cast(pd.DataFrame, frame[frame.index <= cutoff]) for asset in assets if (frame := page[asset]) is not None}
+        # `DayCache` returns the bars oldest first, and `prepare` must keep them so.
+        visible = {asset: frame.iloc[: cast(Any, frame.index).searchsorted(cutoff, side="right")] for asset in assets if (frame := page[asset]) is not None}
         return {asset: frame for asset, frame in visible.items() if not frame.empty}
 
     def _page(self, session: MarketSession, assets: Sequence[Asset]) -> dict[Asset, pd.DataFrame | None]:

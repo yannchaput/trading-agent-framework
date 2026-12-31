@@ -260,6 +260,7 @@ def test_the_atr_still_feels_the_ranges_of_two_months_ago(rig: Rig) -> None:
     """
     bars = daily_bars(DAYS, 100.0)
     rig.list_stocks({"AAA": pd.concat([_wide(bars.iloc[:15], 8.0), bars.iloc[15:]])})  # the first bar has no true range
+    rig.market.opening["AAA", DAY] = UP  # above its usual volume: no ATR is computed for the others
 
     rig.run()
 

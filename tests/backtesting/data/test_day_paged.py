@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -77,6 +77,20 @@ def test_minutes_never_close_after_the_cutoff(tmp_path: Path) -> None:
     assert _times(source.day_bars(DAYS[0], [AAA], cutoff)[AAA]) == ["05 09:31", "05 10:00"]
     assert source.day_bars(DAYS[1], [AAA], cutoff) == {}
     assert source.day_bars(DAYS[0], [AAA], _at(DAYS[0], "09:30")) == {}
+
+
+@pytest.mark.parametrize("zone", [ET, UTC], ids=["market time", "UTC"])
+def test_a_cut_keeps_the_bars_a_comparison_would_keep(tmp_path: Path, zone: tzinfo) -> None:
+    source, _, _ = _source(tmp_path)
+    whole = source.day_bars(DAYS[0], [AAA], _at(DAYS[0], "20:00"))[AAA]
+    instant = timedelta(microseconds=1)
+    for bar in ("09:31", "10:00", "16:00"):  # the first, one in the middle, the last
+        for cutoff in (_at(DAYS[0], bar) - instant, _at(DAYS[0], bar), _at(DAYS[0], bar) + instant):
+            expected = whole[whole.index <= cutoff]
+            seen = source.day_bars(DAYS[0], [AAA], cutoff.astimezone(zone))
+            assert (AAA in seen) is not expected.empty
+            if AAA in seen:
+                pd.testing.assert_frame_equal(seen[AAA], expected)
 
 
 def test_old_days_leave_memory(tmp_path: Path) -> None:

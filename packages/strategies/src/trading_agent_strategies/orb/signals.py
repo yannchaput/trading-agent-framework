@@ -66,13 +66,16 @@ def split_ratios(daily: pd.DataFrame) -> pd.Series:
         The ratio of each session; 1.0 for the first, and where a price or volume is 0 or missing. A session's value uses its
         opening price, so it may be used from the open on, not before.
     """
-    columns = ("open", "close", "volume", "traded_close", "traded_volume")
-    opens, closes, volumes, traded_closes, traded_volumes = (cast(pd.Series, daily[column]).where(daily[column] > 0) for column in columns)
+    # In numpy: it runs for every stock every day, and is several times faster than on pandas columns.
+    values = daily[["open", "close", "volume", "traded_close", "traded_volume"]].to_numpy(dtype="float64")
+    opens, closes, volumes, traded_closes, traded_volumes = np.where(values > 0, values, np.nan).T
     scale = traded_volumes / volumes
-    ratio = scale / scale.shift()
-    move = opens * traded_closes / closes / traded_closes.shift()
+    ratio = scale[1:] / scale[:-1]
+    move = opens[1:] * traded_closes[1:] / closes[1:] / traded_closes[:-1]
     real = np.abs(np.log(move * ratio)) < np.abs(np.log(move))
-    return ratio.where(real, 1.0)
+    ratios = np.ones(len(daily))
+    ratios[1:] = np.where(real, ratio, 1.0)
+    return pd.Series(ratios, index=daily.index)
 
 
 def wilder_atr(daily: pd.DataFrame, period: int) -> float | None:
@@ -119,7 +122,7 @@ def enough_bars(shown: int, listed: int, limit: float) -> bool:
 def build_candidates(
     opening: Mapping[Asset, pd.DataFrame], past: Mapping[date, Mapping[Asset, pd.DataFrame]], daily: Mapping[Asset, pd.DataFrame], split: Callable[[Asset], float], params: OrbParameters
 ) -> dict[str, Candidate]:
-    """The figures of every stock with an opening bar today and enough history.
+    """The figures of every stock with an opening bar today, enough history and a relative volume that `select` accepts.
 
     Args:
         opening: Today's opening bars.
@@ -150,14 +153,15 @@ def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping
         params: Strategy values.
 
     Returns:
-        The figures, or None without enough past opening bars or daily bars.
+        The figures, or None without enough past opening bars or daily bars, or when `select` would refuse the relative volume
+        anyway: the ATR, slow to compute, is spared.
     """
     so_far = split_ratios(daily).cumprod()
     shares_now = so_far.iloc[-1] / so_far * split  # today's shares for one share of each session
     # A day without a daily bar is one of the company that had the ticker before.
     past = [volumes[day] * factor for stamp, factor in shares_now.items() if (day := market_day(cast(pd.Timestamp, stamp))) in volumes]
     volume = relative_volume(first["volume"], past, params.min_opening_bars)
-    if volume is None:
+    if volume is None or volume <= params.min_relative_volume:
         return None
     dollars = daily["traded_close"] / daily["close"] / shares_now  # today's dollars for one adjusted dollar of each session
     atr = wilder_atr(cast(pd.DataFrame, daily[["high", "low", "close"]]).mul(dollars, axis=0), params.atr_period)
