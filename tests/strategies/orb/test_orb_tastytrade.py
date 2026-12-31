@@ -338,6 +338,34 @@ def test_no_close_leaves_before_the_exchange_confirms_the_cancel_of_the_stop(one
     one.ends_flat()
 
 
+@pytest.mark.parametrize("told", [True, False], ids=["told by the stream", "message lost"])
+@pytest.mark.parametrize("filled", [True, False], ids=["the stop", "the entry"])
+def test_a_slow_cancel_is_asked_for_once(one: TastytradeDay, filled: bool, told: bool, caplog: pytest.LogCaptureFixture) -> None:
+    if filled:
+        one.fills_at("09:50")
+    if not told:
+        one.account.message_delay = lambda order: None if order["status"] == CANCELLING else 0.0
+    one.account.cancelling = 10
+    one.strategy.executor.run()
+    assert len([path for method, path, _, _ in one.account.calls if method == "DELETE"]) == 1
+    assert not [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+    one.ends_flat()
+
+
+def test_a_cancel_that_was_rejected_is_asked_for_again(one: TastytradeDay) -> None:
+    """The stop is `Live` again two seconds after its cancel, although the last message said `Cancel Requested`."""
+    one.fills_at("09:50")
+    one.account.cancelling = 10
+
+    def rejected() -> None:
+        one.account.find(one.symbol, "Stop", "Close")["status"] = WORKING
+
+    one.clock.at(_at(DAY, "15:55") + timedelta(seconds=2), rejected)
+    one.strategy.executor.run()
+    assert len([path for method, path, _, _ in one.account.calls if method == "DELETE"]) == 2
+    one.ends_flat()
+
+
 def test_a_stop_that_fills_while_it_is_cancelled_ends_the_trade(one: TastytradeDay) -> None:
     one.fills_at("09:50")
     one.account.cancelling = 10

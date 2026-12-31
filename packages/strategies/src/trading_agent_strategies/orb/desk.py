@@ -510,8 +510,12 @@ class Desk:
             with self._one_stock(trade.symbol):
                 for order in self._entry_and_stop(trade):
                     with self._one_stock(trade.symbol):  # a refused cancel must not keep the other order alive
+                        shown = self._strategy.broker.pull_order(order.identifier) if order.identifier in self._cancelled_at else None
+                        if shown is not None and shown.status is OrderStatus.CANCELLING:
+                            sent.append(order)  # still waited for, but Tastytrade refuses a second cancel
+                            continue
                         # The time of the first cancel, unless it was rejected: an order that works again gets 20 new seconds.
-                        if order.identifier not in self._cancelled_at or self._works(order.identifier):
+                        if order.identifier not in self._cancelled_at or (shown is not None and shown.status not in ENDED_ORDER_STATUSES):
                             self._cancelled_at[order.identifier] = self._strategy.get_datetime()
                         self._strategy.cancel_order(order)
                         sent.append(order)
