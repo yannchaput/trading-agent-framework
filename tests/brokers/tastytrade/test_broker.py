@@ -1604,6 +1604,14 @@ def test_is_shortable_asks_every_time_with_an_encoded_symbol(short_broker: Tasty
     assert not short_broker.is_shortable("BRK.B")
 
 
+def test_a_submit_does_not_ask_again_what_is_shortable_read(short_broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
+    session.responses[("GET", "/instruments/equities/AAPL")] = {**EASY, "is-fractional-quantity-eligible": True}
+    assert short_broker.is_shortable("AAPL")
+
+    assert short_broker._fractional_eligible(Asset("AAPL"))
+    assert len(session.calls) == 1
+
+
 def test_is_shortable_makes_no_request_with_shorts_off(broker: TastytradeBroker, session: FakeTastytradeSession) -> None:
     session.responses[("GET", "/instruments/equities/AAPL")] = EASY
 

@@ -50,7 +50,6 @@ from trading_agent_framework.brokers.factory import build_broker
 from trading_agent_framework.brokers.shorting import signed_quantity
 from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPError
-from trading_agent_framework.brokers.tastytrade.orders import build_order_json
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TastytradeSettings
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
@@ -169,7 +168,7 @@ def _dry_run(broker: TastytradeBroker, order: Order) -> str | None:
         Its refusal, None when it accepts.
     """
     try:
-        answer = broker._session.post(broker._path("/orders/dry-run"), json=build_order_json(order))
+        answer = broker.dry_run(order)
     except TastytradeHTTPError as exc:
         return str(exc)
     for warning in answer.get("warnings") or []:
@@ -229,7 +228,7 @@ def _check_round_trip(broker: TastytradeBroker, sent: list[Order], side: OrderSi
     if refusal := _dry_run(broker, entry):
         raise LiveCheckFailure(f"Tastytrade refuses the {side} order: {refusal}")
     _submit(broker, sent, entry)
-    told = _wait_filled(broker, entry)
+    entry_told = _wait_filled(broker, entry)
     stop, position, late = _protect(broker, sent, entry, closing)
     verdicts = [_verdict(f"the {name} shows in the positions at once, so ORB can send its stop at once", "LATE" if late else "PASS")]
 
@@ -239,16 +238,21 @@ def _check_round_trip(broker: TastytradeBroker, sent: list[Order], side: OrderSi
     _cancel(broker, stop)
     close = _order(broker, closing, OrderIntent.CLOSE)
     _submit(broker, sent, close)
-    told = _wait_filled(broker, close) and told
+    close_told = _wait_filled(broker, close)
     _wait_until(lambda: _position(broker) is None, "the position to be gone")
     verdicts.append(_verdict(f"the {name} is closed once the cancel of its stop is confirmed", "PASS"))
 
     expected = PositionSide.SHORT if short else PositionSide.LONG
     print(f"  position: {position.quantity} {position.side}; filled: {entry.filled_quantity} by the entry, {close.filled_quantity} by the close")
     right = position.side is expected and position.quantity == entry.filled_quantity == close.filled_quantity == 1
-    if right and not told:
+    if not right:
+        verdict = "FAIL"
+    elif entry_told and close_told:
+        verdict = "PASS"
+    else:
+        verdict = "NOT SEEN"
         print("  a fill was known only after reading the order again: the stream did not tell it within 5 s")
-    verdicts.append(_verdict(f"the position shows as {expected} of 1 share, and each fill counts once", "FAIL" if not right else "PASS" if told else "NOT SEEN"))
+    verdicts.append(_verdict(f"the position shows as {expected} of 1 share, and each fill counts once", verdict))
     return verdicts
 
 
@@ -391,12 +395,14 @@ def _print_what_is_open(broker: TastytradeBroker, sent: list[Order]) -> None:
     if any(order.is_active() and not _never_left(broker, order) for order in sent):  # it may still fill: a trade by hand could reverse the position
         print("This script sent an order and its result is not known. Look at the position first: follow steps 1 to 3.")
     elif left:
-        print(f"By the fills it knows, this script is {'long 1 share: SELL' if left > 0 else 'short 1 share: BUY'} 1 share of F to close it, once the position shows.")
+        holding = "long 1 share: SELL" if left > 0 else "short 1 share: BUY"
+        print(f"By the fills it knows, this script is {holding} 1 share of F to close it, once the position shows.")
     else:
         print("By the fills it knows, this script holds no share. It could not confirm it.")
     try:
         position = _position(broker)
-        print(f"Tastytrade shows: position in F: {f'{position.quantity} {position.side}' if position else 'none shown'}")
+        held = f"{position.quantity} {position.side}" if position else "none shown"
+        print(f"Tastytrade shows: position in F: {held}")
         for order in sent:
             if (shown := broker.pull_order(order.identifier)) is not None and shown.is_active():  # also one that the broker had ruled out
                 print(f"Tastytrade shows: order {shown.raw['status']}: {shown.raw['order-type']}, {shown.raw['legs'][0]['action']}, 1 share of F")

@@ -511,12 +511,16 @@ class Desk:
             with self._one_stock(trade.symbol):
                 for order in self._entry_and_stop(trade):
                     with self._one_stock(trade.symbol):  # a refused cancel must not keep the other order alive
-                        shown = self._strategy.broker.pull_order(order.identifier) if order.identifier in self._cancelled_at else None
-                        if shown is not None and shown.status is OrderStatus.CANCELLING and self._strategy.get_datetime() - self._cancelled_at[order.identifier] < _CANCEL_AGAIN:
-                            sent.append(order)  # still waited for, but Tastytrade refuses a second cancel
-                            continue
-                        # The time of the first cancel, unless the order still shows as open: it gets 20 new seconds.
-                        if order.identifier not in self._cancelled_at or (shown is not None and shown.status not in ENDED_ORDER_STATUSES):
+                        cancelled_at = self._cancelled_at.get(order.identifier)
+                        if cancelled_at is not None:
+                            shown = self._strategy.broker.pull_order(order.identifier)
+                            if shown is not None and shown.status is OrderStatus.CANCELLING and self._strategy.get_datetime() - cancelled_at < _CANCEL_AGAIN:
+                                sent.append(order)  # still waited for, but Tastytrade refuses a second cancel
+                                continue
+                            if shown is not None and shown.status not in ENDED_ORDER_STATUSES:
+                                cancelled_at = None  # it still shows as open: it gets 20 new seconds
+                        # Else the time of the first cancel stays, also when the broker did not show the order.
+                        if cancelled_at is None:
                             self._cancelled_at[order.identifier] = self._strategy.get_datetime()
                         self._strategy.cancel_order(order)
                         sent.append(order)

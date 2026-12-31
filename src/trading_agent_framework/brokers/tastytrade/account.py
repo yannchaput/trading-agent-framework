@@ -48,8 +48,7 @@ def check_account(items: Sequence[Mapping[str, Any]], account_number: str, *, is
     if allow_short and not is_paper:
         if kind != "Margin":
             raise ConfigurationError(f"BROKER_ALLOW_SHORT=true needs a margin account: the type of Tastytrade account {account_number} is {kind!r}")
-        return warnings
-    if kind == "Margin":
+    elif kind == "Margin":
         if not is_paper:
             raise ConfigurationError(f"Tastytrade account {account_number} is a margin account; this framework expects a cash account (no margin, no shorting)")
         warnings.append(f"Tastytrade sandbox account {account_number} is a margin account (accepted in the sandbox only)")

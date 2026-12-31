@@ -202,6 +202,7 @@ class TastytradeBroker(Broker):
             if exc.status_code == 404:
                 return False
             raise
+        self._note_fractional(symbol, data)  # spares the submit the same request; the lendability is never kept: it changes
         return data.get("lendability") == "Easy To Borrow" and data.get("active") is True and data.get("is-closing-only") is not True
 
     def shorting_problem(self) -> str | None:
@@ -221,6 +222,10 @@ class TastytradeBroker(Broker):
             return f"The Tastytrade account has ${equity} of equity: short selling needs at least ${_MIN_SHORT_EQUITY:,}."
         return self._dry_run_problem()
 
+    def dry_run(self, order: Order) -> dict[str, Any]:
+        """Tastytrade's answer when it is asked to check `order` without placing it; a refusal raises `TastytradeHTTPError`."""
+        return self._session.post(self._path("/orders/dry-run"), json=orders.build_order_json(order))
+
     def _dry_run_problem(self) -> str | None:
         """Tastytrade's reason to refuse a short of one SPY share, asked with a dry run; None when it accepts."""
         spy = Asset("SPY")
@@ -229,7 +234,7 @@ class TastytradeBroker(Broker):
             raise BrokerError("cannot check short selling at Tastytrade: SPY has no last price")
         order = Order(self.strategy_name, spy, OrderSide.SELL, OrderType.STOP, quantity=Decimal(1), stop_price=price / 2, intent=OrderIntent.OPEN)
         try:
-            answer = self._session.post(self._path("/orders/dry-run"), json=orders.build_order_json(order))
+            answer = self.dry_run(order)
         except BrokerUncertainError as exc:  # a dry run places nothing, so its outcome is never uncertain
             raise BrokerError(f"the dry run of a short sale failed: {exc}") from exc
         except TastytradeHTTPError as exc:
@@ -257,10 +262,14 @@ class TastytradeBroker(Broker):
                 if exc.status_code == 404:
                     raise OrderValidationError(f"Tastytrade does not know the US stock {symbol}") from exc
                 raise
-            # PROVISIONAL field name: the sandbox's AAPL payload has no such key (and refuses fractional AAPL orders),
-            # so a missing flag means "not eligible" and fractional quantities are floored to whole shares.
-            self._eligible[symbol] = bool(data.get("is-fractional-quantity-eligible"))
+            self._note_fractional(symbol, data)
         return self._eligible[symbol]
+
+    def _note_fractional(self, symbol: str, equity: Mapping[str, Any]) -> None:
+        """Remember whether the stock can be traded in fractional shares, from its `/instruments/equities` answer."""
+        # PROVISIONAL field name: the sandbox's AAPL payload has no such key (and refuses fractional AAPL orders),
+        # so a missing flag means "not eligible" and fractional quantities are floored to whole shares.
+        self._eligible[symbol] = bool(equity.get("is-fractional-quantity-eligible"))
 
     def _conform_order(self, order: Order) -> Order:
         """Conform `order` to Tastytrade's rules, resolving notional orders to whole shares when the asset is not fractional."""
@@ -429,8 +438,10 @@ class TastytradeBroker(Broker):
     def cancel_order(self, order: Order) -> None:
         """Cancel `order` once its Tastytrade id is known: from the events, or for an order they do not follow from its snapshot."""
         self._require_resolved(order, "cancel")
-        pulled = self._with_id(order.raw) if self.get_tracked_order(order.identifier) is None else None
-        tt_id = str(pulled["id"]) if pulled is not None else self._tt_id(order)
+        if self.get_tracked_order(order.identifier) is None and self._with_id(order.raw) is not None:
+            tt_id = str(order.raw["id"])
+        else:
+            tt_id = self._tt_id(order)
         self._write_once_arrived(tt_id, lambda: self._session.delete(self._path(f"/orders/{tt_id}")))
 
     def modify_order(
@@ -534,14 +545,17 @@ class TastytradeBroker(Broker):
         except BrokerError:
             logger.exception("Re-reading Tastytrade order %s after a failed replace failed", tt_id)
 
+    def _newest_orders(self, count: int = _SEARCH_LIMIT) -> list[dict[str, Any]]:
+        """The snapshots of the account's newest `count` orders, the newest first."""
+        return self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=count)
+
     def pull_order(self, identifier: str) -> Order | None:
         """Fetch one order by identifier: directly when its Tastytrade id is known, else from the recent order history."""
         self._resolve_unknown_writes()
         found = self._read_known_order(identifier)
         if found is None:
             external = orders.external_identifier_for(self.strategy_name, identifier)
-            items = self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=_SEARCH_LIMIT)
-            found = next((item for item in items if item.get("external-identifier") == external or str(item.get("id")) == identifier), None)
+            found = next((item for item in self._newest_orders() if item.get("external-identifier") == external or str(item.get("id")) == identifier), None)
         if found is None or not orders.is_parsable_order(found):
             return None
         order = orders.parse_order(found, self.strategy_name)
@@ -583,20 +597,23 @@ class TastytradeBroker(Broker):
         sent = {order.client_order_id: order for order in orders if order.client_order_id is not None}
         self._resolve_unknown_writes()
         if any(self._events.tt_id_of(order) is None for order in sent.values()):
-            for item in self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=_SEARCH_LIMIT):
+            for item in self._newest_orders():
                 order = sent.get(str(item.get("external-identifier")))
                 if order is not None and self._with_id(item) is not None:
                     self._adopt_lost(order, item)
         with self._resolve_lock, self._events.locked():
             for order in sent.values():
+                if self._events.tt_id_of(order) is not None or order.identifier in self._unknown:
+                    continue  # found, or already with the resolver
                 tracked = self.get_tracked_order(order.identifier)
-                # Not judged yet: a Ctrl-C ended its submit (tracked), or its process is dead (not tracked, but restored as
-                # submitted). One that is not tracked and not submitted never left.
-                if self._events.tt_id_of(order) is None and order.identifier not in self._unknown and (tracked is order or (tracked is None and order.status is OrderStatus.SUBMITTED)):
-                    order.status = OrderStatus.SUBMITTED
-                    if tracked is None:
-                        self.tracker.track_unprocessed(order)
-                    self._unknown[order.identifier] = _Unknown(order, "submit", self.clock.now())
+                interrupted = tracked is order  # a Ctrl-C ended its submit
+                restored = tracked is None and order.status is OrderStatus.SUBMITTED  # its process is dead
+                if not interrupted and not restored:
+                    continue  # it never left
+                order.status = OrderStatus.SUBMITTED
+                if restored:
+                    self.tracker.track_unprocessed(order)
+                self._unknown[order.identifier] = _Unknown(order, "submit", self.clock.now())
         found = [order for order in sent.values() if self._events.tt_id_of(order) is not None]
         for order in found:
             tracked = self.get_tracked_order(order.identifier)
@@ -619,9 +636,8 @@ class TastytradeBroker(Broker):
     def pull_orders(self, limit: int = 100) -> list[Order]:
         """The newest `limit` orders of the account (equity orders this framework models)."""
         self._resolve_unknown_writes()
-        items = self._session.get_all(self._path("/orders"), params={"sort": "Desc"}, max_items=limit)
         parsed: list[Order] = []
-        for item in items:
+        for item in self._newest_orders(limit):
             if not orders.is_parsable_order(item):
                 continue
             try:
