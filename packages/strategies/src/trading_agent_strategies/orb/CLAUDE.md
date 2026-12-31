@@ -26,12 +26,16 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 
 - **What an order did is asked at the broker (`pull_order`), never deduced from messages alone**: a lost one is not sent again. An answer can also be older than the last message, so the larger fill of the two counts, with its own price. Only the message of an order's end needs no request: it carries every share filled.
 - **A submit that failed may have been accepted, even when the broker's answer is a refusal** (the SDK sends again after a lost answer, and the second try is refused). The order is looked for by its client order id, not by comparing positions with the picks, so nobody else's shares are taken over.
-- **The exit sends a close as soon as the cancel reads as done**, without the 20 seconds of the rest of the day. It counts on Alpaca refusing a close while the stop still works: `scripts/tests/smoke_alpaca_short.py` must prove it before any paper run. If Alpaca accepts it, both can fill and reverse the position: the wait must come back.
+- **The exit sends a close as soon as the cancel reads as done**, without the 20 seconds of the rest of the day. It counts on Alpaca refusing a close while the stop still works: `scripts/tests/smoke_alpaca_short.py` must prove it before any paper run. If Alpaca accepts it, both can fill and reverse the position: the wait must come back. On Tastytrade a cancel under way does not read as done, so no close leaves before the exchange has confirmed it.
+- **A cancel under way is not asked for again**: Tastytrade refuses a second one, and an error on an ordinary day would hide the real ones. Alpaca shows it as cancelled, so there it still is.
 - **The exit's requests are counted** (a test holds the limit): Alpaca allows 200 a minute for the whole account, all strategies together.
+- **On Tastytrade its resolver decides whether a lost order exists** (`brokers/CLAUDE.md`); until then the order counts as working. A minute without a stop is accepted: a second order could reverse the position.
 - **Shares closed twice, and an order or position that no saved trade explains, are reported and never touched**: they cannot be told from the user's own.
 
 ## Paper and live
 
+- **On Tastytrade, live only**: `scripts/tests/live_check_tastytrade_short.py` must exit with 0 first. It trades real money, so its name must never start with `smoke_`: `run_smoke_tests.sh` runs every such file.
+- **An account that may no longer short does not stop a start while trades are open**: positions nobody watches are worse than a day without entries, so that run only protects and closes.
 - **A run that is stopped closes everything first**, because nobody would watch the stops, nor close at the end of the day. It is done in `on_strategy_end`, never in `on_abrupt_closing`, which the framework also calls after a bad minute. Only a second Ctrl-C leaves positions open.
 - **An order is in the state file before it leaves**, under its client order id: whatever moment the process dies at, the next one finds it at the broker. Without a file that can be written no entry is sent; stops and closes still are.
 - **A state file that cannot be read stops the start** (so no `JsonStateStore`, which would go on with an empty state): it may name open positions. The file does not know its account, and must never be moved or deleted while ORB runs.

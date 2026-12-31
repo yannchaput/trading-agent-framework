@@ -72,6 +72,42 @@ Exit codes:
 Ctrl-C once starts the cleanup. Do not press it during the cleanup: that stops it, and the script prints what is
 still open on F, to be closed by hand.
 
+## Live check of short selling on Tastytrade
+**This script trades REAL MONEY.** `orb` must not run live on Tastytrade before it has exited with 0.
+
+NOT part of the automated test suite, and `run_smoke_tests.sh` never runs it: its name must not start with `smoke_`.
+Run it by hand in a terminal, during US market hours, not in the last 10 minutes of the session, while `orb` is stopped:
+
+    uv run python scripts/tests/live_check_tastytrade_short.py
+
+It reads `env/.env.orb.live`, so it uses the account of `orb`. The account must have nothing on F (no position, no
+order). Do not trade F yourself while it runs. It shows the last 4 characters of the account, and sends nothing before
+you type `yes`.
+
+It never holds more than one share of F. It shorts one share, protects it with a stop, cancels the stop and buys the
+share back. Then it does the same with a share it buys. Each answer is PASS, FAIL or NOT SEEN:
+
+  1. Is a closing order rejected when there is no position? Nothing is placed for this one. Without a clear yes the
+     script stops here.
+  2. Is a short sale stop far below the price accepted, and can it be cancelled?
+  3. Is a second closing order refused while the stop works? Nothing is placed for this one either.
+  4. Is the share closed once Tastytrade has confirmed the cancel of the stop?
+  5. Does the position show on the right side with 1 share, and does each fill count once?
+
+It also prints how long the position took to show after the fill, and whether the first stop was refused because of it.
+`orb` has no stop during that time: show a delay of more than a few seconds to the developer.
+
+It does not test an entry stop that is triggered, nor an order that fills in several parts.
+
+Exit codes:
+
+  - 0: every answer is PASS and nothing is left on F.
+  - 3: at least one is NOT SEEN and none failed. Run it again.
+  - 1: an answer is FAIL, something may be left on F, you did not type `yes`, or the script could not run.
+
+Ctrl-C once starts the cleanup, which can take up to three minutes. Do not press it again: that stops the cleanup. When
+something may be left open, the script says what it is and how to close it in Tastytrade's own app. Do it at once.
+
 ## Smoke Alpaca Orders
 Manual paper-trading sanity check for the Alpaca broker order layer.
 

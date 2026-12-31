@@ -18,17 +18,19 @@
 
 ## Short selling (`shorting.py`)
 
-- **Off unless asked for, and on Alpaca only**: `BROKER_ALLOW_SHORT`, or `allow_short` in the Janus config. A strategy that does not short must keep the same results, errors and API calls: new code runs only when `allow_short` is on or an order has an `intent`.
+- **Off unless asked for, and never on IBKR**: `BROKER_ALLOW_SHORT`, or `allow_short` in the Janus config. A strategy that does not short must keep the same results, errors and API calls: new code runs only when `allow_short` is on or an order has an `intent`.
 - **Every broker reports a short as a positive quantity with `side=SHORT`.** Use `signed_quantity`, never the sign of `quantity`.
 - **An order opens or closes, and never crosses zero.** The position alone cannot tell: a stop that fills while it is being cancelled would turn the next closing sale into a new short. So an order of a strategy that shorts carries its `intent`; without one a buy opens and a sell closes. `refusal` is the one rule for `Strategy`, the backtest broker and Janus.
 - **An opening order costs its value on both sides; a closing one is never refused for money**, or a cover could be stuck. Free money is cash less twice the shorts, because their proceeds are in the cash.
+- **Tastytrade: every closing order is strict** (`strict-position-effect-validation`), because Tastytrade silently turns a close without a position into an opening order. With shorts on, an order without an intent is given the one the shared rules assume, so that its close is strict too. A replace cannot carry the flag.
 - **`is_shortable` reads the raw asset**: Alpaca dropped a field that the SDK's model requires.
 - **The margin multiplier stays 1 with shorts on.** Raising it counts for the whole account, Janus slices included: ask the user.
 
 ## Tastytrade write uncertainty
 
 - **Tastytrade does not deduplicate orders, so writes are never retried.** A submit/modify with an unknown outcome (timeout, transport failure, 5xx, 2xx without an order id) raises `BrokerUncertainError` and is never resent; the order stays `SUBMITTED` and is resolved by lookup on `external-identifier` (found: adopted; a clean miss counts only after 2 misses at least 30 s apart, `UNKNOWN_WRITE_GRACE`). Lookups run on reconnect and at pull/cancel/modify. A failed GET after retries is a plain `BrokerError`. The executor calls `Broker.settle_unknown_orders()` before every tick.
-- **KNOWN LIMITATION**: the shared `Rebalancer` and cross_momentum handle `BrokerUncertainError` (order counts as sent, never resent), and so does the entry buy of `earnings_drift`; its stop and exit sells, `vwap_pullback/desk.py` and `TradeDesk` (congress_trades, insider_trades) still read any exception as "not placed", so on Tastytrade live a timed-out stop would orphan it and a timed-out buy would be resubmitted. Each desk must catch it first before running there. `Strategy.cancel_orders` still stops at the first one.
+- **This resolver is the only judge of an unknown order**: `find_lost_orders` hands it the orders of a dead process and never rules one out itself. Two judges could disagree, and a second closing order would reverse the position.
+- **KNOWN LIMITATION**: the shared `Rebalancer` and cross_momentum handle `BrokerUncertainError` (order counts as sent, never resent), and so do orb and the entry buy of `earnings_drift`; its stop and exit sells, `vwap_pullback/desk.py` and `TradeDesk` (congress_trades, insider_trades) still read any exception as "not placed", so on Tastytrade live a timed-out stop would orphan it and a timed-out buy would be resubmitted. Each desk must catch it first before running there. `Strategy.cancel_orders` still stops at the first one.
 - **Tastytrade refuses to cancel/replace an order still arriving** (`Routed`, turns `Live` ~0.2 s later; 422 `cannot_update_order`). `_write_once_arrived` resends such a 422 every 0.25 s (8 attempts) only while a re-read shows the order still arriving; any other 422 is never resent.
 
 ## Broker rules
@@ -36,7 +38,7 @@
 - **Alpaca fractional orders**: MARKET, LIMIT, STOP, STOP_LIMIT, `DAY` only (never TRAIL); notional is MARKET only.
 - **Tastytrade has no trailing stops** (`TRAIL` rejected, so `earnings_drift` cannot trade there). Fractional quantity works on market orders of `is-fractional-quantity-eligible` stocks only; a fractional limit/stop is rejected (a floored stop would leave the remainder unprotected), other fractions are floored to whole shares with a warning. Missing flag = not eligible. The sandbox is no guide for fractional behaviour.
 - **Tastytrade sandbox**: resets daily, so `build_broker` refuses `BROKER=tastytrade` with `BROKER_API_IS_PAPER` not false (checked on the env the broker is built from, so a Janus run is judged by its Alpaca settings); it is for `scripts/tests/smoke_tastytrade_*.py` only. Its fills are not the documented synthetic ones.
-- **Tastytrade margin check** refuses a margin account live; it only warns in the sandbox.
+- **Tastytrade margin check**: live needs a cash account with shorts off, so that no strategy borrows by accident, and a margin account with shorts on, as a cash one cannot short. The sandbox only warns.
 - **IBKR margin check is a heuristic and runs live only**: buying power above ~1.05x cash is read as margin. Paper's simulator reports ~6.67x cash even on a genuine cash account, so the check there is guaranteed noise.
 - **IBKR blocks EU/EEA retail accounts from US-domiciled ETFs** (PRIIPs/KID): the order goes `Inactive` (error 201), and the real reason arrives only through `errorEvent`, which `_place_and_wait` captures.
 

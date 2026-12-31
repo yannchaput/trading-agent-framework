@@ -71,7 +71,7 @@ pattern, so a plain `git add` will not pick it up.
 | --- | --- | --- |
 | `BROKER`, `BROKER_API_IS_PAPER` | broker factory | optional (`alpaca`, `true`) |
 | `ALPACA_API_KEY`, `ALPACA_API_SECRET` | Alpaca trading | `BROKER=alpaca`, paper/live |
-| `BROKER_ALLOW_SHORT` | broker factory (ignored under Janus, whose config decides) | `true` to let the strategy sell short; Alpaca only; `false` by default |
+| `BROKER_ALLOW_SHORT` | broker factory (ignored under Janus, whose config decides) | `true` to let the strategy sell short; Alpaca or Tastytrade, not IBKR; `false` by default |
 | `IBKR_HOST`, `IBKR_PORT`, `IBKR_CLIENT_ID` | IBKR trading | `BROKER=ibkr` (all have defaults) |
 | `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_ACCOUNT_NUMBER` | Tastytrade trading | `BROKER=tastytrade`, live |
 | `ALPACA_DATA_API_KEY`, `ALPACA_DATA_API_SECRET`, `ALPACA_DATA_IS_PAPER` | market data and calendar | paper/live (every broker: Alpaca, IBKR, Tastytrade); `AlpacaBacktestData` backtests for historical market data |
@@ -100,7 +100,7 @@ Market data, the calendar and news come from the `ALPACA_DATA_*` and `ALPACA_NEW
 2. Live trading needs the live key pair and `BROKER_API_IS_PAPER=false` in the strategy's live env file.
 3. Several strategies can share one account through Janus (see below), each with its own budget.
 4. Short selling is off by default: each start switches it off on the account. `BROKER_ALLOW_SHORT=true` switches it on for a
-   strategy that sells short, such as [`orb`](#-orb--opening-range-breakout-on-stocks-in-play-long-and-short-no-llm). It needs a margin account with at least $2,000. No other broker supports it here.
+   strategy that sells short, such as [`orb`](#-orb--opening-range-breakout-on-stocks-in-play-long-and-short-no-llm). It needs a margin account with at least $2,000. [Tastytrade](#-tastytrade) supports it too, live only.
 
 ## 📈 Interactive Brokers (IBKR)
 
@@ -136,7 +136,9 @@ orders, account and positions; prices, bars, the market calendar and news still 
 backtest env file only picks the Tastytrade fee schedule).
 
 1. Create an OAuth application and a grant at my.tastytrade.com; the grant's refresh token never expires.
-2. Use a **cash** account: the broker refuses to trade live on a margin account.
+2. Use a **cash** account: the broker refuses to trade live on a margin account. A strategy that sells short is the
+   opposite: with `BROKER_ALLOW_SHORT=true` the account must be a **margin** account. Only
+   [`orb`](#orb-live-on-tastytrade) sells short here.
 3. There is no Tastytrade paper trading here: the sandbox clears trades and positions every 24 hours,
    so strategies refuse to run against it. Forward-test on Alpaca paper; the sandbox is for the manual
    checks in `scripts/tests/HOWTO.md`.
@@ -144,7 +146,7 @@ backtest env file only picks the Tastytrade fee schedule).
    of eligible stocks only: a fractional limit or stop is rejected, and a fraction on a non-eligible stock is
    rounded down to whole shares. A dollar amount on an eligible stock goes as a notional market order;
    otherwise it is rounded down to whole shares (with a warning).
-5. Known limitation: the strategy desks (`vwap_pullback`, `congress_trades`, ...) do not yet handle
+5. Known limitation: some strategy desks (`vwap_pullback`, `congress_trades`, ...; not `orb`) do not yet handle
    `BrokerUncertainError` (an order whose outcome is unknown after a timeout); read
    `src/trading_agent_framework/brokers/CLAUDE.md` before trading them live on Tastytrade.
 
@@ -686,9 +688,9 @@ Run: `uv run agent vwap_pullback_continuation backtesting` (default window: the 
 | **Model** | none: code only, no LLM, no news |
 | **Asset universe** | the 1,000 US stocks with the largest dollar volume on the last session before the month, above $5; no ETFs. Backtests include the companies delisted since |
 | **Agent frequency** | entries once a day, just after 09:35 ET; in paper/live the orders are checked every minute |
-| **Trading modes** | backtest, paper, live (Alpaca only) |
+| **Trading modes** | backtest, paper (Alpaca), live (Alpaca or [Tastytrade](#orb-live-on-tastytrade)) |
 | **Benchmark** | SPY |
-| **Env file** | `env/.env.orb.<mode>`: `ALPACA_DATA_*`; `BROKER=alpaca` and `SEC_EDGAR_USER_AGENT` in backtests; the broker keys, `BROKER_ALLOW_SHORT` and `ALPACA_DATA_FEED` in paper/live |
+| **Env file** | `env/.env.orb.<mode>`: `ALPACA_DATA_*`; `BROKER` (whose fees to charge) and `SEC_EDGAR_USER_AGENT` in backtests; the broker keys, `BROKER_ALLOW_SHORT` and `ALPACA_DATA_FEED` in paper/live |
 
 It follows [this QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1). Every value is in `OrbParameters` (`parameters.py`).
 
@@ -701,7 +703,7 @@ It follows [this QuantConnect article](https://www.quantconnect.com/research/184
 **Nothing is meant to stay overnight.** In a backtest, a position found the next morning ends the run with an error. In paper and live, these cases can still leave one:
 
 - the stock is halted until the close, or its closing order is refused until the close;
-- ORB, its computer or Alpaca is down at the exit;
+- ORB, its computer, the broker or Alpaca (prices) is down at the exit;
 - you press Ctrl-C twice.
 
 Such a position has no stop during the night, because the stop ends with the day. ORB closes it at the next open, if it is running then.
@@ -732,11 +734,11 @@ The smaller the account, the more this matters. With $10,000 a position is at mo
 
 ORB sells short when a stock falls in the first five minutes: it sells borrowed shares, then buys them back, hopefully at a lower price. Cash alone cannot do this, because buying only earns when the price rises. If the price rises instead, the loss of a short has no upper limit, so the broker wants a guarantee.
 
-Alpaca therefore [allows short selling only with $2,000 or more of equity](https://docs.alpaca.markets/us/docs/margin-and-short-selling) (cash plus the value of the positions).
+Alpaca therefore [allows short selling only with $2,000 or more of equity](https://docs.alpaca.markets/us/docs/margin-and-short-selling) (cash plus the value of the positions). The limit is the same at Tastytrade.
 
 - It is a minimum, not a fee: the money stays yours.
-- It is in dollars, and it applies to the whole Alpaca account, not to ORB's share of it under Janus.
-- It must stay there: when losses take the account below $2,000, new shorts are no longer allowed. ORB does not start when Alpaca has disabled short selling.
+- It is in dollars, and it applies to the whole account, not to ORB's share of it under Janus.
+- It must stay there: when losses take the account below $2,000, new shorts are no longer allowed. ORB does not start when the account may not sell short, unless it still has trades to close.
 - A backtest needs no account: its money is simulated.
 
 #### Backtest
@@ -750,6 +752,7 @@ uv run agent --start 2016-02-01 --end 2016-12-31 orb backtesting     # 2016-02-0
 - **Data**: always SIP (every exchange), whatever `ALPACA_DATA_FEED` says.
 - **The first run of a long window is slow.** It builds the history of all stocks if needed, then downloads the opening bars of 1,000 stocks for every day, at the 200 requests a minute Alpaca allows: count hours for many years. The paper and live strategies that use the same data keys share this limit, so run it while the market is closed. The bars stay in `cache/`, and the next runs read them from there.
 - **The result is optimistic.** The stop only works from the minute after the entry, but the entry and the stop are often within the same minute: a stop hit in that minute is seen late. Orders also fill completely at any size, and every stock can be shorted for free. An entry whose price is already passed when it is sent fills at the next price: Alpaca may refuse such an order, and ORB then skips the stock. Read the result with care.
+- **Fees**: `BROKER` in `env/.env.orb.backtesting` chooses whose fees are charged. Set `BROKER=tastytrade` for those of Tastytrade. Nothing else changes, and no Tastytrade account is needed.
 - Each run writes `trades.jsonl` (one line per closed trade, with its side) next to its report.
 
 #### Before you run it on paper
@@ -769,7 +772,7 @@ uv run agent --start 2016-02-01 --end 2016-12-31 orb backtesting     # 2016-02-0
 
 ```bash
 uv run agent orb paper              # alone on its account
-uv run agent --janus orb paper      # under Janus
+uv run agent --janus orb paper      # under Janus (Alpaca only)
 ```
 
 - **Start it before the open.** Started after 09:40, it enters nothing that day.
@@ -781,6 +784,41 @@ uv run agent --janus orb paper      # under Janus
   - Before you change to another account, let ORB finish its trades and stop it, then move the file away: it does not know which account it belongs to.
 - **The exit time** is `exit_minutes_before_close` in `OrbParameters` (5 by default, in a backtest too). These minutes are there to try again when a closing order is refused.
 - **After the close**, the log says whether the opening bars of the day's picks have changed since the entries. It only informs.
+
+#### ORB live on Tastytrade
+
+ORB can trade a real Tastytrade account. **This is real money.** Test on Alpaca paper first: there is no paper trading on Tastytrade here.
+
+1. **Open a margin account for ORB alone**, with at least $2,000 in it. ORB sizes its trades on the whole account. A cash account is refused. Janus works on Alpaca only, so do not use `--janus`.
+2. **Fill in `env/.env.orb.live`:**
+   - `BROKER=tastytrade`, `BROKER_API_IS_PAPER=false`, `BROKER_ALLOW_SHORT=true`;
+   - `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_ACCOUNT_NUMBER`;
+   - `ALPACA_DATA_API_KEY`, `ALPACA_DATA_API_SECRET`, `ALPACA_DATA_IS_PAPER`: the prices still come from Alpaca;
+   - `ALPACA_DATA_FEED=sip` is recommended (Alpaca's paid plan). With `iex`, most picks are not those of a backtest.
+3. **Build the list of stocks**, as for paper: `uv run batch-universe --all-stocks`.
+4. **Run the live check** during market hours, while ORB is stopped. It must exit with 0 before ORB runs live.
+
+   ```bash
+   uv run python scripts/tests/live_check_tastytrade_short.py
+   ```
+
+   It trades one share of F with real money, and asks before it starts. `scripts/tests/HOWTO.md` explains its answers.
+5. **Start ORB before the open:** `uv run agent orb live`.
+
+If you ran ORB live on another account before, move its state file away first (see above).
+
+**At each start** ORB asks Tastytrade whether the account may sell short: it must not be closed or restricted, must hold $2,000, and must pass a test order that is checked but never placed. If something is wrong, ORB says what and does not start. If trades of an earlier run are still open, it starts all the same: it opens nothing new, but it protects and closes those trades.
+
+**What you must know:**
+
+- **Do not stop or restart ORB between 15:55 and 16:00** (12:55 and 13:00 on a half day). It is closing the positions. A new process may not have the time to find out what the last one sent.
+- **After a crash or a failed start, look at your positions in Tastytrade.** Nobody watches them until ORB runs again, and their stops end with the day.
+- **A position can stay open overnight.** Sometimes an order gets no answer. ORB then needs a minute or more to be sure that it never arrived, and only then sends another one, because two could reverse the position. Several lost closing orders in a row can use up the five minutes. The log then has an error that names the stock. ORB closes it at the next open, if it is running.
+- **For the same reason a trade can be without a stop for about a minute.** This should be very rare.
+- **A share can be filled after its order reads as cancelled.** ORB does not protect or close a share that shows that late. If it sees it, the log has an error that asks you to check the position.
+- **A stop becomes a market order when the quote touches its price**, even if no trade took place there. It can fill at a worse price than the stop. A backtest looks at trades only.
+- **Cheap shorts need more money.** A new short takes 50% of its value or $10 a share, whichever is larger. 100 shares at $6 are worth $600 but take $1,000. Tastytrade can refuse such an order when the buying power is too low, and ORB skips the stock.
+- **Only stocks that are easy to borrow are shorted.** The lender can still ask for the shares back, and borrowing can cost a fee. The backtest knows neither.
 
 ### 📈 `earnings_drift` — Post-earnings announcement drift (PEAD)
 
