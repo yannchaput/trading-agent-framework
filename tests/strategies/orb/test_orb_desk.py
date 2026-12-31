@@ -27,9 +27,10 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketClock
 from trading_agent_framework.utils.errors import BacktestError, BrokerError, JanusRefusedError, OrderValidationError
-from trading_agent_strategies.orb.desk import Desk, OrbTrade
+from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
+from trading_agent_strategies.orb.trades import OrbTrade
 
 DAY = date(2026, 9, 1)
 CLOSE = et(2026, 9, 1, 16, 0)

@@ -23,21 +23,23 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from trading_agent_framework.brokers.shorting import signed_quantity
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ
-from trading_agent_framework.utils.errors import BacktestError, BrokerError, OrderValidationError
+from trading_agent_framework.utils.errors import BacktestError, BrokerError
 from trading_agent_strategies.common.run_log import RunLog
+from trading_agent_strategies.orb.lost_orders import SETTLE_TIME, SentOrder, UnansweredOrders
 from trading_agent_strategies.orb.parameters import OrbParameters
 from trading_agent_strategies.orb.signals import Pick
+from trading_agent_strategies.orb.trades import OrbTrade, closing_side, too_many_closed
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -45,8 +47,6 @@ if TYPE_CHECKING:
 # What one stock's failure may raise. `BrokerError` covers every refusal: `OrderValidationError`, `JanusRefusedError`.
 _ERRORS = (BrokerError, BacktestError)
 _ENDED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
-# How long the broker's reads are not trusted: Alpaca's `pending_cancel` reads as cancelled, a position can lag its fill.
-_SETTLE_TIME = timedelta(seconds=20)
 # The last pass of the exit starts this long before the close: an order sent after it would wait for the next open.
 _DEADLINE_MARGIN = timedelta(seconds=5)
 # A close refused again and again skips up to two passes of the exit, as the other strategies share the account's request
@@ -55,49 +55,6 @@ _PASSES_TO_SKIP = 2
 _EVERY_PASS = 10.0
 _LAST_ORDER = timedelta(seconds=2)  # before the close: sending an order takes two requests, and a late one would wait for the next open
 _EXIT_CANCEL_WAIT = 2.0  # seconds; one slow cancel must not hold back the other stocks' closes
-
-
-@dataclass(kw_only=True)
-class OrbTrade:
-    """One stock's trade of the day, updated in place.
-
-    `entry_price` is set once the entry's fills are booked. `stop_order_id` and `exit_order_id` are the closing order at
-    work, None once it has ended. An `exit_reason` means that the trade must be closed at market, no longer protected.
-    """
-
-    symbol: str
-    side: PositionSide
-    entry_level: Decimal
-    stop_price: Decimal
-    quantity: Decimal  # planned shares
-    entry_order_id: str
-    stop_order_id: str | None = None
-    exit_order_id: str | None = None
-    entered: Decimal = Decimal(0)  # shares the entry filled
-    entry_price: Decimal | None = None
-    exits: dict[str, tuple[Decimal, Decimal]] = field(default_factory=dict)  # shares and dollars closed by each stop or close sent
-    exit_reason: str | None = None
-    close_refusals: int = 0  # in this exit
-    skip_passes: int = 0  # of the exit, after a refused close
-    day: date
-
-    @property
-    def exited(self) -> Decimal:
-        """Shares already closed."""
-        return sum((shares for shares, _ in self.exits.values()), Decimal(0))
-
-    @property
-    def held(self) -> Decimal:
-        """Shares still to close."""
-        return self.entered - self.exited
-
-
-class _Sent(NamedTuple):
-    """An order without an answer yet; `pick` is the trade an entry was sent for, None for a stop or a close."""
-
-    order: Order
-    at: datetime
-    pick: Pick | None
 
 
 class Desk:
@@ -115,9 +72,8 @@ class Desk:
         self._strategy = strategy
         self._params = params
         self._trade_log = RunLog(trade_log, what="trade log")
-        self._unanswered: list[_Sent] = []
+        self._unanswered = UnansweredOrders(strategy)
         self._deadline: datetime | None = None  # the close of the session whose exit began last
-        self._not_found: list[_Sent] | None = None  # those the broker does not show; None until this pass has asked it
         self._positions: list[Position] | None = None  # read once for all the closes of one pass of the exit
         self._cancelled_at: dict[str, datetime] = {}  # orders cancelled, or read as such, whose end is not confirmed: since when
         self._fewer_since: dict[str, datetime] = {}  # when the broker first showed fewer shares than the desk counts
@@ -127,7 +83,7 @@ class Desk:
     def enter(self, picks: Sequence[Pick]) -> None:
         """Send a stop entry for each pick; one that is refused or cannot be borrowed is skipped, not replaced."""
         for pick in picks:
-            if pick.symbol in self.trades or any(sent.order.asset.symbol == pick.symbol for sent in self._unanswered):
+            if pick.symbol in self.trades or self._unanswered.has(pick.symbol):
                 self._strategy.log_warning(f"[orb] {pick.symbol}: an earlier trade is not finished, no entry")
                 continue
             with self._one_stock(pick.symbol):
@@ -136,7 +92,7 @@ class Desk:
                     continue
                 side = OrderSide.BUY if pick.side is PositionSide.LONG else OrderSide.SELL
                 order = self._strategy.create_order(pick.symbol, pick.quantity, side, stop_price=pick.entry, intent=OrderIntent.OPEN)
-                self._add_trade(pick, self._submit(order, pick), self._today())
+                self._add_trade(pick, self._unanswered.submit(order, pick), self._today())
 
     def _add_trade(self, pick: Pick, entry: Order, day: date) -> None:
         """Follow the trade of an accepted entry."""
@@ -153,50 +109,22 @@ class Desk:
 
     # --- orders without an answer ----------------------------------------------------------
 
-    def _submit(self, order: Order, pick: Pick | None = None) -> Order:
-        """Send an order, remembered until its fate is known: any error, even a refusal, or an interruption may hide that it was accepted."""
-        if self._strategy.is_backtesting:
-            return self._strategy.submit_order(order)
-        sent = _Sent(order, self._strategy.get_datetime(), pick)
-        self._unanswered.append(sent)
-        try:
-            accepted = self._strategy.submit_order(order)
-        except OrderValidationError:  # refused here, before it was sent
-            self._unanswered.remove(sent)
-            raise
-        self._unanswered.remove(sent)
-        return accepted
-
     def _start_pass(self) -> None:
         """Begin a check of every stock: the broker may be asked about the orders without an answer again."""
-        self._not_found = self._positions = None
+        self._unanswered.start_pass()
+        self._positions = None
         self._find_unanswered()
 
     def _find_unanswered(self) -> bool:
-        """Take over the orders that the broker has although their submit failed, and forget those it still ignores after 20 seconds.
-
-        One request at most in a pass, whatever the number of orders. A stock is not blocked once its order was not
-        found, so a lost stop or close can show after another was sent: it is cancelled and an error logged.
-
-        Returns:
-            False when the broker was asked and could not answer.
-        """
-        if not self._unanswered or self._not_found is not None:
-            return True
-        self._not_found = []  # also after a failure: no second request in this pass
+        """Take over the orders that the broker has although their submit failed; False when it was asked and could not answer."""
         with self._one_stock("orders without an answer"):
-            found = self._strategy.broker.find_lost_orders([sent.order for sent in self._unanswered])
-            now = self._strategy.get_datetime()
-            taken = [sent for sent in self._unanswered if any(sent.order is order for order in found)]
-            self._not_found = [sent for sent in self._unanswered if sent not in taken and now - sent.at < _SETTLE_TIME]
-            self._unanswered = list(self._not_found)
-            for sent in taken:
+            for sent in self._unanswered.find():
                 with self._one_stock(sent.order.asset.symbol):
                     self._take_over(sent)
             return True
         return False
 
-    def _take_over(self, sent: _Sent) -> None:
+    def _take_over(self, sent: SentOrder) -> None:
         """Follow an order that was accepted although its submit failed, or cancel it when another one took its place."""
         order, symbol = sent.order, sent.order.asset.symbol
         trade = self.trades.get(symbol)
@@ -214,10 +142,6 @@ class Desk:
                 self._cancelled_at[order.identifier] = self._strategy.get_datetime()
             if order.status not in _ENDED:
                 self._strategy.cancel_order(order)
-
-    def _may_be_working(self, symbol: str) -> bool:
-        """Whether the broker may have an order in this stock that this pass has not looked for, or not successfully."""
-        return any(sent.order.asset.symbol == symbol and sent not in (self._not_found or ()) for sent in self._unanswered)
 
     # --- order hooks ---------------------------------------------------------------------
 
@@ -292,11 +216,11 @@ class Desk:
         """Log what the exit leaves open."""
         for trade in self.trades.values():
             if trade.held < 0:
-                self._strategy.log_error(_too_many_closed(trade))
+                self._strategy.log_error(too_many_closed(trade))
                 continue
             entry_note = ", the cancel of its entry was never confirmed" if trade.entry_order_id in self._cancelled_at else ""
             self._strategy.log_error(f"[orb] {trade.symbol}: not finished before the market close, {trade.held} shares {trade.side}{entry_note}; to be closed at the next open")
-        for order, _, _ in self._unanswered:
+        for order, _, _ in self._unanswered.orders:
             self._strategy.log_error(f"[orb] {order.asset.symbol}: nobody knows whether the {order.order_type} {order.side} of {order.quantity} was accepted, check the account")
 
     def _close_all(self, deadline: datetime) -> None:
@@ -345,7 +269,7 @@ class Desk:
         self._settle(trade)
         # Judged on what was booked: an order's status can change under us, on the stream's thread.
         # What stays open: an order that read as cancelled can still fill between the read above and the order below.
-        if trade.entry_price is None or trade.held <= 0 or trade.stop_order_id or trade.exit_order_id or self._may_be_working(trade.symbol):
+        if trade.entry_price is None or trade.held <= 0 or trade.stop_order_id or trade.exit_order_id or self._unanswered.may_be_working(trade.symbol):
             return
         if trade.exit_reason is None:
             self._protect(trade, trade.held)
@@ -411,7 +335,7 @@ class Desk:
     def _finish(self, trade: OrbTrade) -> None:
         """Log a trade that is out of the market, and forget it. The P&L leaves the fees out."""
         if trade.held < 0:
-            self._strategy.log_error(_too_many_closed(trade))
+            self._strategy.log_error(too_many_closed(trade))
         trade.exit_reason = trade.exit_reason or "stop"  # a stop that filled after it had read as cancelled
         for identifier in trade.exits:
             self._cancelled_at.pop(identifier, None)
@@ -439,8 +363,8 @@ class Desk:
     def _protect(self, trade: OrbTrade, quantity: Decimal) -> None:
         """Send the protective stop; when it is refused (its price may be passed already), close at market instead."""
         try:
-            order = self._strategy.create_order(trade.symbol, quantity, _closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
-            self._add_exit(trade, self._submit(order))
+            order = self._strategy.create_order(trade.symbol, quantity, closing_side(trade), stop_price=trade.stop_price, intent=OrderIntent.CLOSE)
+            self._add_exit(trade, self._unanswered.submit(order))
             self._fewer_since.pop(trade.symbol, None)
         except _ERRORS as exc:
             if not self._find_unanswered() or trade.stop_order_id is not None:
@@ -469,8 +393,8 @@ class Desk:
             return
         self._fewer_since.pop(trade.symbol, None)
         try:
-            order = self._strategy.create_order(trade.symbol, shares, _closing_side(trade), intent=OrderIntent.CLOSE)
-            self._add_exit(trade, self._submit(order))
+            order = self._strategy.create_order(trade.symbol, shares, closing_side(trade), intent=OrderIntent.CLOSE)
+            self._add_exit(trade, self._unanswered.submit(order))
         except _ERRORS as exc:  # caught here so that `reconcile` still cancels an entry that may be the reason
             trade.skip_passes = min(trade.close_refusals, _PASSES_TO_SKIP)
             trade.close_refusals += 1
@@ -574,7 +498,7 @@ class Desk:
     def _just_cancelled(self, identifier: str) -> bool:
         """Whether the desk cancelled this order too recently to believe a broker that calls it cancelled."""
         cancelled_at = self._cancelled_at.get(identifier)
-        return cancelled_at is not None and self._strategy.get_datetime() - cancelled_at < _SETTLE_TIME
+        return cancelled_at is not None and self._strategy.get_datetime() - cancelled_at < SETTLE_TIME
 
     def _stop_is_to_cancel(self, trade: OrbTrade) -> bool:
         """Whether the stop works although the trade must be closed, or covers fewer shares than now show at the broker."""
@@ -589,7 +513,7 @@ class Desk:
     def _fewer_for_long(self, trade: OrbTrade) -> bool:
         """Whether the broker has shown fewer shares than the desk counts for too long to be a late read."""
         now = self._strategy.get_datetime()
-        return now - self._fewer_since.setdefault(trade.symbol, now) >= _SETTLE_TIME
+        return now - self._fewer_since.setdefault(trade.symbol, now) >= SETTLE_TIME
 
     def _shares_to_close(self, trade: OrbTrade) -> Decimal:
         """Shares an order may close. The broker's count and the desk's can each be late: the smaller never reverses."""
@@ -619,14 +543,3 @@ class Desk:
             yield
         except _ERRORS as exc:
             self._strategy.log_error(f"[orb] {symbol}: {exc}")
-
-
-def _too_many_closed(trade: OrbTrade) -> str:
-    """What to do about a trade closed twice. Not closed by the desk: at the broker its shares look like anybody's in this account."""
-    side = "short" if trade.side is PositionSide.LONG else "long"
-    return f"[orb] {trade.symbol}: {-trade.held} shares too many were closed. The account is now {side} {-trade.held} shares of {trade.symbol} and nothing closes them: close them by hand"
-
-
-def _closing_side(trade: OrbTrade) -> OrderSide:
-    """The side of the orders that close the trade."""
-    return OrderSide.SELL if trade.side is PositionSide.LONG else OrderSide.BUY
