@@ -131,6 +131,30 @@ sudo ufw status numbered
 [ ] Set guardrails if they are missing
 [x] Optimize and fix bugs of the strategy
 
+### ORB
+
+Steps and limits are in the `orb` section of `README.md`.
+
+* Backtest
+[ ] Replace the `env/.env.orb.backtesting` link of the worktree with a copy (it is shared with `vwap_pullback_continuation`), then set `BROKER=tastytrade` for its fees
+[ ] Run the backtest over a long window
+[ ] Check the trades whose stop is within the minute of the entry: the backtest is optimistic there
+[ ] Decide from the result whether to go to paper, and whether to pay for Alpaca's `sip` feed
+* Paper (Alpaca)
+[ ] Build the list of stocks: `uv run batch-universe --all-stocks`, then about once a month
+[ ] Run `scripts/tests/smoke_alpaca_short.py` during market hours: it must exit with 0 before the paper run
+[ ] Run on paper and compare with a backtest of the same days
+* Live (Tastytrade margin account)
+[ ] Create a new Tastytrade grant and fill in `env/.env.orb.live`
+[ ] Run the live check during market hours, with ORB stopped: `scripts/tests/live_check_tastytrade_short.py` (REAL MONEY, one share of F). It must exit with 0 before ORB runs live
+[ ] If the live check says `LATE`: change ORB before going live, a trade could be without a stop for up to a minute
+[ ] First live day: start well before the open, watch the first entries, their stops and the 15:55 exit in the Tastytrade app
+* Code
+[ ] Push `feat/orb-long-short`, open the PR and merge it (after the backtest and the live check)
+[ ] Before ORB runs live on Alpaca: after a refused stop, check that a stop accepted without an answer has not already filled before closing at market (it could reverse the position)
+[ ] Dashboard: once an account has sold short, shares received by transfer or split and then sold show as a short
+[ ] Janus: an order sent just before a crash is not booked for the strategies that do not sell short
+
 ### LLM benchmark
 
 [x] Upgrade Deepseek configuration once 128Gb of RAM installed
