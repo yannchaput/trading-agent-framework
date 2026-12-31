@@ -8,34 +8,43 @@ env/.env.alpaca.integration-tests:
 
 It switches shorting on with a margin multiplier of 1, shorts 10 shares of F at
 market, rests a protective buy stop 5% above the fill, cancels it and covers
-without waiting for the end of the cancel, as ORB's exit does.
+without waiting for the end of the cancel, as ORB's exit does. Then the same
+with a long: buy, sell stop 5% below, cancel, sell.
 
-Two answers decide whether ORB may run on paper; each is PASS, FAIL or NOT SEEN:
+Three answers decide whether ORB may run on paper; each is PASS, FAIL or NOT SEEN:
 
-1. Does Alpaca refuse the cover while the stop is still being cancelled? If it
-   accepts it, both can fill and the short becomes a long: ORB must wait again.
-   NOT SEEN means that every cancel had ended before the cover arrived.
-2. Do the stream's messages give `filled_qty` as the total filled so far? Only
+1. and 2. Does Alpaca refuse the cover of the short, and the sale of the long,
+   while the stop is still being cancelled? If it accepts one, both orders can
+   fill and the position is reversed: ORB must wait again. NOT SEEN means that
+   every cancel had ended before the close arrived.
+3. Do the stream's messages give `filled_qty` as the total filled so far? Only
    an order that fills in several parts can tell.
+
+Exit code: 0 when all three are PASS, 3 when one is NOT SEEN and none failed
+(run it again), 1 on any failure.
 
 It also prints whether multiplier 1 is enough, how the short position is
 reported (`qty`, `side`) and the `side` of the fill activity. On any other
 refusal it prints Alpaca's message and stops: it never tries another multiplier.
 Every exit, Ctrl-C included, cancels the open F orders, closes F, confirms both
-at Alpaca and switches shorting off again.
+at Alpaca and switches shorting off again; a second Ctrl-C stops that and prints
+what is still open.
 
-Refuses to run against a live account, with the market closed, or with F already
-held or on order.
+Refuses to run against a live account, with the market closed or in its last 10
+minutes, or with F already held or on order.
 """
 
 from __future__ import annotations
 
 import logging
+import signal
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import FrameType
 from typing import Any, NamedTuple, cast
 
 from dotenv import load_dotenv
@@ -56,8 +65,10 @@ ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"
 STRATEGY_NAME = "smoke-test"
 SYMBOL = "F"
 QUANTITY = Decimal(10)
-ATTEMPTS = 3  # covers sent during a cancel before the answer is NOT SEEN
-STOP_ABOVE_FILL = Decimal("1.05")
+ATTEMPTS = 3  # closes sent during a cancel, on each side, before the answer is NOT SEEN
+STOP_DISTANCE = Decimal("0.05")  # of the fill price
+LAST_START = timedelta(minutes=10)  # before the close: a run takes a few minutes, and a close sent too late waits for the next open
+NOT_SEEN_EXIT_CODE = 3
 WAIT_TIMEOUT_SECONDS = 30.0
 POLL_INTERVAL_SECONDS = 1.0
 # Alpaca's own statuses of an order that can no longer fill; `pending_cancel` still reserves its share.
@@ -159,20 +170,37 @@ def _clean_up(broker: AlpacaBroker) -> bool:
     return clean
 
 
+def _print_what_is_open(broker: AlpacaBroker) -> None:
+    """Say that F is still open, then what Alpaca shows of it."""
+    print(f"\n{SYMBOL} is still open on the paper account: in the Alpaca paper dashboard, cancel every {SYMBOL} order, then close the {SYMBOL} position.")
+    try:
+        for position in broker.pull_positions():
+            if position.asset.symbol == SYMBOL:
+                print(f"  position: {position.quantity} shares {position.side}")
+        for order in _open_orders(broker):
+            print(f"  order: {order.side} {order.order_type} of {order.quantity}")
+    except TradingFrameworkError as exc:
+        print(f"  what is left cannot be read: {exc}")
+
+
 def _switch_shorting_off(broker: AlpacaBroker) -> bool:
+    off = False
     try:
         broker.configure_account()
+        off = True
     except TradingFrameworkError as exc:
-        print(f"\nShorting is still ON for the paper account ({exc}): switch it off in the Alpaca paper dashboard.")
-        return False
-    return True
+        print(f"\n{exc}")
+    finally:  # after a Ctrl-C too
+        if not off:
+            print("\nShorting is still ON for the paper account: switch it off in the Alpaca paper dashboard.")
+    return off
 
 
-def _trade(broker: AlpacaBroker, client: orders.AlpacaTradingClient) -> bool:
-    """Check that F is free, then short, protect, cancel and cover it.
+def _trade(broker: AlpacaBroker, client: orders.AlpacaTradingClient) -> list[str]:
+    """Check that F is free, then open, protect, cancel and close it, short first, then long.
 
     Returns:
-        True when the cleanup left nothing on F and Alpaca took no cover during a cancel.
+        The answers about the short's cover and the long's sale, and one more FAIL when the cleanup left something on F.
     """
     if _is_held(broker) or _open_orders(broker):
         raise SmokeTestFailure(f"The account already holds or has an order on {SYMBOL}; close it first, this script closes {SYMBOL} when it ends.")
@@ -181,66 +209,81 @@ def _trade(broker: AlpacaBroker, client: orders.AlpacaTradingClient) -> bool:
     if not broker.is_shortable(SYMBOL):
         raise SmokeTestFailure(f"{SYMBOL} is not easy to borrow today.")
 
+    clean = False
     try:
-        verdict = "NOT SEEN"
-        for attempt in range(1, ATTEMPTS + 1):
-            print(f"\nAttempt {attempt} of {ATTEMPTS}")
-            short, stop = _open_protected_short(broker)
-            verdict = _cover_during_the_cancel(broker, stop)
-            if attempt == 1:
-                print(f"Side of the short sale's fill activity: {_fill_side(client, short)!r}")
-            if verdict != "NOT SEEN":
-                break
-        _print_verdict("a cover sent while the stop is being cancelled is refused", verdict)
+        verdicts = [
+            _try_to_see(broker, client, OrderSide.SELL, "the cover of a short sent while its stop is being cancelled is refused"),
+            _try_to_see(broker, client, OrderSide.BUY, "the sale of a long sent while its stop is being cancelled is refused"),
+        ]
     finally:
-        clean = _clean_up(broker)
-        if not clean:
-            print(f"\n{SYMBOL} is still open on the paper account: in the Alpaca paper dashboard, cancel every {SYMBOL} order, then close the {SYMBOL} position.")
-    return clean and verdict != "FAIL"
+        try:
+            clean = _clean_up(broker)
+        finally:  # after a second Ctrl-C too
+            if not clean:
+                _print_what_is_open(broker)
+    return verdicts if clean else [*verdicts, "FAIL"]
 
 
-def _open_protected_short(broker: AlpacaBroker) -> tuple[Order, Order]:
-    """Short F at market and rest a buy stop above it, both confirmed by Alpaca; returns the two orders."""
-    short = broker.submit_order(_market_order(OrderSide.SELL, OrderIntent.OPEN))
-    filled = _wait_for_status(broker, short, "filled")
-    print(f"Short of {QUANTITY} {SYMBOL} filled at {filled.avg_fill_price}: multiplier 1 is enough.")
+def _try_to_see(broker: AlpacaBroker, client: orders.AlpacaTradingClient, entry_side: OrderSide, what: str) -> str:
+    """Open and close a position until a close arrives during the cancel of its stop; prints and returns the answer."""
+    verdict = "NOT SEEN"
+    for attempt in range(1, ATTEMPTS + 1):
+        print(f"\nAttempt {attempt} of {ATTEMPTS}, opening with a {entry_side}")
+        entry, stop = _open_protected(broker, entry_side)
+        verdict = _close_during_the_cancel(broker, stop)
+        if attempt == 1:
+            print(f"Side of the entry's fill activity: {_fill_side(client, entry)!r}")
+        if verdict != "NOT SEEN":
+            break
+    _print_verdict(what, verdict)
+    return verdict
+
+
+def _open_protected(broker: AlpacaBroker, side: OrderSide) -> tuple[Order, Order]:
+    """Buy or short F at market and rest a stop on the other side, both confirmed by Alpaca; returns the two orders."""
+    short = side is OrderSide.SELL
+    entry = broker.submit_order(_market_order(side, OrderIntent.OPEN))
+    filled = _wait_for_status(broker, entry, "filled")
+    print(f"Market {side} of {QUANTITY} {SYMBOL} filled at {filled.avg_fill_price}{': multiplier 1 is enough' if short else ''}.")
     position = _wait_until(lambda: next((p for p in broker.pull_positions() if p.asset.symbol == SYMBOL), None), "the position")
     print(f"Raw position: qty={getattr(position.raw, 'qty', None)!r} side={getattr(position.raw, 'side', None)!r}")
 
     assert filled.avg_fill_price is not None, "a filled order has a price"
-    stop_price = (filled.avg_fill_price * STOP_ABOVE_FILL).quantize(Decimal("0.01"))
-    stop = broker.submit_order(Order(STRATEGY_NAME, Asset(SYMBOL), OrderSide.BUY, order_type=OrderType.STOP, quantity=QUANTITY, stop_price=stop_price, intent=OrderIntent.CLOSE))
+    stop_price = (filled.avg_fill_price * (1 + STOP_DISTANCE if short else 1 - STOP_DISTANCE)).quantize(Decimal("0.01"))
+    closing = OrderSide.BUY if short else OrderSide.SELL
+    stop = broker.submit_order(Order(STRATEGY_NAME, Asset(SYMBOL), closing, order_type=OrderType.STOP, quantity=QUANTITY, stop_price=stop_price, intent=OrderIntent.CLOSE))
     _wait_for_status(broker, stop, "new")
-    print(f"Protective buy stop works at {stop_price}.")
-    return short, stop
+    print(f"Protective {closing} stop works at {stop_price}.")
+    return entry, stop
 
 
-def _cover_during_the_cancel(broker: AlpacaBroker, stop: Order) -> str:
-    """Cancel the stop and cover at once; the short is covered when this returns.
+def _close_during_the_cancel(broker: AlpacaBroker, stop: Order) -> str:
+    """Cancel the stop and close at market at once; the position is closed when this returns.
 
     Returns:
-        PASS when Alpaca refused the cover until the cancel had ended, FAIL when it took it before, by its own times, and
+        PASS when Alpaca refused the close until the cancel had ended, FAIL when it took it before, by its own times, and
         NOT SEEN when the cancel had ended first.
     """
     broker.cancel_order(stop)
     refusal: BrokerError | None = None
-    cover = _market_order(OrderSide.BUY, OrderIntent.CLOSE)
+    close = _market_order(stop.side, OrderIntent.CLOSE)
     try:
-        broker.submit_order(cover)
+        broker.submit_order(close)
     except BrokerError as exc:
         if getattr(exc.__cause__, "status_code", None) not in (403, 422):
             raise  # not a refusal: nobody knows what became of the order, the cleanup decides
         refusal = exc
     ended = _wait_for_status(broker, stop, "canceled")
     if refusal is not None:
-        print(f"Cover refused while the stop was being cancelled: {refusal}")
+        print(f"Close refused while the stop was being cancelled: {refusal}")
         # Accepted now, so the stop was the reason.
-        cover = broker.submit_order(_market_order(OrderSide.BUY, OrderIntent.CLOSE))
-    covered = _wait_for_status(broker, cover, "filled")
+        close = broker.submit_order(_market_order(stop.side, OrderIntent.CLOSE))
+    closed = _wait_for_status(broker, close, "filled")
+    _wait_until(lambda: None if _is_held(broker) else True, "the position to be gone")
     if refusal is not None:
         return "PASS"
-    sent_at, ended_at = getattr(covered.raw, "submitted_at", None), getattr(ended.raw, "canceled_at", None)
-    print(f"Cover accepted. Alpaca received it at {sent_at}, the stop's cancel ended at {ended_at}.")
+    sent_at, ended_at = getattr(closed.raw, "submitted_at", None), getattr(ended.raw, "canceled_at", None)
+    print(f"Close accepted. Alpaca received it at {sent_at}, the stop's cancel ended at {ended_at}.")
     if sent_at is None or ended_at is None:
         return "NOT SEEN"
     return "FAIL" if sent_at < ended_at else "NOT SEEN"
@@ -290,12 +333,26 @@ def _print_verdict(what: str, verdict: str) -> None:
     print(f"\n{verdict}: {what}.")
 
 
+def _interrupt(signum: int, frame: FrameType | None) -> None:
+    """A SIGTERM ends the script as Ctrl-C does, with its cleanup."""
+    raise KeyboardInterrupt
+
+
 def main() -> int:
-    """Short, protect, cancel and cover F on the paper account.
+    """Run the check on the paper account.
 
     Returns:
-        The process exit code: 0 on success, 1 on failure.
+        The process exit code: 0 when every answer is PASS, 3 when one is NOT SEEN, 1 on failure.
     """
+    previous = signal.signal(signal.SIGTERM, _interrupt)
+    try:
+        return _run()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _run() -> int:
+    """`main` once a SIGTERM is caught."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s")
 
     creds = _load_credentials()
@@ -304,6 +361,8 @@ def main() -> int:
     session = clock.next_session()
     if session is None or clock.now() < session.open:
         raise SmokeTestFailure("The market is closed. Run this script during market hours.")
+    if session.close - clock.now() < LAST_START:
+        raise SmokeTestFailure("The market closes soon: this script does not start in the last 10 minutes of a session.")
 
     print("Paper account, market open. Switching shorting on with margin multiplier 1 ...")
     broker = AlpacaBroker.from_credentials(STRATEGY_NAME, trading=creds, data=AlpacaCredentials.for_data(), allow_short=True)
@@ -314,19 +373,22 @@ def main() -> int:
         try:
             messages = _watch_fills(broker)
         except BrokerError as exc:
-            print(f"The order stream did not start ({exc}): the second question gets no answer.")
-        passed = _trade(broker, client)
+            print(f"The order stream did not start ({exc}): the third question gets no answer.")
+        verdicts = _trade(broker, client)
     finally:
         restored = _switch_shorting_off(broker)
         broker.stop_stream()
     for message in messages:
         print(f"Fill message: {message.quantity} shares, filled_qty={message.filled_qty}, order {message.order_id}")
-    total = _total_verdict(messages)
-    _print_verdict("a stream message's `filled_qty` is the total filled so far", total)
-    if not (passed and restored and total != "FAIL"):
+    verdicts.append(_total_verdict(messages))
+    _print_verdict("a stream message's `filled_qty` is the total filled so far", verdicts[-1])
+    if not restored or "FAIL" in verdicts:
         print("\nORB must not run on paper: show this output to the developer.")
         return 1
-    print("\nNothing is left on the account. A NOT SEEN is not a proof: run the script again, a few times if needed.")
+    print("\nNothing is left on the account.")
+    if "NOT SEEN" in verdicts:
+        print("A NOT SEEN is not a proof: run the script again, a few times if needed.")
+        return NOT_SEEN_EXIT_CODE
     return 0
 
 
