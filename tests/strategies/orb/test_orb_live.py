@@ -863,6 +863,24 @@ def test_open_trades_are_managed_and_closed_without_shorting_but_nothing_is_ente
     day.strategy.executor.run()
     assert day.markets() == [("15 15:55", "AAA")] and day.broker.positions == []
     assert day.entries() == []  # not on the next day either
+    assert len([message for message in _logged(caplog) if "the account cannot be read" in message]) == 2  # once a day
+
+
+@pytest.mark.parametrize(("started", "entered"), [((DAY, "11:00"), ["AAA", "BBB"]), ((NEXT_DAY, "08:00"), [])], ids=["the day before", "the same day"])
+def test_entries_start_again_the_day_after_a_start_without_shorting(
+    day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, started: tuple[date, str], entered: list[str]
+) -> None:
+    """The obstacle is gone at 09:00 of the next day."""
+    _trade_open_at(day, "10:30")
+    day.sent.clear()
+    day.last_day = NEXT_DAY
+    day.breakouts(NEXT_DAY)
+    day.start(_at(*started))
+    _cannot_short(day, monkeypatch, "failed check")
+    day.clock.at(_at(NEXT_DAY, "09:00"), lambda: monkeypatch.setattr(day.broker, "shorting_problem", lambda: None))
+    caplog.clear()
+    day.strategy.executor.run()
+    assert day.entries() == entered
     assert len([message for message in _logged(caplog) if "the account cannot be read" in message]) == 1
 
 

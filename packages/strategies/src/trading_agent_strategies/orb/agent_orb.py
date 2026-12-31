@@ -84,7 +84,7 @@ class OrbStrategy(OrderLoggingStrategy):
         self._used_bars: dict[date, dict[Asset, pd.DataFrame]] = {}  # the opening bars of the last picks, by day, until they are read again after the close
         self._written: dict[str, Any] | None = None  # what the state file holds
         self._can_save = True
-        self._no_entries = False  # shorting is not possible: this run only finishes the saved trades
+        self._no_shorts_on: date | None = None  # the last day shorting was not possible: no entries that day, asked again on the next
         # Set by `run_backtesting`.
         self._stocks: AllStocks | None = None
         self._data: OrbData | None = None
@@ -122,8 +122,24 @@ class OrbStrategy(OrderLoggingStrategy):
         except (FatalStrategyError, BrokerError) as exc:
             if not (self._state.trades or self._state.sent):
                 raise
-            self._no_entries = True
-            self.log_error(f"ORB cannot sell short, so it only follows and closes the trades still open, and enters nothing in this run: {exc}")
+            self._no_shorts_on = market_day(self.clock.now())
+            self.log_error(f"ORB cannot sell short, so it only follows and closes the trades still open, and enters nothing today: {exc}")
+
+    def _may_enter(self, today: date) -> bool:
+        """Whether shorting is possible, asked once a day as long as the last answer was no."""
+        if self._no_shorts_on is None:
+            return True
+        if self._no_shorts_on == today:
+            return False
+        self._no_shorts_on = today  # first, so that a check that fails is not made again today
+        try:
+            self._refuse_without_shorts()
+        except (FatalStrategyError, BrokerError) as exc:
+            self.log_error(f"ORB still cannot sell short, so it enters nothing today: {exc}")
+            return False
+        self._no_shorts_on = None
+        self.log_info("ORB can sell short again: it enters as usual")
+        return True
 
     def _start_paper_or_live(self) -> None:
         """The checks and the data client of paper and live, once the state is loaded."""
@@ -267,10 +283,8 @@ class OrbStrategy(OrderLoggingStrategy):
         if session is None:
             return
         self.desk.reconcile(self._exit_time(session))
-        if self._no_entries:
-            return
         today = market_day(self.clock.now())
-        if self._state.day == today:
+        if self._state.day == today or not self._may_enter(today):
             return
         deadline = datetime.combine(today, self.settings.entry_deadline, MARKET_TZ)
         picks = self._live_picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute

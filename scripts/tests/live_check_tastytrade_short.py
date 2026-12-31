@@ -334,13 +334,14 @@ def _take_a_step(broker: TastytradeBroker, sent: list[Order]) -> bool:
         shown_orders.append(shown)
         if shown is not None and order.is_active():
             broker.refresh_order(order, shown)
-        if not order.is_active():
+        shown_at_work = shown is not None and shown.is_active()  # it can show after the broker has ruled `order` out
+        if not order.is_active() and not shown_at_work:
             continue
         working = True
         is_close = order.order_type is OrderType.MARKET and order.intent is OrderIntent.CLOSE
         if shown is not None and not is_close and shown.raw["status"] not in ("Filled", "Cancel Requested"):
             print(f"Cleanup: cancelling the {order.order_type} {order.side} order.")
-            broker.cancel_order(order)
+            broker.cancel_order(shown)  # not `order`: one that was ruled out has no Tastytrade id
     if working:
         return False
     # Counted now that every order has ended: a fill told during the reads above is in it.
@@ -387,7 +388,9 @@ def _print_what_is_open(broker: TastytradeBroker, sent: list[Order]) -> None:
     print("  2. In the list of positions, look at F. Short 1: buy 1 share to close. Long 1: sell 1 share to close.")
     print("  3. Look again after a minute: no order at work and no position on F. A position can show late.")
     left = sum((_shares(order) for order in sent), Decimal(0))
-    if left:
+    if any(order.is_active() and not _never_left(broker, order) for order in sent):  # it may still fill: a trade by hand could reverse the position
+        print("This script sent an order and its result is not known. Look at the position first: follow steps 1 to 3.")
+    elif left:
         print(f"By the fills it knows, this script is {'long 1 share: SELL' if left > 0 else 'short 1 share: BUY'} 1 share of F to close it, once the position shows.")
     else:
         print("By the fills it knows, this script holds no share. It could not confirm it.")
@@ -395,7 +398,7 @@ def _print_what_is_open(broker: TastytradeBroker, sent: list[Order]) -> None:
         position = _position(broker)
         print(f"Tastytrade shows: position in F: {f'{position.quantity} {position.side}' if position else 'none shown'}")
         for order in sent:
-            if order.is_active() and (shown := broker.pull_order(order.identifier)) is not None and shown.is_active():
+            if (shown := broker.pull_order(order.identifier)) is not None and shown.is_active():  # also one that the broker had ruled out
                 print(f"Tastytrade shows: order {shown.raw['status']}: {shown.raw['order-type']}, {shown.raw['legs'][0]['action']}, 1 share of F")
     except Exception as exc:  # the exit code must still be given
         print(f"What Tastytrade shows cannot be read: {exc}")

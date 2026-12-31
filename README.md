@@ -802,12 +802,13 @@ ORB can trade a real Tastytrade account. **This is real money.** Test on Alpaca 
    uv run python scripts/tests/live_check_tastytrade_short.py
    ```
 
-   It trades one share of F with real money, and asks before it starts. `scripts/tests/HOWTO.md` explains its answers.
+   It trades one share of F with real money, and asks before it starts. `scripts/tests/HOWTO.md` explains its answers. Two of its checks (1 and 3) are dry runs, which place nothing: Tastytrade could answer differently to a real order.
 5. **Start ORB before the open:** `uv run agent orb live`.
+6. **On the first live day, start it well before the open and stay with it.** Watch the first entries, their stops and the exit at 15:55 in Tastytrade's own app. The live check does not cover an entry stop that is triggered, an order that fills in several parts, or many positions at once.
 
 If you ran ORB live on another account before, move its state file away first (see above).
 
-**At each start** ORB asks Tastytrade whether the account may sell short: it must not be closed or restricted, must hold $2,000, and must pass a test order that is checked but never placed. If something is wrong, ORB says what and does not start. If trades of an earlier run are still open, it starts all the same: it opens nothing new, but it protects and closes those trades.
+**At each start** ORB asks Tastytrade whether the account may sell short: it must not be closed or restricted, must hold $2,000, and must pass a test order that is checked but never placed. If something is wrong, ORB says what and does not start. If trades of an earlier run are still open, it starts all the same: it opens nothing new that day, but it protects and closes those trades. It asks again before the entries of each new day. If the problem is gone, it trades as usual. If not, the log has an error and it opens nothing that day.
 
 **What you must know:**
 

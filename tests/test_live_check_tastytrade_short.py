@@ -318,7 +318,7 @@ def test_an_interrupt_while_tastytrade_shows_things_late(run: SimpleNamespace, c
             out = capsys.readouterr().out
             assert run.account.reversed == [], (when, number)
             stopped = "\nFAIL:" in out and "Interrupted" in out  # the run had failed by itself: the interrupt stopped its cleanup
-            assert run.account.is_flat() or (stopped and "1 share of F to close it" in out), (when, number)
+            assert run.account.is_flat() or (stopped and ("1 share of F to close it" in out or "result is not known" in out)), (when, number)
             assert len(run.account.sent) <= len(ROUND_TRIPS) + 4, (when, number)
             assert ("Nothing is left" in out) is not ("STILL OPEN" in out) or not run.account.sent, (when, number)
 
@@ -388,12 +388,44 @@ def test_an_order_without_an_answer_is_not_sent_again_and_leaves_nothing(run: Si
         assert len([kind for kind in run.account.order_kinds() if kind == ROUND_TRIPS[which]]) == 1
 
 
+@pytest.fixture
+def ruled_out(run: SimpleNamespace) -> SimpleNamespace:
+    """The first order gets no answer, and shows in the list only after the broker has ruled it out."""
+    left = ["accepted"]
+    run.account.fate = lambda body: left.pop() if left else None
+    run.account.listing, run.account.message_delay = 76.0, lambda order: None
+    return run
+
+
+def test_an_order_that_shows_after_it_was_ruled_out_is_cancelled(ruled_out: SimpleNamespace, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ruled_out.main() == 1
+    assert "two spaced lookups" in caplog.text
+    assert "Nothing is left" in capsys.readouterr().out
+    assert [order["status"] for order in ruled_out.account.orders.values()] == ["Cancelled"]
+
+
+def test_an_order_that_shows_after_it_was_ruled_out_is_told(ruled_out: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    """Its cancel is refused every time."""
+    delete = ruled_out.account._delete
+
+    def refused(number: int, *, lost: bool) -> Body:
+        if ruled_out.account.orders[number]["status"] == "Live":
+            raise TastytradeHTTPError(422, "422 cannot_update_order")
+        return delete(number, lost=lost)
+
+    ruled_out.account._delete = refused
+    assert ruled_out.main() == 1
+    out = capsys.readouterr().out
+    assert "STILL OPEN" in out and "Tastytrade shows: order Live: Stop, Sell to Open" in out
+
+
 def test_a_cover_that_never_fills_is_told_with_the_way_to_close_it(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
     fill = run.account.fill
     run.account.fill = lambda order, *args, **kwargs: None if order["legs"][0]["action"] == "Buy to Close" else fill(order, *args, **kwargs)
     assert run.main() == 1
     out = capsys.readouterr().out
-    assert "STILL OPEN" in out and "BUY 1 share of F" in out and "Buy to Close" in out
+    assert "STILL OPEN" in out and "Market, Buy to Close" in out
+    assert "result is not known" in out and "BUY 1 share of F" not in out  # the cover may still fill: a second one would reverse
     assert run.account.order_kinds().count(("Market", "Buy to Close")) == 1  # never a second one beside it
 
 
@@ -409,7 +441,8 @@ def test_a_second_interrupt_says_what_is_open(run: SimpleNamespace, monkeypatch:
     run.account._answer = interrupted
     assert run.main() == 1
     out = capsys.readouterr().out
-    assert "STILL OPEN" in out and "BUY 1 share of F" in out and "Stop, Buy to Close" in out
+    assert "STILL OPEN" in out and "Stop, Buy to Close" in out
+    assert "result is not known" in out and "BUY 1 share of F" not in out  # the stop may still fill
 
 
 def test_what_is_open_cannot_be_read(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:

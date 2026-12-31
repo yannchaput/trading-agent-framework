@@ -94,13 +94,15 @@ share back. Then it does the same with a share it buys. Each answer is PASS, FAI
   4. Is the share closed once Tastytrade has confirmed the cancel of the stop?
   5. Does the position show on the right side with 1 share, and does each fill count once?
 
+Checks 1 and 3 are dry runs: Tastytrade could answer differently to a real order.
+
 **LATE** means that the position was missing when the script looked right after the fill, or that Tastytrade refused the
 first stop because it did not see the position yet. `orb` looks at the positions before it sends a stop. When the share
 is missing, it tries once more at once, and then only at its next check, up to a minute later. The trade has no stop until
 then, and this could happen on every trade. The script prints how long the position took. Tell the developer before
 running `orb` live.
 
-It does not test an entry stop that is triggered, nor an order that fills in several parts.
+It does not test an entry stop that is triggered, an order that fills in several parts, or many positions at once.
 
 Exit codes:
 
