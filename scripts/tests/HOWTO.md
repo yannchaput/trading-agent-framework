@@ -42,6 +42,36 @@ Same env/.env.alpaca.integration-tests as smoke_alpaca_orders.py; refuses a live
 sells the shares. Exit 0 with a PASS line means both were accepted (exit 0 with SKIP is not a pass).
 A "CLEAN BY HAND" line means something may be left on the account.
 
+## Smoke Alpaca short selling
+Manual paper-trading check of short selling on Alpaca. **`orb` must not run on paper before it has exited with 0.**
+
+NOT part of the automated test suite. Run it by hand during US market hours, not in the last 10 minutes of the session:
+
+    uv run python scripts/tests/smoke_alpaca_short.py
+
+Same env/.env.alpaca.integration-tests as smoke_alpaca_orders.py; refuses a live account. The paper account needs at
+least $2,000 and nothing on F (no position, no order). The script switches short selling on, shorts 10 shares of F,
+protects them with a stop, then cancels the stop and covers at once. It does the same with a long. At the end it cleans
+up F and switches short selling off again, so do not run it on an account where `orb` is running.
+
+It answers three questions, each with PASS, FAIL or NOT SEEN:
+
+  1. Does Alpaca refuse to cover the short while the stop is still being cancelled?
+  2. Does Alpaca refuse to sell the long while the stop is still being cancelled?
+  3. Do the stream's messages give the total number of shares filled so far?
+
+If Alpaca accepts the close in 1 or 2, the stop and the close can both fill and reverse the position.
+
+Exit codes:
+
+  - 0: the three answers are PASS.
+  - 3: at least one is NOT SEEN and none failed. The cancel ended too early, or no order filled in several parts. Run it
+    again, a few times if needed. `run_smoke_tests.sh` counts it as a failure.
+  - 1: an answer is FAIL, the cleanup failed, or the script could not run (market closed, F already held...).
+
+Ctrl-C once starts the cleanup. Do not press it during the cleanup: that stops it, and the script prints what is
+still open on F, to be closed by hand.
+
 ## Smoke Alpaca Orders
 Manual paper-trading sanity check for the Alpaca broker order layer.
 

@@ -71,9 +71,11 @@ pattern, so a plain `git add` will not pick it up.
 | --- | --- | --- |
 | `BROKER`, `BROKER_API_IS_PAPER` | broker factory | optional (`alpaca`, `true`) |
 | `ALPACA_API_KEY`, `ALPACA_API_SECRET` | Alpaca trading | `BROKER=alpaca`, paper/live |
+| `BROKER_ALLOW_SHORT` | broker factory (ignored under Janus, whose config decides) | `true` to let the strategy sell short; Alpaca only; `false` by default |
 | `IBKR_HOST`, `IBKR_PORT`, `IBKR_CLIENT_ID` | IBKR trading | `BROKER=ibkr` (all have defaults) |
 | `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_ACCOUNT_NUMBER` | Tastytrade trading | `BROKER=tastytrade`, live |
 | `ALPACA_DATA_API_KEY`, `ALPACA_DATA_API_SECRET`, `ALPACA_DATA_IS_PAPER` | market data and calendar | paper/live (every broker: Alpaca, IBKR, Tastytrade); `AlpacaBacktestData` backtests for historical market data |
+| `ALPACA_DATA_FEED` | `orb`'s opening bars in paper/live | optional: `iex` (default) or `sip` (needs Alpaca's paid plan) |
 | `ALPACA_NEWS_API_KEY`, `ALPACA_NEWS_API_SECRET` | news tool | a strategy uses the news tool |
 | `LLM_REASONING_EFFORT` | every agent's model calls (`reasoning_effort` in the request) | optional: `low`, `medium`, `high` or `xhigh`; blank sends nothing |
 | `DASHBOARD_DISPLAY` | dashboard Live/Paper picker (the agent ignores it) | `true` to show the strategy in that mode's picker (`BROKER=alpaca` or `tastytrade`); missing means hidden |
@@ -97,6 +99,8 @@ Market data, the calendar and news come from the `ALPACA_DATA_*` and `ALPACA_NEW
 1. Use a paper account for forward tests: it is where the strategies running on the other brokers are checked.
 2. Live trading needs the live key pair and `BROKER_API_IS_PAPER=false` in the strategy's live env file.
 3. Several strategies can share one account through Janus (see below), each with its own budget.
+4. Short selling is off by default: each start switches it off on the account. `BROKER_ALLOW_SHORT=true` switches it on for a
+   strategy that sells short, such as [`orb`](#-orb--opening-range-breakout-on-stocks-in-play-long-and-short-no-llm). It needs a margin account with at least $2,000. No other broker supports it here.
 
 ## 📈 Interactive Brokers (IBKR)
 
@@ -158,7 +162,8 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
   badly shrinks only its own.
 - **Every order is checked before it is sent.** A buy must fit in the slice's free cash (its cash minus its open
   buys) and in the real account's buying power. A sell cannot exceed the slice's shares minus its open sells,
-  protective stops included, so there is no short selling and no selling another strategy's shares. Notional
+  protective stops included, so no strategy sells another one's shares. Short selling is off unless the config
+  allows it for a strategy ([see below](#a-strategy-that-sells-short)). Notional
   (dollar amount) sells are refused: sell a share quantity. A refused order raises `JanusRefusedError`, which the
   strategy logs like any other rejected order.
 - **One lock for all processes.** The check, the send and the booking run inside one write lock on the shared
@@ -205,6 +210,20 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
    Tastytrade). `--janus` is refused in backtesting.
 4. **Or start them all at once** with `scripts/run_all_strategies.sh`. Each `STRATEGIES` entry takes an optional
    third word: `"bull_bear live janus"` or `"bull_bear live standalone"` (the default when left out).
+
+### A strategy that sells short
+
+No strategy may sell short unless its entry in the config says so (`orb` needs it):
+
+```json
+{"name": "orb", "budget": 3000, "allow_short": true}
+```
+
+- **One strategy per stock.** Alpaca adds up the positions of all the strategies in a stock, so a strategy that may short shares its stocks with nobody. It cannot open a stock that another strategy is in, nor one the account holds outside Janus. While it is in a stock, no other strategy can open it.
+- **What it costs the others**: their buy of such a stock is refused with `JanusRefusedError`, for `orb` normally between 09:35 and the close. Their sales are never refused for this reason. Strategies that do not short still share stocks as before.
+- **The account** must be a margin account with at least $2,000. This counts for the whole account, not for the slice.
+- **To switch the option on**: stop the strategy, edit the config, start it, then restart the other strategies. They read at each buy who may short, but a restart makes every check know it at once.
+- **To switch it off, close the shorts first**: stop the strategy (`orb` then closes its positions, if the market is open), check that the account has no short left, then edit the config. With the option off, `orb` does not start any more, so nothing would close what is left.
 
 ### Day to day
 
@@ -269,6 +288,8 @@ both sides). The run's totals are in
 - **Fill model**: orders fill against the *next* bar's open (never the bar they were
   submitted on), so a strategy can't trade a price it has already observed. Limit and
   stop orders fill only when the bar's range actually touches the trigger price.
+- **Short selling**: off unless the strategy class sets `allow_short = True`. Every stock can then be shorted, at no
+  borrowing cost, which is optimistic.
 - **Output**: `logs/<strategy>/backtesting/<timestamp>_backtesting/` -- `settings.json`,
   `metrics.json` (Sharpe, Sortino, Calmar, max drawdown, and the rest of the standard
   tearsheet), and three parquet files (`equity.parquet`, `trades.parquet`,
@@ -430,7 +451,7 @@ It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, also in the `backtesting` e
 uv run --env-file env/.env.<strategy>.paper batch-universe --all-stocks --history --start YYYY-MM [--end YYYY-MM]
 ```
 
-It caches in `cache/universe_all_stocks/` and `cache/sec/`.
+It caches in `cache/universe_all_stocks/` and `cache/sec/`. `orb` uses both: the list in paper and live, the history (which it builds by itself) in backtests.
 
 ### 📈 `bill_ackman` — Bill Ackman portfolio (researcher, short seller, trader)
 
@@ -656,6 +677,77 @@ A strictly intraday long-only strategy: it buys a strong stock that pulls back i
 5. **Exits**: a protective stop sits under the pullback low (minus 0.1 ATR) from the moment of each fill, and everything still held is sold at the 15:50 flatten. Nothing else closes a trade. No new entry is allowed once the session has lost 1.5% of its opening equity.
 
 Run: `uv run agent vwap_pullback_continuation backtesting` (default window: the last 5 years, minute bars from Alpaca, fetched one year at a time). Each backtest writes `trades.jsonl` (one line per closed trade, with realised P&L and R) next to its report. The universe file must exist first, or the strategy refuses to start.
+
+### 📈 `orb` — Opening range breakout on stocks in play, long and short (no LLM)
+
+| Field | Value |
+| --- | --- |
+| **File** | `strategies/orb/agent_orb.py` (`OrbStrategy`) |
+| **Model** | none: code only, no LLM, no news |
+| **Asset universe** | the 1,000 US stocks with the largest dollar volume on the last session before the month, above $5; no ETFs. Backtests include the companies delisted since |
+| **Agent frequency** | entries once a day, just after 09:35 ET; in paper/live the orders are checked every minute |
+| **Trading modes** | backtest, paper, live (Alpaca only) |
+| **Benchmark** | SPY |
+| **Env file** | `env/.env.orb.<mode>`: `ALPACA_DATA_*`; `BROKER=alpaca` and `SEC_EDGAR_USER_AGENT` in backtests; the broker keys, `BROKER_ALLOW_SHORT` and `ALPACA_DATA_FEED` in paper/live |
+
+It follows [this QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1). Every value is in `OrbParameters` (`parameters.py`).
+
+1. **Pick.** At 09:35 it reads the first 5-minute bar of each stock. It keeps the stocks whose opening volume is above their 14-day average and whose daily range (ATR) is above $0.50, then takes the 20 with the highest relative volume.
+2. **Enter.** The bar went up: a buy stop at its high. The bar went down: a short sale with a stop at its low. A stock that cannot be traded, or borrowed for a short, is not replaced. One entry per stock and per day.
+3. **Protect.** Once an entry fills, a stop is placed at 10% of the ATR from the entry level.
+4. **Size.** Whole shares. Each trade risks 1% of the portfolio divided by 20, and a position is at most 4.9% of the portfolio.
+5. **Exit.** One minute before the close, early closes included, every order is cancelled and every position is closed.
+
+**Nothing is meant to stay overnight.** In a backtest, a position found the next morning ends the run with an error. In paper and live, these cases can still leave one:
+
+- the stock is halted until the close, or its closing order is refused until the close;
+- ORB, its computer or Alpaca is down at the exit;
+- you press Ctrl-C twice.
+
+Such a position has no stop during the night, because the stop ends with the day. ORB closes it at the next open, if it is running then.
+
+#### Backtest
+
+```bash
+uv run agent orb backtesting                                         # the last two years
+uv run agent --window year_latest orb backtesting
+uv run agent --start 2016-02-01 --end 2016-12-31 orb backtesting     # 2016-02-01 is the first possible start
+```
+
+- **Data**: always SIP (every exchange), whatever `ALPACA_DATA_FEED` says.
+- **The first run of a long window is slow.** It builds the history of all stocks if needed, then downloads the opening bars of 1,000 stocks for every day, at the 200 requests a minute Alpaca allows: count hours for many years. The paper and live strategies that use the same data keys share this limit, so run it while the market is closed. The bars stay in `cache/`, and the next runs read them from there.
+- **The result is optimistic.** The stop only works from the minute after the entry, but the entry and the stop are often within the same minute: a stop hit in that minute is seen late. Orders also fill completely at any size, and every stock can be shorted for free. Read the result with care.
+- Each run writes `trades.jsonl` (one line per closed trade, with its side) next to its report.
+
+#### Before you run it on paper
+
+1. **Build the list of stocks**: `uv run batch-universe --all-stocks`, then again about once a month. Without this file ORB does not start.
+2. **Use a margin account with at least $2,000.** Alpaca allows no short selling below that. ORB checks it when it starts.
+3. **Allow short selling**: `BROKER_ALLOW_SHORT=true` in `env/.env.orb.paper`, or `allow_short` in the [Janus config](#a-strategy-that-sells-short) (then `BROKER_ALLOW_SHORT` is ignored).
+4. **Give ORB an account of its own, or run it under Janus.** Without Janus it sizes its trades on the whole account. Another strategy that starts on the same account would also switch short selling off.
+5. **Choose the feed** with `ALPACA_DATA_FEED`: `iex` (default) is free; `sip` needs Alpaca's paid plan. IEX sees a small part of the market, so most of its picks are not those of a backtest: such a run tests the orders, not the returns.
+6. **Run the smoke script** on the paper account during market hours: `uv run python scripts/tests/smoke_alpaca_short.py`. ORB must not run on paper before it has exited with 0.
+   - `0`: all the answers are good.
+   - `3`: one answer was not seen. Run it again, a few times if needed.
+   - `1`: something failed. Do not run ORB, and read the output.
+   - Do not press Ctrl-C while it cleans up: that stops the cleanup and can leave a position open. Details are in `scripts/tests/HOWTO.md`.
+
+#### Running it on paper or live
+
+```bash
+uv run agent orb paper              # alone on its account
+uv run agent --janus orb paper      # under Janus
+```
+
+- **Start it before the open.** Started after 09:40, it enters nothing that day.
+- **Ctrl-C once** during the session closes every position, then stops. This normally takes some seconds, but ORB keeps trying until the close when a closing order is refused. **Ctrl-C twice** leaves at once: what is open stays open, and the log names it. While the market is closed, ORB sends nothing and names what is left.
+- **SIGTERM does the same as Ctrl-C.** A supervisor must send it once, to the agent and not to `scripts/run_trading_agent.sh` (which does not pass it on), and wait some minutes before it kills the process.
+- **One process at a time.** A second ORB in the same mode refuses to start. Another copy of the project does not see the first one, so do not run two.
+- **The state file** `data/orb/orb_state_<mode>.json` holds the open trades, so that ORB finds them after a restart. **Never move or delete it while ORB runs.**
+  - When it cannot be read, ORB does not start. Check the account for ORB's positions and orders, close them by hand, move the file away, then start again.
+  - Before you change to another account, let ORB finish its trades and stop it, then move the file away: it does not know which account it belongs to.
+- **The exit time** is `exit_minutes_before_close` in `OrbParameters` (1 by default, paper and live only). A larger value leaves more time to try again when a closing order is refused.
+- **After the close**, the log says whether the opening bars of the day's picks have changed since the entries. It only informs.
 
 ### 📈 `earnings_drift` — Post-earnings announcement drift (PEAD)
 

@@ -1,6 +1,6 @@
 # common/all_stocks/ -- point-in-time universes with delisted companies
 
-- **Two universes are built that differ only by their filters** (`UniverseSpec`): `TOP_STOCKS`, the most traded, for cross_momentum, bull_bear and release_rank; `ALL_STOCKS`, no size, price or volume limit, for strategies that buy fallen stocks. Both hold the companies delisted since and use Alpaca's prices, because Yahoo has almost none of dead stocks.
+- **Two universes are built that differ only by their filters** (`UniverseSpec`): `TOP_STOCKS`, the most traded, for cross_momentum, bull_bear and release_rank; `ALL_STOCKS`, no size, price or volume limit, for strategies that buy fallen stocks and for orb, which ranks it itself. Both hold the companies delisted since and use Alpaca's prices, because Yahoo has almost none of dead stocks.
 - **A backtest reads its daily prices from the cache of its universe.** The funds a strategy trades or compares with are cached beside the stocks (`BACKTEST_FUNDS`) and are never in a list: a new fund goes there, or each run downloads it.
 - **A wider window downloads the live stocks again**: Alpaca adjusts prices back from the download day, so two downloads cannot be joined.
 - **The date decides which company a ticker is** (`BBBY`): lists and strategies see plain tickers, `owner_at` picks the company, and a later owner starts only after the earlier one's last bar, because Alpaca serves its bars from before it took the ticker.
