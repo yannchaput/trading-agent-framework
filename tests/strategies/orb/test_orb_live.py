@@ -732,6 +732,7 @@ def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatc
         monkeypatch.setattr(day.strategy, "get_positions", _interrupt)
         day.strategy.executor.run()
     assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
+    lock_state(day.state).close()  # free again
 
 
 def test_a_start_goes_on_when_the_positions_cannot_be_read(day: LiveDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
