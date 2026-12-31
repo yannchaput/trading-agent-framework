@@ -49,6 +49,7 @@ def fetch_transactions(session: TastytradeReadSession, account_number: str) -> t
     A fill's fee is what `net-value` takes from `value`, so it covers every fee column of the trade. Of the money
     movements only the dividends and fees count: they also hold the deposits, withdrawals and transfers, which are
     capital and not P&L. Any other sub-type is not counted either, but described in the second result so the page can say so.
+    A `Sell to Open` fill has side `sell_short`, which tells the replay that this account shorts.
     """
     # shortcut: only equity trades are read, add the multiplier and the other types before showing an options or futures strategy
     fills: list[Fill] = []
@@ -65,7 +66,7 @@ def fetch_transactions(session: TastytradeReadSession, account_number: str) -> t
                 Fill(
                     time=datetime.fromisoformat(item["executed-at"]),
                     symbol=from_tastytrade_symbol(item["symbol"]),
-                    side=side.value,
+                    side="sell_short" if item["action"] == "Sell to Open" else side.value,
                     qty=_number(item, "quantity"),
                     price=_number(item, "price"),
                     fee=round(_signed(item, "value") - _signed(item, "net-value"), 6),
