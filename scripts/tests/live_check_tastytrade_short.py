@@ -8,7 +8,7 @@ Run it by hand, during market hours, while ORB is stopped:
 ORB must not run live on Tastytrade before it has exited with 0. It reads env/.env.orb.live and sends every order through
 `TastytradeBroker`, as ORB does. Its name must never start with `smoke_`: `run_smoke_tests.sh` runs all of those.
 
-It sends nothing before you type `yes`. It then checks, each with PASS, FAIL or NOT SEEN:
+It sends nothing before you type `yes`. It then checks, each with PASS, FAIL, NOT SEEN or LATE:
 
 1. A closing order without a position is rejected (dry runs, nothing is placed). If not, it stops here.
 2. A short sale stop far below the price is accepted, and can be cancelled.
@@ -19,13 +19,15 @@ It sends nothing before you type `yes`. It then checks, each with PASS, FAIL or 
 
 3 to 5 are then done again with a share bought first.
 
-It also prints whether the first stop was refused because the position did not show yet, and how long the position took:
-ORB has no stop during that time.
+LATE means that Tastytrade did not show the position in the first read after the fill, or refused the first stop for that
+reason. ORB reads the positions before it sends its stop. When the share does not show it tries once more at once, then only
+at its next check, up to a minute later: the trade has no stop until then. The script prints how long the position took.
 
-Every exit, Ctrl-C included, cancels this script's orders and closes its share, then waits until Tastytrade shows nothing
-of either. A second Ctrl-C stops that and prints what is still open and how to close it.
+Every exit, Ctrl-C included, cancels this script's orders and closes its share, then waits until the fills it knows and the
+positions both say that nothing is left. A second Ctrl-C stops that. When something may be left, it prints how to close it.
 
-Exit code: 0 when all is PASS, 3 when something is NOT SEEN and nothing failed (run it again), 1 on any failure.
+Exit code: 0 when all is PASS; 3 when something is NOT SEEN (run it again) or LATE (tell the developer before running ORB
+live) and nothing failed; 1 on any failure.
 """
 
 from __future__ import annotations
@@ -45,15 +47,16 @@ from typing import Any, NoReturn, TextIO
 from dotenv import dotenv_values
 
 from trading_agent_framework.brokers.factory import build_broker
+from trading_agent_framework.brokers.shorting import signed_quantity
 from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPError
 from trading_agent_framework.brokers.tastytrade.orders import build_order_json
 from trading_agent_framework.config.env import BrokerKind, BrokerSettings, TastytradeSettings
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderType, PositionSide
+from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import BrokerError, TradingFrameworkError
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, TradingFrameworkError
 
 ENV_FILE = Path(__file__).resolve().parents[2] / "env" / ".env.orb.live"
 F = Asset("F")
@@ -61,8 +64,10 @@ STOP_DISTANCE = Decimal("0.05")  # of the fill price
 LAST_START = timedelta(minutes=10)  # before the close: a close sent too late waits for the next open
 WAIT_SECONDS = 30.0
 POLL_SECONDS = 0.25
-CLEANUP_SECONDS = 180.0  # an order without an answer takes Tastytrade's resolver more than a minute to rule out
+CLEANUP_SECONDS = 180.0  # no new pass after that; an order without an answer takes Tastytrade's resolver more than a minute to rule out
 CLEANUP_POLL_SECONDS = 2.0
+CLEANUP_CLOSES = 3  # refused ones, then the person must look
+REFUSED_PAUSE_SECONDS = 10.0  # Tastytrade's check of a close can be late, as its positions can
 FLAT_SECONDS = 10.0  # a new order or a fill can show late: the account must look flat for this long
 # Tastytrade's codes for the two refusals this script looks for.
 NO_POSITION = "closing_with_no_position"
@@ -124,10 +129,10 @@ def _wait_for_status(broker: TastytradeBroker, order: Order, status: str) -> Non
 
 
 def _wait_filled(broker: TastytradeBroker, order: Order) -> bool:
-    """Wait until `order` is filled, as ORB learns it: from the stream, else by reading the order again.
+    """Wait until `order` is filled.
 
     Returns:
-        Whether the stream told it.
+        Whether it was known without reading the order again: from the stream, or from the answer to the order itself.
     """
     started = time.monotonic()
 
@@ -149,6 +154,12 @@ def _position(broker: TastytradeBroker) -> Position | None:
 def _order(broker: TastytradeBroker, side: OrderSide, intent: OrderIntent, stop_price: Decimal | None = None) -> Order:
     """One share of F: at market, or a stop."""
     return Order(broker.strategy_name, F, side, OrderType.MARKET if stop_price is None else OrderType.STOP, quantity=Decimal(1), stop_price=stop_price, intent=intent)
+
+
+def _submit(broker: TastytradeBroker, sent: list[Order], order: Order) -> None:
+    """Send `order`. It is noted first: the cleanup must know of it whatever happens next."""
+    sent.append(order)
+    broker.submit_order(order)
 
 
 def _dry_run(broker: TastytradeBroker, order: Order) -> str | None:
@@ -187,13 +198,13 @@ def _check_strict_closes(broker: TastytradeBroker) -> list[str]:
     return [_judge(f"a closing {side} order without a position is rejected", _dry_run(broker, _order(broker, side, OrderIntent.CLOSE)), NO_POSITION) for side in (OrderSide.SELL, OrderSide.BUY)]
 
 
-def _check_resting_entry(broker: TastytradeBroker) -> str:
+def _check_resting_entry(broker: TastytradeBroker, sent: list[Order]) -> str:
     """Check 2: rest a short sale stop at half the price, and cancel it."""
     price = broker.get_last_price(F)
     if price is None:
         raise LiveCheckFailure("F has no last price.")
     entry = _order(broker, OrderSide.SELL, OrderIntent.OPEN, stop_price=price / 2)
-    broker.submit_order(entry)
+    _submit(broker, sent, entry)
     _wait_for_status(broker, entry, "Live")
     _cancel(broker, entry)
     return _verdict("a short sale stop far below the price is accepted and can be cancelled", "PASS")
@@ -207,7 +218,7 @@ def _cancel(broker: TastytradeBroker, order: Order) -> None:
     print(f"  cancel of the stop confirmed after {time.monotonic() - started:.1f} s")
 
 
-def _check_round_trip(broker: TastytradeBroker, side: OrderSide) -> list[str]:
+def _check_round_trip(broker: TastytradeBroker, sent: list[Order], side: OrderSide) -> list[str]:
     """Checks 3 to 5: open one share, protect it, cancel the stop, close it."""
     short = side is OrderSide.SELL
     name = "short" if short else "long"
@@ -217,58 +228,65 @@ def _check_round_trip(broker: TastytradeBroker, side: OrderSide) -> list[str]:
     entry = _order(broker, side, OrderIntent.OPEN)
     if refusal := _dry_run(broker, entry):
         raise LiveCheckFailure(f"Tastytrade refuses the {side} order: {refusal}")
-    broker.submit_order(entry)
-    told_by_stream = _wait_filled(broker, entry)
-    filled_at = time.monotonic()
-    stop, position = _protect(broker, entry, closing, filled_at)
+    _submit(broker, sent, entry)
+    told = _wait_filled(broker, entry)
+    stop, position, late = _protect(broker, sent, entry, closing)
+    verdicts = [_verdict(f"the {name} shows in the positions at once, so ORB can send its stop at once", "LATE" if late else "PASS")]
 
     refusal = _dry_run(broker, _order(broker, closing, OrderIntent.CLOSE))
-    verdicts = [_judge(f"a second closing order of the {name} is refused while its stop works", refusal, STOP_WORKS)]
+    verdicts.append(_judge(f"a second closing order of the {name} is refused while its stop works", refusal, STOP_WORKS))
 
     _cancel(broker, stop)
     close = _order(broker, closing, OrderIntent.CLOSE)
-    broker.submit_order(close)
-    told_by_stream = _wait_filled(broker, close) and told_by_stream
+    _submit(broker, sent, close)
+    told = _wait_filled(broker, close) and told
     _wait_until(lambda: _position(broker) is None, "the position to be gone")
     verdicts.append(_verdict(f"the {name} is closed once the cancel of its stop is confirmed", "PASS"))
 
     expected = PositionSide.SHORT if short else PositionSide.LONG
     print(f"  position: {position.quantity} {position.side}; filled: {entry.filled_quantity} by the entry, {close.filled_quantity} by the close")
     right = position.side is expected and position.quantity == entry.filled_quantity == close.filled_quantity == 1
-    if right and not told_by_stream:
-        print("  the stream did not report a fill within 5 s")
-    verdicts.append(_verdict(f"the position shows as {expected} of 1 share, and each fill counts once", "FAIL" if not right else "PASS" if told_by_stream else "NOT SEEN"))
+    if right and not told:
+        print("  a fill was known only after reading the order again: the stream did not tell it within 5 s")
+    verdicts.append(_verdict(f"the position shows as {expected} of 1 share, and each fill counts once", "FAIL" if not right else "PASS" if told else "NOT SEEN"))
     return verdicts
 
 
-def _protect(broker: TastytradeBroker, entry: Order, closing: OrderSide, filled_at: float) -> tuple[Order, Position]:
-    """Send the stop at once after the fill, then time the position; a stop refused for lack of a position is sent once more."""
+def _protect(broker: TastytradeBroker, sent: list[Order], entry: Order, closing: OrderSide) -> tuple[Order, Position, bool]:
+    """Read the positions, then send the stop, as ORB does, but also when the share does not show: Tastytrade may take it.
+
+    Returns:
+        The stop that works, the position, and whether the position was missing or the first stop refused for that reason.
+    """
+    filled_at = time.monotonic()
     assert entry.avg_fill_price is not None, "a filled order has a price"
     print(f"  {entry.side} filled at {entry.avg_fill_price}")
+    position = _position(broker)
+    late = position is None
     stop_price = entry.avg_fill_price * (1 + STOP_DISTANCE if closing is OrderSide.BUY else 1 - STOP_DISTANCE)
     stop = _order(broker, closing, OrderIntent.CLOSE, stop_price)
-    refusal = _submit_stop(broker, stop)
-    first_read = time.monotonic() - filled_at
-    position = _wait_until(lambda: _position(broker), "the position to show")
-    print(f"  The position showed {time.monotonic() - filled_at:.2f} s after the fill (looked for from {first_read:.2f} s on).")
+    refusal = _submit_stop(broker, sent, stop)
+    position = position or _wait_until(lambda: _position(broker), "the position to show")
+    if late:
+        print(f"  The position showed {time.monotonic() - filled_at:.2f} s after the fill.")
     refusal = refusal or _rejection(broker, stop)
     if refusal is None:
-        print("  The stop sent at once after the fill was accepted.")
-        return stop, position
+        print("  The stop sent right after the fill was accepted.")
+        return stop, position, late
     if NO_POSITION not in refusal:
         raise LiveCheckFailure(f"The stop was refused: {refusal}")
-    print(f"  The stop sent at once after the fill was refused, because the position does not show yet: {refusal}")
+    print(f"  The stop sent right after the fill was refused, because Tastytrade does not see the position yet: {refusal}")
     stop = _order(broker, closing, OrderIntent.CLOSE, stop_price)
-    if refusal := _submit_stop(broker, stop) or _rejection(broker, stop):
+    if refusal := _submit_stop(broker, sent, stop) or _rejection(broker, stop):
         raise LiveCheckFailure(f"The stop was refused again: {refusal}")
     print(f"  A second stop was accepted: the share had no stop for {time.monotonic() - filled_at:.1f} s.")
-    return stop, position
+    return stop, position, True
 
 
-def _submit_stop(broker: TastytradeBroker, stop: Order) -> str | None:
+def _submit_stop(broker: TastytradeBroker, sent: list[Order], stop: Order) -> str | None:
     """Send `stop`; returns Tastytrade's refusal, None when it took the order."""
     try:
-        broker.submit_order(stop)
+        _submit(broker, sent, stop)
     except BrokerError as exc:
         if not isinstance(exc.__cause__, TastytradeHTTPError):
             raise  # nobody knows what became of the order: the cleanup finds out
@@ -291,87 +309,96 @@ def _rejection(broker: TastytradeBroker, stop: Order) -> str | None:
 # --- the cleanup --------------------------------------------------------------------------
 
 
-def _own_orders(broker: TastytradeBroker) -> list[Order]:
-    """This run's orders, as Tastytrade shows them: the strategy name holds the time of the start."""
-    return [order for order in broker.pull_orders() if (order.client_order_id or "").startswith(f"{broker.strategy_name}:")]
+def _shares(order: Order, shown: Order | None = None) -> Decimal:
+    """What `order` is known to have filled, negative for a sale: the larger of what we were told and what Tastytrade shows."""
+    filled = min(max(order.filled_quantity, shown.filled_quantity if shown else Decimal(0)), Decimal(1))
+    return filled if order.side is OrderSide.BUY else -filled
 
 
-def _action(order: Order) -> str:
-    return str(order.raw["legs"][0]["action"])
+def _never_left(broker: TastytradeBroker, order: Order) -> bool:
+    """Whether a Ctrl-C came before `order` was sent: the broker follows an order from just before it leaves."""
+    return order.status is OrderStatus.UNPROCESSED and broker.get_tracked_order(order.identifier) is None
 
 
-def _shares_left(orders: Sequence[Order]) -> Decimal:
-    """What this run's fills leave open: positive long, negative short."""
-    return sum((order.filled_quantity * (1 if order.side is OrderSide.BUY else -1) for order in orders), Decimal(0))
+def _take_a_step(broker: TastytradeBroker, sent: list[Order]) -> bool:
+    """One pass of the cleanup; True when the known fills and the positions both say that nothing is left.
 
-
-def _take_a_step(broker: TastytradeBroker) -> bool:
-    """One pass of the cleanup; True when nothing of this run is left.
-
-    It never sends an order while another one works or has an unknown outcome, and closes no more than this run opened.
+    A close leaves only when every order sent has ended, their fills leave a share open and the positions show it.
     """
-    unsettled = broker.tracker.get_active_orders()
-    if unsettled:
+    orders = [order for order in sent if not _never_left(broker, order)]
+    if unsettled := [order for order in orders if order.is_active()]:
         broker.find_lost_orders(unsettled)
-        for order in unsettled:
-            broker.refresh_order(order)
-    orders = _own_orders(broker)
-    working = [order for order in orders if order.status not in ENDED_ORDER_STATUSES]
-    for order in working:
-        closes_now = order.order_type is OrderType.MARKET and _action(order).endswith("Close")
-        if not closes_now and order.raw["status"] not in ("Filled", "Cancel Requested"):
+    shown_orders, working = [], False
+    for order in orders:
+        shown = broker.pull_order(order.identifier)
+        shown_orders.append(shown)
+        if shown is not None and order.is_active():
+            broker.refresh_order(order, shown)
+        if not order.is_active():
+            continue
+        working = True
+        is_close = order.order_type is OrderType.MARKET and order.intent is OrderIntent.CLOSE
+        if shown is not None and not is_close and shown.raw["status"] not in ("Filled", "Cancel Requested"):
             print(f"Cleanup: cancelling the {order.order_type} {order.side} order.")
             broker.cancel_order(order)
-    if working or broker.tracker.get_active_orders():
+    if working:
         return False
-    left, position = _shares_left(orders), _position(broker)
-    if left == 0:
-        return position is None
-    if position is not None:
+    # Counted now that every order has ended: a fill told during the reads above is in it.
+    left = sum((_shares(order, shown) for order, shown in zip(orders, shown_orders, strict=True)), Decimal(0))
+    held = signed_quantity(_position(broker))
+    if left * held > 0:
         print("Cleanup: closing the share.")
-        broker.submit_order(_order(broker, OrderSide.SELL if left > 0 else OrderSide.BUY, OrderIntent.CLOSE))
-    return False
+        _submit(broker, sent, _order(broker, OrderSide.SELL if left > 0 else OrderSide.BUY, OrderIntent.CLOSE))
+    return left == held == 0
 
 
-def _clean_up(broker: TastytradeBroker) -> bool:
-    """Cancel this run's orders and close its share; True once Tastytrade has shown nothing of either for some seconds."""
+def _clean_up(broker: TastytradeBroker, sent: list[Order]) -> bool:
+    """Cancel this run's orders and close its share; True once nothing of either was left for some seconds."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # a closed terminal must not stop this
     print("\nChecking that nothing is left (do not press Ctrl-C) ...")
     deadline = time.monotonic() + CLEANUP_SECONDS
+    first, refused = len(sent), 0
     flat_since: float | None = None
     while time.monotonic() < deadline:
         flat = False
         try:
-            flat = _take_a_step(broker)
+            flat = _take_a_step(broker, sent)
         except Exception as exc:  # whatever it is, the next pass tries again
-            print(f"Cleanup, to be tried again: {type(exc).__name__}: {exc}")
+            print(f"Cleanup: {type(exc).__name__}: {exc}")
         if not flat:
             flat_since = None
         elif flat_since is None:
             flat_since = time.monotonic()
         elif time.monotonic() - flat_since >= FLAT_SECONDS:
             return True
-        time.sleep(CLEANUP_POLL_SECONDS)
+        before, refused = refused, sum(order.status is OrderStatus.ERROR for order in sent[first:])
+        if refused >= CLEANUP_CLOSES:
+            print(f"Cleanup: {refused} closing orders failed, no other is sent.")
+            return False
+        time.sleep(REFUSED_PAUSE_SECONDS if refused > before else CLEANUP_POLL_SECONDS)
     return False
 
 
-def _print_what_is_open(broker: TastytradeBroker) -> None:
-    """Say what is left on the account and how to close it by hand."""
+def _print_what_is_open(broker: TastytradeBroker, sent: list[Order]) -> None:
+    """Say how to close by hand, then what this script knows, and only then what Tastytrade shows."""
     print("\n*** SOMETHING MAY BE STILL OPEN ON YOUR REAL ACCOUNT ***")
-    try:
-        orders, position = _own_orders(broker), _position(broker)
-        for order in orders:
-            if order.status not in ENDED_ORDER_STATUSES:
-                print(f"  order at work: {order.raw['order-type']}, {_action(order)}, 1 share of F")
-        print(f"  position in F: {f'{position.quantity} {position.side}' if position else 'none shown'}")
-        left = _shares_left(orders)
-        if left:
-            print(f"  by its fills, this script left {abs(left)} share {'long' if left > 0 else 'short'}: {'SELL' if left > 0 else 'BUY'} 1 share of F to close it")
-    except Exception as exc:  # the way to close it must be printed whatever happens
-        print(f"  what is left cannot be read: {exc}")
-    print("Close it now, before the market closes, in Tastytrade's own app or website:")
+    print("Look now, before the market closes, in Tastytrade's own app or website:")
     print("  1. In the list of orders, cancel every order on F that still works. Wait until it reads Cancelled.")
     print("  2. In the list of positions, look at F. Short 1: buy 1 share to close. Long 1: sell 1 share to close.")
-    print("  3. Look again after a minute: no order at work and no position on F.")
+    print("  3. Look again after a minute: no order at work and no position on F. A position can show late.")
+    left = sum((_shares(order) for order in sent), Decimal(0))
+    if left:
+        print(f"By the fills it knows, this script is {'long 1 share: SELL' if left > 0 else 'short 1 share: BUY'} 1 share of F to close it, once the position shows.")
+    else:
+        print("By the fills it knows, this script holds no share. It could not confirm it.")
+    try:
+        position = _position(broker)
+        print(f"Tastytrade shows: position in F: {f'{position.quantity} {position.side}' if position else 'none shown'}")
+        for order in sent:
+            if order.is_active() and (shown := broker.pull_order(order.identifier)) is not None and shown.is_active():
+                print(f"Tastytrade shows: order {shown.raw['status']}: {shown.raw['order-type']}, {shown.raw['legs'][0]['action']}, 1 share of F")
+    except Exception as exc:  # the exit code must still be given
+        print(f"What Tastytrade shows cannot be read: {exc}")
 
 
 # --- the run ------------------------------------------------------------------------------
@@ -409,31 +436,35 @@ def _trade(broker: TastytradeBroker) -> list[str]:
     if verdicts != ["PASS", "PASS"]:
         raise LiveCheckFailure("Tastytrade did not clearly reject a closing order without a position. No real order was sent.")
     clean = False
+    sent: list[Order] = []  # every order of this run
     try:
-        verdicts.append(_check_resting_entry(broker))
-        verdicts += _check_round_trip(broker, OrderSide.SELL)
-        verdicts += _check_round_trip(broker, OrderSide.BUY)
+        verdicts.append(_check_resting_entry(broker, sent))
+        verdicts += _check_round_trip(broker, sent, OrderSide.SELL)
+        verdicts += _check_round_trip(broker, sent, OrderSide.BUY)
     except TradingFrameworkError as exc:
         print(f"\nFAIL: {exc}")
         verdicts.append("FAIL")
     finally:
         try:
-            clean = _clean_up(broker)
+            clean = _clean_up(broker, sent)
         finally:  # after a second Ctrl-C too
             if clean:
                 print("Nothing is left on F.")
             else:
-                _print_what_is_open(broker)
+                _print_what_is_open(broker, sent)
     return verdicts if clean else [*verdicts, "FAIL"]
 
 
 def _exit_code(verdicts: Sequence[str]) -> int:
-    """0 when every answer is PASS, 3 when one is NOT SEEN, 1 when one is FAIL."""
+    """0 when every answer is PASS, 3 when one is NOT SEEN or LATE, 1 when one is FAIL."""
     if "FAIL" in verdicts:
         print("\nORB must not run live on Tastytrade: show this output to the developer.")
         return 1
+    if "LATE" in verdicts:
+        print("\nLATE: ORB's trades could be without a stop for up to a minute. Show this output: tell the developer before running ORB live.")
     if "NOT SEEN" in verdicts:
         print("\nA NOT SEEN is not a proof: run the script again. ORB must not run live on Tastytrade before it exits with 0.")
+    if "LATE" in verdicts or "NOT SEEN" in verdicts:
         return 3
     print("\nEvery check passed.")
     return 0
@@ -443,8 +474,10 @@ def _check_account(env: dict[str, str]) -> int:
     """Everything after the `yes`."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s", stream=sys.stdout)
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    # The time makes the orders of this run different from those of an earlier one.
-    broker = build_broker(f"live-check-{time.strftime('%m%d%H%M%S')}", env=env)
+    try:
+        broker = build_broker("live-check", env=env)
+    except ConfigurationError as exc:  # it can name every account of the login: they must not be in an output to send
+        raise LiveCheckFailure(str(exc).partition(" (its accounts")[0]) from None
     assert isinstance(broker, TastytradeBroker), "`_load_env` accepts no other broker"
     try:
         _check_start(broker)
@@ -466,7 +499,7 @@ def main() -> int:
     """Run the check on ORB's live account.
 
     Returns:
-        The process exit code: 0 when every answer is PASS, 3 when one is NOT SEEN, 1 on failure.
+        The process exit code: 0 when every answer is PASS, 3 when one is NOT SEEN or LATE, 1 on failure.
     """
     if not sys.stdin.isatty():
         print("This script trades REAL MONEY and asks before it starts: run it in a terminal.")

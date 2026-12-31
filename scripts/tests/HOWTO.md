@@ -85,7 +85,7 @@ order). Do not trade F yourself while it runs. It shows the last 4 characters of
 you type `yes`.
 
 It never holds more than one share of F. It shorts one share, protects it with a stop, cancels the stop and buys the
-share back. Then it does the same with a share it buys. Each answer is PASS, FAIL or NOT SEEN:
+share back. Then it does the same with a share it buys. Each answer is PASS, FAIL, NOT SEEN or LATE:
 
   1. Is a closing order rejected when there is no position? Nothing is placed for this one. Without a clear yes the
      script stops here.
@@ -94,19 +94,24 @@ share back. Then it does the same with a share it buys. Each answer is PASS, FAI
   4. Is the share closed once Tastytrade has confirmed the cancel of the stop?
   5. Does the position show on the right side with 1 share, and does each fill count once?
 
-It also prints how long the position took to show after the fill, and whether the first stop was refused because of it.
-`orb` has no stop during that time: show a delay of more than a few seconds to the developer.
+**LATE** means that the position was missing when the script looked right after the fill, or that Tastytrade refused the
+first stop because it did not see the position yet. `orb` looks at the positions before it sends a stop. When the share
+is missing, it tries once more at once, and then only at its next check, up to a minute later. The trade has no stop until
+then, and this could happen on every trade. The script prints how long the position took. Tell the developer before
+running `orb` live.
 
 It does not test an entry stop that is triggered, nor an order that fills in several parts.
 
 Exit codes:
 
   - 0: every answer is PASS and nothing is left on F.
-  - 3: at least one is NOT SEEN and none failed. Run it again.
+  - 3: nothing failed, but at least one is NOT SEEN (run it again) or LATE (tell the developer before running `orb` live).
   - 1: an answer is FAIL, something may be left on F, you did not type `yes`, or the script could not run.
 
-Ctrl-C once starts the cleanup, which can take up to three minutes. Do not press it again: that stops the cleanup. When
-something may be left open, the script says what it is and how to close it in Tastytrade's own app. Do it at once.
+Ctrl-C once starts the cleanup. It normally takes less than half a minute. It gives up after about three minutes, or
+later when Tastytrade answers slowly, and after three closing orders that failed. Do not press Ctrl-C again: that stops the
+cleanup. When something may be left open, the script says how to close it in Tastytrade's own app, and what it knows. Do it
+at once.
 
 ## Smoke Alpaca Orders
 Manual paper-trading sanity check for the Alpaca broker order layer.

@@ -17,6 +17,7 @@ from tests.strategies.orb.test_orb_live import ScriptedClock
 from tests.strategies.orb.test_orb_tastytrade import ACCOUNT, OPEN_STATUSES, ORDERS, PRICES, TastytradeVenue
 
 from trading_agent_framework.brokers.alpaca.data import AlpacaMarketData
+from trading_agent_framework.brokers.tastytrade.account import check_account
 from trading_agent_framework.brokers.tastytrade.broker import TastytradeBroker
 from trading_agent_framework.brokers.tastytrade.client import TastytradeHTTPError
 
@@ -40,6 +41,8 @@ class _Account(TastytradeVenue):
         self.warnings: list[Body] = []
         self.requests = 0
         self.interrupt_at: dict[int, str] = {}  # number of a request -> "before" or "after" Tastytrade received it
+        self.checking = 0.0  # seconds until a fill counts in the check of a closing order
+        self.checked: dict[str, D] = {}  # the positions as that check sees them
 
     def _answer(self, method: str, path: str, json: Any = None, params: Any = None) -> Any:
         self.requests += 1
@@ -51,10 +54,31 @@ class _Account(TastytradeVenue):
             raise KeyboardInterrupt
         return self._dry_run(json) if path == f"{ORDERS}/dry-run" else answer
 
+    def fill(self, order: Body, quantity: D | None = None, *, shows: D | None = None) -> None:
+        super().fill(order, quantity, shows=shows)
+        now = dict(self.positions)
+        self.later(self.checking, lambda: self.checked.update(now))
+
+    def _free(self, leg: Body, but: Body | None = None) -> D:
+        real, self.positions = self.positions, self.checked
+        try:
+            return super()._free(leg, but)
+        finally:
+            self.positions = real
+
+    def _place(self, body: Body) -> Body:
+        real = self.positions
+        if body["legs"][0]["action"].endswith("Close"):
+            self.positions = self.checked
+        try:
+            return super()._place(body)
+        finally:
+            self.positions = real
+
     def _dry_run(self, body: Body) -> Body:
         leg = body["legs"][0]
         if leg["action"].endswith("Close"):
-            held = self.positions.get(leg["symbol"], D(0)) * (-1 if leg["action"].startswith("Buy") else 1)
+            held = self.checked.get(leg["symbol"], D(0)) * (-1 if leg["action"].startswith("Buy") else 1)
             if held <= 0 and self.strict_works:
                 raise TastytradeHTTPError(422, "422 closing_with_no_position_error: You cannot route a closing order")
             if held > 0 and self._free(leg) < 1 and self.guards_the_stop:
@@ -82,7 +106,7 @@ ROUND_TRIPS = [
 @pytest.fixture
 def run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     """The script on a simulated account: `run.main()` answers `yes`; what a test changes is on `account`, `env`, `answer` and `at`."""
-    state = SimpleNamespace(account=_Account(), env=dict(ENV), answer="yes", at=(10, 0), terminal=True)
+    state = SimpleNamespace(account=_Account(), env=dict(ENV), answer="yes", at=(10, 0), terminal=True, build=None)
 
     def main() -> int:
         clock = ScriptedClock(et(2026, 9, 1, *state.at), [make_session(et(2026, 9, 1).date())])
@@ -106,8 +130,8 @@ def run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         file = tmp_path / ".env.orb.live"
         file.write_text("".join(f"{name}={value}\n" for name, value in state.env.items()))
         monkeypatch.setattr(live, "ENV_FILE", file)
-        monkeypatch.setattr(live, "build_broker", build_broker)
-        monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: (clock.now() - started).total_seconds(), sleep=sleep, strftime=lambda form: "0901100000"))
+        monkeypatch.setattr(live, "build_broker", state.build or build_broker)
+        monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: (clock.now() - started).total_seconds(), sleep=sleep))
         monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: state.terminal, readline=lambda: f"{state.answer}\n"))
         return live.main()
 
@@ -124,7 +148,7 @@ def test_a_good_account_passes_every_check_and_ends_flat(run: SimpleNamespace, c
     assert all(body["legs"][0]["quantity"] == "1" for _, body in run.account.sent)
     assert [body["stop-trigger"] for _, body in run.account.sent if body["order-type"] == "Stop"] == ["5.00", "10.50", "9.50"]
     assert run.account.is_flat()
-    assert out.count("PASS:") == 9 and "FAIL" not in out and "NOT SEEN" not in out
+    assert out.count("PASS:") == 11 and not any(word in out for word in ("FAIL", "NOT SEEN", "LATE"))
     assert "REAL MONEY" in out and "some_warning" in out and "Nothing is left" in out
     assert ACCOUNT not in out and ACCOUNT[-4:] in out
 
@@ -185,22 +209,17 @@ def test_an_account_that_may_not_short_is_named(run: SimpleNamespace, monkeypatc
 # --- the answers ---------------------------------------------------------------------------
 
 
-def test_a_position_that_shows_late_is_timed_and_the_stop_is_sent_again(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
-    """Tastytrade's check of the stop sees the position late too."""
-    place = run.account._place
-
-    def late_check(body: Body) -> Body:
-        leg = body["legs"][0]
-        if leg["action"].endswith("Close") and not run.account._shown.get("F"):
-            raise TastytradeHTTPError(422, "422 closing_with_no_position_error")
-        return place(body)
-
-    run.account._place, run.account.settling = late_check, 3.0
-    assert run.main() == 0
+@pytest.mark.parametrize("refused", [True, False], ids=["stop refused", "stop accepted"])
+def test_a_position_that_shows_late_is_no_pass(run: SimpleNamespace, capsys: pytest.CaptureFixture[str], refused: bool) -> None:
+    run.account.settling = 3.0
+    run.account.checking = 3.0 if refused else 0.0
+    assert run.main() == 3
     out = capsys.readouterr().out
-    assert out.count("the position does not show yet") == 2
+    assert out.count("LATE: the ") == 2 and "FAIL" not in out
     assert out.count("The position showed 3.") == 2
-    assert [kind for kind in run.account.order_kinds() if kind == ("Stop", "Buy to Close")] == [("Stop", "Buy to Close")] * 2
+    assert out.count("because Tastytrade does not see the position yet") == (2 if refused else 0)
+    assert "tell the developer before running ORB live" in out
+    assert run.account.order_kinds().count(("Stop", "Buy to Close")) == (2 if refused else 1)
     assert run.account.is_flat()
 
 
@@ -217,8 +236,9 @@ def test_a_stop_rejected_after_it_was_taken_is_sent_again_once_the_position_show
         arrive(order)
 
     run.account._arrive = rejected_once
-    assert run.main() == 0
-    assert capsys.readouterr().out.count("A second stop was accepted") == 1
+    assert run.main() == 3
+    out = capsys.readouterr().out
+    assert out.count("A second stop was accepted") == 1 and out.count("LATE: the ") == 1
     assert run.account.is_flat()
 
 
@@ -255,7 +275,7 @@ def test_only_the_expected_refusal_is_a_pass(refusal: str | None, verdict: str) 
     assert live._judge("a close is refused", refusal, live.NO_POSITION) == verdict
 
 
-@pytest.mark.parametrize(("verdicts", "code"), [(["PASS"], 0), (["PASS", "NOT SEEN"], 3), (["NOT SEEN", "FAIL"], 1)])
+@pytest.mark.parametrize(("verdicts", "code"), [(["PASS"], 0), (["PASS", "NOT SEEN"], 3), (["PASS", "LATE"], 3), (["NOT SEEN", "LATE", "FAIL"], 1)])
 def test_exit_codes(verdicts: list[str], code: int) -> None:
     assert live._exit_code(verdicts) == code
 
@@ -273,6 +293,85 @@ def test_an_interrupt_at_any_request_leaves_nothing(run: SimpleNamespace) -> Non
             run.account.interrupt_at = {number: when}
             assert run.main() == 1, (when, number)
             assert run.account.is_flat(), (when, number)
+
+
+LAGS = [(places, lag) for lag in (3.0, 15.0) for places in (("list",), ("positions",), ("check",), ("list", "positions"), ("list", "check"), ("positions", "check"), ("list", "positions", "check"))]
+
+
+@pytest.mark.parametrize(("places", "lag"), LAGS, ids=lambda value: value if isinstance(value, float) else "+".join(value))
+def test_an_interrupt_while_tastytrade_shows_things_late(run: SimpleNamespace, capsys: pytest.CaptureFixture[str], places: tuple[str, ...], lag: float) -> None:
+    """At every request of the short and of the long: never reversed, never a false "nothing is left"."""
+
+    def account() -> _Account:
+        late = _Account()
+        late.listing, late.settling, late.checking = (lag if place in places else 0.0 for place in ("list", "positions", "check"))
+        return late
+
+    run.account = account()
+    run.main()
+    capsys.readouterr()
+    for when in ("before", "after"):
+        for number in range(1, run.account.requests + 1):
+            run.account = account()
+            run.account.interrupt_at = {number: when}
+            run.main()
+            out = capsys.readouterr().out
+            assert run.account.reversed == [], (when, number)
+            stopped = "\nFAIL:" in out and "Interrupted" in out  # the run had failed by itself: the interrupt stopped its cleanup
+            assert run.account.is_flat() or (stopped and "1 share of F to close it" in out), (when, number)
+            assert len(run.account.sent) <= len(ROUND_TRIPS) + 4, (when, number)
+            assert ("Nothing is left" in out) is not ("STILL OPEN" in out) or not run.account.sent, (when, number)
+
+
+def test_a_known_fill_that_the_positions_never_show_is_told(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    run.account.settling = 1000.0
+    assert run.main() == 1
+    out = capsys.readouterr().out
+    assert "Nothing is left" not in out
+    assert "short 1 share: BUY 1 share of F" in out and "position in F: none shown" in out
+    assert ("Market", "Buy to Close") not in run.account.order_kinds()
+
+
+def test_a_close_that_fills_between_two_reads_of_the_cleanup_is_not_sent_twice(run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It is read as working, then the stream tells its fill, while the positions and the check of a close still show the short."""
+    run.account.settling = run.account.checking = 3.0
+    fill, refresh = run.account.fill, TastytradeBroker.refresh_order
+    waiting: list[Body] = []
+
+    def held_back(order: Body, *args: Any, **kwargs: Any) -> None:
+        if order["order-type"] == "Market" and order["legs"][0]["action"] == "Buy to Close" and len(run.account.sent) == 3:
+            waiting.append(order)
+        else:
+            fill(order, *args, **kwargs)
+
+    def fills_first(self: TastytradeBroker, order: Any, answer: Any = None) -> None:
+        if waiting:
+            fill(waiting.pop())
+        refresh(self, order, answer)
+
+    def interrupted(*args: Any) -> None:
+        raise KeyboardInterrupt
+
+    run.account.fill = held_back
+    monkeypatch.setattr(TastytradeBroker, "refresh_order", fills_first)
+    monkeypatch.setattr(live, "_protect", interrupted)
+    assert run.main() == 1
+    assert run.account.order_kinds().count(("Market", "Buy to Close")) == 1
+    assert run.account.is_flat()
+
+
+def test_after_three_refused_closes_it_stops_and_tells(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    place = run.account._place
+
+    def refused(body: Body) -> Body:
+        if body["order-type"] == "Market" and body["legs"][0]["action"].endswith("Close"):
+            raise TastytradeHTTPError(422, "422 trading_halted")
+        return place(body)
+
+    run.account._place = refused
+    assert run.main() == 1
+    assert "STILL OPEN" in capsys.readouterr().out
+    assert run.account.order_kinds().count(("Market", "Buy to Close")) == 1 + 3
 
 
 @pytest.mark.parametrize("fate", ["accepted", "lost"])
@@ -318,6 +417,53 @@ def test_what_is_open_cannot_be_read(run: SimpleNamespace, capsys: pytest.Captur
     assert run.main() == 1
     out = capsys.readouterr().out
     assert "STILL OPEN" in out and "cannot be read" in out
+
+
+def test_the_way_to_close_by_hand_comes_before_any_read(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    """The third interrupt comes at the first read after the cleanup was stopped."""
+    answer = run.account._answer
+    interrupts = [KeyboardInterrupt(), KeyboardInterrupt(), KeyboardInterrupt()]
+
+    def interrupted(method: str, path: str, json: Any = None, params: Any = None) -> Any:
+        if run.account.positions.get("F") and interrupts:
+            raise interrupts.pop()
+        return answer(method, path, json, params)
+
+    run.account._answer = interrupted
+    assert run.main() == 1
+    out = capsys.readouterr().out
+    assert interrupts == [] and "BUY 1 share of F" in out and "3. Look again" in out
+
+
+def test_a_terminal_that_closes_during_the_cleanup_does_not_stop_it(run: SimpleNamespace) -> None:
+    answer = run.account._answer
+    sent = []
+
+    def hung_up(method: str, path: str, json: Any = None, params: Any = None) -> Any:
+        if run.account.positions.get("F") and len(sent) < 2:
+            sent.append(1)
+            if len(sent) == 1:
+                raise KeyboardInterrupt
+            os.kill(os.getpid(), signal.SIGHUP)
+        return answer(method, path, json, params)
+
+    run.account._answer = hung_up
+    assert run.main() == 1
+    assert len(sent) == 2 and run.account.is_flat()
+
+
+def test_no_account_number_of_the_login_is_printed(run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """The configured number is wrong: the real check of the account names all those of the login."""
+
+    def build_broker(name: str, *, env: dict[str, str]) -> TastytradeBroker:
+        check_account([{"account": {"account-number": number}} for number in ("ABC-1", "5WX12345")], ACCOUNT, is_paper=False, allow_short=True)
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(run, "build", build_broker)
+    assert run.main() == 1
+    out = capsys.readouterr().out
+    assert "is not an account of this Tastytrade login" in out
+    assert not any(number in out for number in (ACCOUNT, "ABC-1", "5WX12345"))
 
 
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP])
