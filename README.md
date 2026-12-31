@@ -692,10 +692,10 @@ Run: `uv run agent vwap_pullback_continuation backtesting` (default window: the 
 
 It follows [this QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1). Every value is in `OrbParameters` (`parameters.py`).
 
-1. **Pick.** At 09:35 it reads the first 5-minute bar of each stock. It keeps the stocks whose opening volume is above their 14-day average and whose daily range (ATR) is above $0.50, then takes the 20 with the highest relative volume.
+1. **Pick.** At 09:35 it takes up to 20 stocks from the month's list ([how](#how-orb-chooses-its-stocks)).
 2. **Enter.** The bar went up: a buy stop at its high. The bar went down: a short sale with a stop at its low. A stock that cannot be traded, or borrowed for a short, is not replaced. One entry per stock and per day.
 3. **Protect.** Once an entry fills, a stop is placed at 10% of the ATR from the entry level.
-4. **Size.** Whole shares. Each trade risks 1% of the portfolio divided by 20, and a position is at most 4.9% of the portfolio.
+4. **Size.** Whole shares only ([why](#why-orb-trades-whole-shares-only)). Each trade risks 1% of the portfolio divided by 20, and a position is at most 4.9% of the portfolio.
 5. **Exit.** Five minutes before the close (15:55, or 12:55 on a half day), every order is cancelled and every position is closed. The article does it one minute before the close.
 
 **Nothing is meant to stay overnight.** In a backtest, a position found the next morning ends the run with an error. In paper and live, these cases can still leave one:
@@ -705,6 +705,39 @@ It follows [this QuantConnect article](https://www.quantconnect.com/research/184
 - you press Ctrl-C twice.
 
 Such a position has no stop during the night, because the stop ends with the day. ORB closes it at the next open, if it is running then.
+
+#### How ORB chooses its stocks
+
+ORB starts from the list of all US stocks and narrows it twice: once a month, then every morning.
+
+| Step | When | What is kept |
+| --- | --- | --- |
+| All stocks | built before | every US stock, no ETFs. A backtest builds the list itself, with the companies delisted since; paper and live read the file of `uv run batch-universe --all-stocks` |
+| Monthly list | on the last session before the month | price above $5, then the 1,000 stocks with the largest dollar volume (price x shares traded) that day |
+| Morning filters | every session at 09:35 | relative volume above 1 and ATR above $0.50 |
+| Picks | right after | the 20 with the highest relative volume |
+
+- **The monthly list stays the same all month.** March trades the stocks ranked on the last session of February, so nothing from the future is used. ORB ranks them itself and does not use the `cross_momentum` list.
+- **Relative volume** is the volume of today's first five minutes divided by the average of the same five minutes over the 14 sessions before. A value of 3 means three times the usual volume: something is happening in that stock today. A stock with fewer than 10 of these 14 values is left out.
+- **ATR** is the average daily price range over 14 days, in dollars. Below $0.50 the stock moves too little for the stop, which is 10% of it.
+- **Fewer than 20 trades is normal.** Fewer stocks may pass the filters. A picked stock whose first bar ends where it began, or whose size rounds down to 0 shares, keeps its place and is not traded.
+
+#### Why ORB trades whole shares only
+
+Alpaca [accepts no fractional short sale](https://docs.alpaca.markets/us/docs/fractional-trading). Fractions for the longs only would make them larger than the shorts, so ORB rounds every size down to whole shares, in a backtest too.
+
+The smaller the account, the more this matters. With $10,000 a position is at most $490: 9 shares of a $50 stock ($450), 1 share of a $300 stock ($300), and none of a stock above $490. With $2,000 the limit is $98 per position, so a stock above $98 is never traded. **Give the paper account the budget of the backtest ($10,000 by default)**, or the results cannot be compared.
+
+#### Why the account needs $2,000
+
+ORB sells short when a stock falls in the first five minutes: it sells borrowed shares, then buys them back, hopefully at a lower price. Cash alone cannot do this, because buying only earns when the price rises. If the price rises instead, the loss of a short has no upper limit, so the broker wants a guarantee.
+
+Alpaca therefore [allows short selling only with $2,000 or more of equity](https://docs.alpaca.markets/us/docs/margin-and-short-selling) (cash plus the value of the positions).
+
+- It is a minimum, not a fee: the money stays yours.
+- It is in dollars, and it applies to the whole Alpaca account, not to ORB's share of it under Janus.
+- It must stay there: when losses take the account below $2,000, new shorts are no longer allowed. ORB does not start when Alpaca has disabled short selling.
+- A backtest needs no account: its money is simulated.
 
 #### Backtest
 
@@ -722,7 +755,7 @@ uv run agent --start 2016-02-01 --end 2016-12-31 orb backtesting     # 2016-02-0
 #### Before you run it on paper
 
 1. **Build the list of stocks**: `uv run batch-universe --all-stocks`, then again about once a month. Without this file ORB does not start.
-2. **Use a margin account with at least $2,000.** Alpaca allows no short selling below that. ORB checks it when it starts. The old US limit of $25,000 for frequent day trading ("pattern day trader") ended in June 2026.
+2. **Use a margin account with at least $2,000** ([why](#why-the-account-needs-2000)), better $10,000 as in the backtest. The old US limit of $25,000 for frequent day trading ("pattern day trader") ended in June 2026.
 3. **Allow short selling**: `BROKER_ALLOW_SHORT=true` in `env/.env.orb.paper`, or `allow_short` in the [Janus config](#a-strategy-that-sells-short) (then `BROKER_ALLOW_SHORT` is ignored).
 4. **Give ORB an account of its own, or run it under Janus.** Without Janus it sizes its trades on the whole account. Another strategy that starts on the same account would also switch short selling off.
 5. **Choose the feed** with `ALPACA_DATA_FEED`: `iex` (default) is free; `sip` needs Alpaca's paid plan. IEX sees a small part of the market, so most of its picks are not those of a backtest: such a run tests the orders, not the returns.
