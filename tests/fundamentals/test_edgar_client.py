@@ -484,6 +484,19 @@ def test_a_refresh_that_fails_halfway_keeps_the_saved_files(tmp_path: Path, capl
     assert len([record for record in caplog.records if CIK in record.getMessage()]) == 1
 
 
+def test_a_failed_refresh_is_not_tried_again_at_the_next_page(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    sec = moved(tmp_path)
+    sec.save(PAGE_2, table("2023-04-01"), minutes_ago=60)  # both pages disagree with the list
+    sec.answers[PAGE_2] = 503
+
+    with caplog.at_level(logging.WARNING):
+        days = sec.days("2023-03-01")
+
+    assert sec.asked == [LIST, PAGE_1, PAGE_2]
+    assert days[-2:] == ["2023-05-10", "2023-04-01"]
+    assert len([record for record in caplog.records if CIK in record.getMessage()]) == 1
+
+
 def test_a_page_the_new_list_adds_is_refreshed_too(tmp_path: Path) -> None:
     sec = moved(tmp_path)
     sec.save(PAGE_2, table("2023-04-01"), minutes_ago=2 * MONTH)

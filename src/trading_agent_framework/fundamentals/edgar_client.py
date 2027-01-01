@@ -328,6 +328,7 @@ def submission_pages(client: SecEdgarClient, cik: str, recent: dict[str, Any], s
     New filings push older ones to the next page, while the list and the pages are saved at different times: a filing can
     then be on neither, or on a page after the last one the list gives. A page that does not hold the number of filings
     its list gives shows it: both are downloaded again, and the reading starts over.
+    When that fails, the saved copies are read.
 
     Args:
         client: The SEC client.
@@ -341,12 +342,16 @@ def submission_pages(client: SecEdgarClient, cik: str, recent: dict[str, Any], s
     yield recent
     counts = {entry["name"]: entry.get("filingCount") for entry in recent.get("filings", {}).get("files", []) if "name" in entry}
     names = sec.older_pages(recent, since)
+    may_refresh = True
     for name in names:
         page = client.get_submissions_page(name)
         moved = "accessionNumber" in page and counts[name] not in (None, len(page["accessionNumber"]))
-        if moved and not client.saved_together(cik, name) and (renewed := client.refresh_submissions(cik, names)) is not None:
-            yield from submission_pages(client, cik, renewed, since)
-            return
+        if moved and may_refresh and not client.saved_together(cik, name):
+            renewed = client.refresh_submissions(cik, names)
+            if renewed is not None:
+                yield from submission_pages(client, cik, renewed, since)
+                return
+            may_refresh = False  # a try downloads every page: once per read is enough while the SEC fails
         yield page
 
 
