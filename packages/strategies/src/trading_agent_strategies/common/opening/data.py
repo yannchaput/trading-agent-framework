@@ -1,4 +1,4 @@
-"""ORB's backtest data: the shared day caches and paged sources around the all-stocks daily prices. SIP only."""
+"""The backtest data of the opening: the shared day caches and paged sources around the all-stocks daily prices. SIP only."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.data import AllStocksBacktestData
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, listing_key
-from trading_agent_strategies.orb.signals import add_flat_bars, split_ratios
+from trading_agent_strategies.common.opening.bars import add_flat_bars, split_ratios
 
 FEED = "sip"
 OPEN, OPENING_END, CLOSE = time(9, 30), time(9, 35), time(16, 0)
@@ -23,7 +23,7 @@ ATR_BARS = 100  # daily bars read per stock: Wilder's average forgets its first 
 
 
 @dataclass(frozen=True)
-class OrbData:
+class OpeningData:
     """The two sources of a backtest; both serve the same daily bars and sessions.
 
     Attributes:
@@ -35,7 +35,7 @@ class OrbData:
     opening: DayPagedData
 
 
-def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: AlpacaStockDataClient, cache_dir: Path, exit_minutes: int) -> OrbData:
+def opening_data(start: datetime, end: datetime, *, stocks: AllStocks, client: AlpacaStockDataClient, cache_dir: Path, exit_minutes: int) -> OpeningData:
     """Put together the data of a backtest.
 
     Args:
@@ -50,7 +50,7 @@ def orb_data(start: datetime, end: datetime, *, stocks: AllStocks, client: Alpac
     folder, key = cache_dir / "intraday" / FEED, listing_key(stocks)
     opening = DayCache(folder / "5min_0930-0935", intraday_fetch(client, feed=FEED, minutes=5, start=OPEN, end=OPENING_END, stocks=stocks), key=key)
     minutes = DayCache(folder / "1min_0930-1600", intraday_fetch(client, feed=FEED, minutes=1, start=OPEN, end=CLOSE, stocks=stocks), key=key)
-    return OrbData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=partial(add_flat_bars, exit_minutes=exit_minutes)), opening=DayPagedData(daily, opening, keep_days=15))
+    return OpeningData(prices=DayPagedData(daily, minutes, keep_days=1, prepare=partial(add_flat_bars, exit_minutes=exit_minutes)), opening=DayPagedData(daily, opening, keep_days=15))
 
 
 def split_today(stocks: AllStocks, ticker: str, day: date) -> float:

@@ -75,7 +75,7 @@ pattern, so a plain `git add` will not pick it up.
 | `IBKR_HOST`, `IBKR_PORT`, `IBKR_CLIENT_ID` | IBKR trading | `BROKER=ibkr` (all have defaults) |
 | `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_ACCOUNT_NUMBER` | Tastytrade trading | `BROKER=tastytrade`, live |
 | `ALPACA_DATA_API_KEY`, `ALPACA_DATA_API_SECRET`, `ALPACA_DATA_IS_PAPER` | market data and calendar | paper/live (every broker: Alpaca, IBKR, Tastytrade); `AlpacaBacktestData` backtests for historical market data |
-| `ALPACA_DATA_FEED` | `orb`'s opening bars in paper/live | optional: `iex` (default) or `sip` (needs Alpaca's paid plan) |
+| `ALPACA_DATA_FEED` | the opening bars of `orb` and `earnings_open`, and the bids `earnings_open` reads, in paper/live | optional: `iex` (default) or `sip` (needs Alpaca's paid plan); `earnings_open` needs `sip` for live |
 | `ALPACA_NEWS_API_KEY`, `ALPACA_NEWS_API_SECRET` | news tool | a strategy uses the news tool |
 | `LLM_REASONING_EFFORT` | every agent's model calls (`reasoning_effort` in the request) | optional: `low`, `medium`, `high` or `xhigh`; blank sends nothing |
 | `DASHBOARD_DISPLAY` | dashboard Live/Paper picker (the agent ignores it) | `true` to show the strategy in that mode's picker (`BROKER=alpaca` or `tastytrade`); missing means hidden |
@@ -86,7 +86,7 @@ Groups never fall back to each other; with one Alpaca key pair, repeat it in eac
 
 `FRED_API_KEY` is needed only if a strategy wires in `agents.tools.macro_tools` (FRED macro series). Get a free key at <https://fred.stlouisfed.org/docs/api/api_key.html>.
 
-`SEC_EDGAR_USER_AGENT` is needed if a strategy wires in `agents.tools.fundamentals_tools` (SEC company facts/filings) or uses the fundamentals quality screen (`bill_ackman`) or the researcher's SEC tools (`bull_bear`), or reads earnings releases (`release_rank`), or the `insider_trades` strategy (Form 4 filings). SEC's fair-access policy requires a real identity string on every request: `"<app or project name> <contact email>"`.
+`SEC_EDGAR_USER_AGENT` is needed if a strategy wires in `agents.tools.fundamentals_tools` (SEC company facts/filings) or uses the fundamentals quality screen (`bill_ackman`) or the researcher's SEC tools (`bull_bear`), or reads earnings releases (`release_rank`, `earnings_open`), or the `insider_trades` strategy (Form 4 filings). SEC's fair-access policy requires a real identity string on every request: `"<app or project name> <contact email>"`.
 
 `CONGRESS_USER_AGENT` is needed by the `congress_trades` strategy (House Clerk financial disclosures). Same format: `"<app or project name> <contact email>"`.
 
@@ -138,7 +138,7 @@ backtest env file only picks the Tastytrade fee schedule).
 1. Create an OAuth application and a grant at my.tastytrade.com; the grant's refresh token never expires.
 2. Use a **cash** account: the broker refuses to trade live on a margin account. A strategy that sells short is the
    opposite: with `BROKER_ALLOW_SHORT=true` the account must be a **margin** account. Only
-   [`orb`](#orb-live-on-tastytrade) sells short here.
+   [`orb`](#orb-live-on-tastytrade) and [`earnings_open`](#earnings_open-on-paper-or-live) sell short here.
 3. There is no Tastytrade paper trading here: the sandbox clears trades and positions every 24 hours,
    so strategies refuse to run against it. Forward-test on Alpaca paper; the sandbox is for the manual
    checks in `scripts/tests/HOWTO.md`.
@@ -146,7 +146,7 @@ backtest env file only picks the Tastytrade fee schedule).
    of eligible stocks only: a fractional limit or stop is rejected, and a fraction on a non-eligible stock is
    rounded down to whole shares. A dollar amount on an eligible stock goes as a notional market order;
    otherwise it is rounded down to whole shares (with a warning).
-5. Known limitation: some strategy desks (`vwap_pullback`, `congress_trades`, ...; not `orb`) do not yet handle
+5. Known limitation: some strategy desks (`vwap_pullback`, `congress_trades`, ...; not `orb` or `earnings_open`) do not yet handle
    `BrokerUncertainError` (an order whose outcome is unknown after a timeout); read
    `src/trading_agent_framework/brokers/CLAUDE.md` before trading them live on Tastytrade.
 
@@ -215,14 +215,14 @@ gets a fixed dollar budget, keeps its own gains and losses, and never takes cash
 
 ### A strategy that sells short
 
-No strategy may sell short unless its entry in the config says so (`orb` needs it):
+No strategy may sell short unless its entry in the config says so (`orb` and `earnings_open` need it):
 
 ```json
 {"name": "orb", "budget": 3000, "allow_short": true}
 ```
 
 - **One strategy per stock.** Alpaca adds up the positions of all the strategies in a stock, so a strategy that may short shares its stocks with nobody. It cannot open a stock that another strategy is in, nor one the account holds outside Janus. While it is in a stock, no other strategy can open it.
-- **What it costs the others**: their buy of such a stock is refused with `JanusRefusedError`, for `orb` normally between 09:35 and the close. Their sales are never refused for this reason. Strategies that do not short still share stocks as before.
+- **What it costs the others**: their buy of such a stock is refused with `JanusRefusedError`, for `orb` or `earnings_open` normally between 09:35 and the close. Their sales are never refused for this reason. Strategies that do not short still share stocks as before.
 - **The account** must be a margin account with at least $2,000. This counts for the whole account, not for the slice.
 - **To switch the option on**: stop the strategy, edit the config, start it, then restart the other strategies. They read at each buy who may short, but a restart makes every check know it at once.
 - **To switch it off, close the shorts first**: stop the strategy (`orb` then closes its positions, if the market is open), check that the account has no short left, then edit the config. With the option off, `orb` does not start any more, so nothing would close what is left.
@@ -315,14 +315,14 @@ job: a file is checked when a strategy reads it, and only for the company being 
 | Data | Downloaded again when |
 | --- | --- |
 | A company's recent filings list (`submissions/CIK….json`) and its financial figures (`companyfacts/`) | the copy is more than 1 day older than the strategy's date |
-| The same list, read for earnings releases (`diamonds`, `earnings_drift`, `release_rank`) or by `insider_trades` | the copy is older than the strategy's current time |
+| The same list, read for earnings releases (`diamonds`, `earnings_drift`, `earnings_open`, `release_rank`) or by `insider_trades` | the copy is older than the strategy's current time |
 | The older pages of that list (`…-submissions-001.json`) | the list is newer than the page and gives it another number of filings |
 | Filing texts, press releases, daily indexes, quarterly company tables | never: once published, they do not change |
-| The list of tickers (`company_tickers.json`) | only when a stock universe is built, if the copy is more than 1 day old |
+| The list of tickers (`company_tickers.json`) | when a stock universe is built, if the copy is more than 1 day old; each day before the open by `earnings_open` in paper and live |
 
 - **The date that counts is the strategy's**, so in a backtest a saved copy is reused for every simulated day before it
   was saved, and downloaded again only for later days. A filing is still shown only from the time it was public.
-- **If the SEC does not answer**, the saved copy is used, with a warning in the log.
+- **If the SEC does not answer**, the saved copy is used, with a warning in the log. Exception: `earnings_open` never uses an old copy of a company's filings, because this morning's release could be missing from it.
 - **To force a refresh**, delete the file. Its age is its modification date, so copy the cache with `cp -p` or `rsync -a`.
 
 ### 📊 Strategy Dashboard
@@ -453,7 +453,7 @@ It needs `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT`, also in the `backtesting` e
 uv run --env-file env/.env.<strategy>.paper batch-universe --all-stocks --history --start YYYY-MM [--end YYYY-MM]
 ```
 
-It caches in `cache/universe_all_stocks/` and `cache/sec/`. `orb` uses both: the list in paper and live, the history (which it builds by itself) in backtests.
+It caches in `cache/universe_all_stocks/` and `cache/sec/`. `orb` and `earnings_open` use both: the list in paper and live, the history (which they build by themselves) in backtests.
 
 ### 📈 `bill_ackman` — Bill Ackman portfolio (researcher, short seller, trader)
 
@@ -821,6 +821,69 @@ If you ran ORB live on another account before, move its state file away first (s
 - **A stop becomes a market order when the quote touches its price**, even if no trade took place there. It can fill at a worse price than the stop. A backtest looks at trades only.
 - **Cheap shorts need more money.** A new short takes 50% of its value or $10 a share, whichever is larger. 100 shares at $6 are worth $600 but take $1,000. Tastytrade can refuse such an order when the buying power is too low, and ORB skips the stock.
 - **Only stocks that are easy to borrow are shorted.** The lender can still ask for the shares back, and borrowing can cost a fee. The backtest knows neither.
+
+### 📈 `earnings_open` — The opening move of stocks that just reported earnings (no LLM)
+
+| Field | Value |
+| --- | --- |
+| **File** | `strategies/earnings_open/agent_earnings_open.py` (`EarningsOpenStrategy`) |
+| **Model** | none: code only, no LLM, no news |
+| **Asset universe** | the monthly list of [`orb`](#how-orb-chooses-its-stocks): 1,000 US stocks above $5; no ETFs. Backtests include the companies delisted since |
+| **Agent frequency** | entries once a day, just after 09:35 ET; in paper/live the orders are checked every minute |
+| **Trading modes** | backtest, paper (Alpaca), live (Alpaca or Tastytrade) |
+| **Benchmark** | SPY |
+| **Env file** | `env/.env.earnings_open.<mode>`: `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT` in every mode; `BROKER` (whose fees to charge) in backtests; the broker keys, `BROKER_ALLOW_SHORT` and `ALPACA_DATA_FEED` in paper/live |
+
+When a company publishes its results, its stock often jumps at the next open and keeps going the same way during the day. This strategy trades that move, for a few stocks a day. Some days it trades nothing. The main values are in `EarningsOpenParameters` and `OpeningParameters` (the two `parameters.py`).
+
+1. **Pick.** At 09:35 it keeps a stock of the monthly list when all of this is true:
+   - the company published its results since the last close: it sent them to the SEC (the US market authority) between 16:00 on the last trading day and 09:30 today;
+   - the volume of the first five minutes is more than 5 times the usual one;
+   - the stock usually moves by more than $0.50 a day;
+   - trading it is cheap: the estimated cost of one order is below 0.15% of the price. This cost is half of the spread, the gap between the buying and the selling price.
+2. **Direction.** The stock opened above yesterday's close and rose in the first five minutes: it buys. It opened below and fell: it sells short. Both must agree, or there is no trade. A jump of 50% or more is left out.
+3. **Size.** 20% of the portfolio when the volume is more than 10 times the usual one, 10% otherwise. Whole shares only: with $10,000, a stock above $1,000 is skipped at the 10% size, and one above $2,000 at the 20% size.
+4. **Total.** At most 98% of the portfolio is invested, longs and shorts added. When the day's trades need more, all are made smaller in the same proportion. The other 2% stays free, because prices move while the orders are sent.
+5. **Enter.** An order at the market price, as soon as the first five minutes are known. An entry that has not filled at 09:40 is cancelled.
+6. **Protect.** Once an entry fills, a stop is placed 15% away. It is there for accidents only, and is almost never reached.
+7. **Exit.** Everything is closed five minutes before the close (15:55, or 12:55 on a half day). Nothing is meant to stay overnight. The cases that can still leave a position are [those of `orb`](#-orb--opening-range-breakout-on-stocks-in-play-long-and-short-no-llm).
+
+**Blocked shorts.** When a stock has fallen 10% in a day, a US rule forbids selling it short at the price buyers offer (the bid), until the end of the next day. For such a stock the strategy offers its shares one cent above the bid, and waits for a buyer until 09:40. Without a buyer there is no trade.
+
+#### What to expect from `earnings_open`
+
+- **About 11% a year** on the years of the test (2017 to August 2024), once the trading costs are taken off. This is an estimate from the past, **not a promise**.
+- **Falls of 20 to 25% are possible**, and a whole year can end with a loss: a backtest of 2023 lost 6.6% once every cost was counted, and 2019 was weak too.
+- **The cost of borrowing shares for the shorts is not in these figures.** Nobody measured it, nor how often a stock cannot be borrowed.
+
+#### Backtest of `earnings_open`
+
+```bash
+uv run agent earnings_open backtesting                                         # the last two years
+uv run agent --start 2017-01-03 --end 2024-08-30 earnings_open backtesting     # the years of the test
+```
+
+- **The first run of a long window is slow**, for the same reasons as [`orb`](#backtest). It also downloads the list of SEC filings of the companies it looks at. If the SEC does not answer, the run stops with an error: start it again.
+- **Costs**: 0.10% is taken off at each entry and each exit, plus the fees of `BROKER`.
+- **Shorts look too easy**: every stock can be shorted, for free. A backtest does not know the bid, so a blocked short is offered one cent above the last price of the first five minutes.
+- **These years are not new proof.** The rules were chosen and tested on them. Only days that come after can confirm them.
+
+#### `earnings_open` on paper or live
+
+Follow the steps of `orb` [before paper](#before-you-run-it-on-paper), [while it runs](#running-it-on-paper-or-live) and [on Tastytrade](#orb-live-on-tastytrade), with `earnings_open` in the place of `orb` in the commands and the names of the env files and the state file. What is different:
+
+- **The account**: a margin account with at least $2,000 that may sell short, as for `orb`. Do not run both strategies on the same account, under Janus either: they often pick the same stocks. Without Janus their positions mix; with Janus the first one in a stock keeps the other out, and that is normally `orb`.
+- **`SEC_EDGAR_USER_AGENT` is needed in paper and live too.** Without it the strategy does not start.
+- **`ALPACA_DATA_FEED=sip`** (Alpaca's paid plan) is needed **for live**, and for a paper run that says something about returns. The free `iex` sees a small part of the market: the picks differ, the spread is **not checked** and blocked shorts are skipped. Use `iex` only on paper, to test the orders. **Live refuses to start on `iex`**; if trades of an earlier run are still open, it starts, closes them and enters nothing.
+- **Run `scripts/tests/smoke_alpaca_short.py` before paper**, and `scripts/tests/live_check_tastytrade_short.py` before Tastytrade live (real money; it reads `env/.env.orb.live`, so that file must hold the keys of the account `earnings_open` will use). Each must exit with 0. `orb` may ignore a failure of the short sale by limit, `earnings_open` may not.
+- **If the SEC does not answer** for one stock, that stock is skipped. If it answers for none, the strategy tries again each minute until 09:40, then trades nothing that day.
+- **On a very full day with many shorts, the last order can be refused**: Alpaca counts a short 3% above its price. The strategy then skips it.
+
+```bash
+uv run agent earnings_open paper              # alone on its account
+uv run agent --janus earnings_open paper      # under Janus (Alpaca only)
+uv run agent earnings_open live               # real money
+```
 
 ### 📈 `earnings_drift` — Post-earnings announcement drift (PEAD)
 

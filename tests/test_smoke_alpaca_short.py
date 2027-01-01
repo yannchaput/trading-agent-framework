@@ -16,17 +16,20 @@ from alpaca.trading.requests import ClosePositionRequest, OrderRequest
 from scripts.tests import smoke_alpaca_short as smoke
 from tests.fakes import (
     FakeClock,
+    FakeStockHistoricalDataClient,
     FakeTradingClient,
     et,
     make_alpaca_account,
     make_alpaca_account_configuration,
     make_alpaca_order,
     make_alpaca_position,
+    make_alpaca_trade,
     make_api_error,
     make_session,
 )
 
 from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
+from trading_agent_framework.brokers.alpaca.data import AlpacaMarketData
 from trading_agent_framework.config.env import AlpacaCredentials
 from trading_agent_framework.utils.errors import BrokerError
 
@@ -77,6 +80,15 @@ def _no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(smoke, "POLL_INTERVAL_SECONDS", 0.0)
 
 
+def _broker(client: FakeTradingClient) -> AlpacaBroker:
+    """A broker that may short, with F's last trade at $10."""
+    prices = FakeStockHistoricalDataClient()
+    prices.trades = {"F": make_alpaca_trade("F", 10.0)}
+    broker = AlpacaBroker("smoke-test", client, market_data=AlpacaMarketData(prices, client))
+    broker.allow_short = True
+    return broker
+
+
 def _clean_up(client: _Account) -> bool:
     return smoke._clean_up(AlpacaBroker("smoke-test", client))
 
@@ -120,8 +132,7 @@ def _run_main(monkeypatch: pytest.MonkeyPatch, client: FakeTradingClient, *, at:
     creds = AlpacaCredentials(api_key="k", api_secret="s")
 
     def from_credentials(cls: type, name: str, **kwargs: object) -> AlpacaBroker:
-        broker = AlpacaBroker(name, client)
-        broker.allow_short = True
+        broker = _broker(client)
         broker.configure_account(no_shorting=False)
         return broker
 
@@ -193,6 +204,7 @@ class _Venue(FakeTradingClient):
             side=order_data.side,
             status="filled" if market else "new",
             submitted_at=self.now,
+            limit_price=getattr(order_data, "limit_price", None),
             filled_avg_price="10" if market else None,
             filled_qty=str(order_data.qty) if market else "0",
         )
@@ -236,10 +248,9 @@ class _Venue(FakeTradingClient):
 )
 def test_the_answers_about_a_close_sent_during_a_cancel(capsys: pytest.CaptureFixture[str], refuses: bool, reads: int, verdict: str, attempts: int) -> None:
     client = _Venue(refuses=refuses, reads_to_cancel=reads)
-    broker = AlpacaBroker("smoke-test", client)
-    broker.allow_short = True
+    broker = _broker(client)
 
-    assert smoke._trade(broker, client) == [verdict, verdict]
+    assert smoke._trade(broker, client) == ["PASS", verdict, verdict]
 
     out = capsys.readouterr().out
     assert f"\n{verdict}: the cover of a short sent while its stop is being cancelled is refused" in out
@@ -252,8 +263,7 @@ def test_the_answers_about_a_close_sent_during_a_cancel(capsys: pytest.CaptureFi
 @pytest.mark.parametrize(("error", "raised"), [(TimeoutError("no answer"), BrokerError), (KeyboardInterrupt(), KeyboardInterrupt)])
 def test_a_cover_without_an_answer_proves_nothing_and_leaves_nothing_behind(error: BaseException, raised: type[BaseException]) -> None:
     client = _Venue(refuses=True, reads_to_cancel=3)
-    broker = AlpacaBroker("smoke-test", client)
-    broker.allow_short = True
+    broker = _broker(client)
     client.error = error
 
     with pytest.raises(raised):
@@ -326,7 +336,11 @@ def test_a_second_interrupt_during_the_cleanup_still_says_what_is_open(monkeypat
     _stream(monkeypatch)
     client = _Venue(refuses=True, reads_to_cancel=3)
 
-    def interrupt(*args: object) -> None:
+    cancel = client.cancel_order_by_id
+
+    def interrupt(order_id: str) -> None:
+        if client.orders[order_id].type is not OrderType.STOP:
+            return cancel(order_id)
         if how == "ctrl-c":
             raise KeyboardInterrupt
         os.kill(os.getpid(), signal.SIGTERM)
@@ -349,3 +363,157 @@ def test_what_is_open_is_not_known_when_alpaca_does_not_answer(monkeypatch: pyte
     smoke._print_what_is_open(AlpacaBroker("smoke-test", client))
     out = capsys.readouterr().out
     assert "F is still open on the paper account" in out and "cannot be read" in out
+
+
+# --- the short sale entered with a limit order ------------------------------------------------
+
+
+def _limits(client: _Venue) -> list[Order]:
+    return [order for order in client.orders.values() if order.type is OrderType.LIMIT]
+
+
+def test_a_short_by_limit_rests_far_above_the_price_and_is_cancelled_first(capsys: pytest.CaptureFixture[str]) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=3)
+
+    assert smoke._trade(_broker(client), client)[0] == "PASS"
+
+    sent = client.submitted[0]
+    assert (sent.type, sent.side, D(str(sent.qty)), D(str(getattr(sent, "limit_price", None)))) == (OrderType.LIMIT, OrderSide.SELL, D(10), D("12"))
+    assert [order.status for order in _limits(client)] == [OrderStatus.CANCELED]
+    assert "PASS: a short sale by limit far above the price" in capsys.readouterr().out
+
+
+def test_a_limit_price_that_alpaca_shows_differently_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stream(monkeypatch, *IN_PARTS)
+    client = _Venue(refuses=True, reads_to_cancel=3)
+    read = client.get_order_by_id
+
+    def other_price(order_id: str) -> Order:
+        order = read(order_id)
+        return order.model_copy(update={"limit_price": "11"}) if order.type is OrderType.LIMIT else order
+
+    monkeypatch.setattr(client, "get_order_by_id", other_price)
+
+    assert _run_main(monkeypatch, client) == 1
+    assert [order.status for order in _limits(client)] == [OrderStatus.CANCELED] and client.held == 0
+
+
+def _stops(client: _Venue) -> list[Order]:
+    return [order for order in client.orders.values() if order.type is OrderType.STOP]
+
+
+def _refusing(monkeypatch: pytest.MonkeyPatch, client: _Venue, how: str) -> None:
+    """Alpaca says no to the limit order, at once or after it has taken it."""
+    send = client.submit_order
+
+    def refused(order_data: OrderRequest) -> Order:
+        if order_data.type is not OrderType.LIMIT:
+            return send(order_data)
+        if how == "at once":
+            raise make_api_error(422)
+        order = send(order_data)
+        client._set(str(order.id), status=OrderStatus.REJECTED)
+        return client.orders[str(order.id)]
+
+    monkeypatch.setattr(client, "submit_order", refused)
+
+
+@pytest.mark.parametrize(("how", "says"), [("at once", "Alpaca refused it"), ("after it took it", "rejected")])
+def test_a_refused_short_by_limit_fails_and_leaves_orbs_answers(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], how: str, says: str) -> None:
+    _stream(monkeypatch, *IN_PARTS)
+    client = _Venue(refuses=True, reads_to_cancel=3)
+    _refusing(monkeypatch, client, how)
+
+    assert _run_main(monkeypatch, client) == 1
+
+    out = capsys.readouterr().out
+    assert says in out and "FAIL: a short sale by limit" in out
+    assert "PASS: the cover of a short" in out and "PASS: the sale of a long" in out
+    assert "earnings_open must not run on paper" in out and "ORB is not concerned" in out and "ORB must not run" not in out
+    assert len(_stops(client)) == 2 and client.held == 0
+
+
+@pytest.mark.parametrize(("refuses", "reads", "also"), [(False, 3, "ORB must not run"), (True, 0, "A NOT SEEN is not a proof")])
+def test_a_failed_limit_check_does_not_hide_orbs_own_answers(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], refuses: bool, reads: int, also: str) -> None:
+    _stream(monkeypatch, *IN_PARTS)
+    client = _Venue(refuses=refuses, reads_to_cancel=reads)
+    _refusing(monkeypatch, client, "at once")
+
+    assert _run_main(monkeypatch, client) == 1
+    assert also in capsys.readouterr().out
+
+
+def test_a_short_by_limit_without_an_answer_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=0)
+    send = client.submit_order
+
+    def no_answer(order_data: OrderRequest) -> Order:
+        send(order_data)
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(client, "submit_order", no_answer)
+
+    with pytest.raises(BrokerError):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1 and [order.status for order in _limits(client)] == [OrderStatus.CANCELED]
+
+
+def test_an_unconfirmed_cancel_of_the_short_by_limit_stops_the_run(capsys: pytest.CaptureFixture[str]) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=10**9)
+
+    with pytest.raises(smoke.SmokeTestFailure, match="to be canceled"):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1
+    assert "F is still open on the paper account" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("filled", "held"), [("3", -3), ("3", 0), ("0", -3)], ids=["partial fill", "fill not in the positions yet", "position only"])
+def test_any_fill_or_position_after_the_cancel_stops_the_run(monkeypatch: pytest.MonkeyPatch, filled: str, held: int) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=0)
+    cancel = client.cancel_order_by_id
+
+    def with_a_fill(order_id: str) -> None:
+        cancel(order_id)
+        client._set(order_id, filled_qty=filled)
+        client.held = D(held)
+
+    monkeypatch.setattr(client, "cancel_order_by_id", with_a_fill)
+
+    with pytest.raises(smoke.SmokeTestFailure, match="short sale by limit"):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1 and client.held == 0
+
+
+def test_a_short_by_limit_that_fills_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=3)
+    send = client.submit_order
+
+    def filled(order_data: OrderRequest) -> Order:
+        order = send(order_data)
+        if order_data.type is OrderType.LIMIT:
+            client._set(str(order.id), status=OrderStatus.FILLED)
+            client.held = D(-10)
+        return client.orders[str(order.id)]
+
+    monkeypatch.setattr(client, "submit_order", filled)
+
+    with pytest.raises(smoke.SmokeTestFailure, match="filled instead of new"):
+        smoke._trade(_broker(client), client)
+    assert client.held == 0
+
+
+def test_an_interrupt_while_the_short_by_limit_works_cancels_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=0)
+    read = client.get_order_by_id
+    interrupts = [KeyboardInterrupt()]
+
+    def interrupted(order_id: str) -> Order:
+        if interrupts:
+            raise interrupts.pop()
+        return read(order_id)
+
+    monkeypatch.setattr(client, "get_order_by_id", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        smoke._trade(_broker(client), client)
+    assert [order.status for order in _limits(client)] == [OrderStatus.CANCELED] and client.held == 0

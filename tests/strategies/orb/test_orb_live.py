@@ -36,13 +36,14 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
 from trading_agent_strategies.common.json_state import atomic_write_json
+from trading_agent_strategies.common.opening import strategy as opening_strategy
+from trading_agent_strategies.common.opening.bars import Pick
+from trading_agent_strategies.common.opening.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
+from trading_agent_strategies.common.opening.lost_orders import SentOrder
+from trading_agent_strategies.common.opening.state import OpeningState, encode_state, load_state, lock_state
+from trading_agent_strategies.common.opening.trades import OpeningTrade
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
-from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
-from trading_agent_strategies.orb.trades import OrbTrade
 
 NEXT_DAY = date(2016, 3, 16)
 OPEN, CLOSED = OrderIntent.OPEN, OrderIntent.CLOSE
@@ -129,8 +130,8 @@ class LiveDay:
         self.sent: list[tuple[datetime, Order]] = []
         self.set_list("AAA", "BBB")
         monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: self.trading)
-        monkeypatch.setattr(agent_orb, "build_stock_data_client", lambda credentials: self.market)
-        monkeypatch.setattr(agent_orb, "default_output_dir", lambda: folder)
+        monkeypatch.setattr(opening_strategy, "build_stock_data_client", lambda credentials: self.market)
+        monkeypatch.setattr(opening_strategy, "default_output_dir", lambda: folder)
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
         monkeypatch.delenv("ALPACA_DATA_FEED", raising=False)
@@ -671,6 +672,14 @@ def test_a_split_effective_today_is_read_from_the_adjusted_bars(day: LiveDay, mo
     assert (seen[0]["AAA"].relative_volume, seen[0]["AAA"].atr) == pytest.approx((3.0, 2.0))
 
 
+def test_the_previous_day_of_a_live_morning_is_the_last_session_before_it(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[date] = []
+    choose = OrbStrategy.choose
+    monkeypatch.setattr(OrbStrategy, "choose", lambda self, candidates, previous_day: (seen.append(previous_day), choose(self, candidates, previous_day))[1])
+    day.run(_at(DAY, "08:00"))
+    assert seen == [DAYS[DAYS.index(DAY) - 1]]
+
+
 # --- late starts -----------------------------------------------------------------------
 
 
@@ -758,9 +767,9 @@ def test_a_failed_selection_is_tried_again_until_the_deadline(day: LiveDay) -> N
 # --- the state file --------------------------------------------------------------------
 
 
-def _full_state() -> OrbState:
+def _full_state() -> OpeningState:
     now = _at(DAY, "09:35")
-    trade = OrbTrade(
+    trade = OpeningTrade(
         symbol="AAA",
         side=PositionSide.LONG,
         entry_level=D("101"),
@@ -776,12 +785,19 @@ def _full_state() -> OrbState:
         skip_passes=1,
         day=DAY,
     )
-    waiting = OrbTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", day=DAY)
+    waiting = OpeningTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", entry_type=OrderType.LIMIT, day=DAY)
     entry = Order("orb", Asset("BBB"), OrderSide.SELL, order_type=OrderType.STOP, quantity=D(24), stop_price=D(49), intent=OPEN, client_order_id="orb:b1", identifier="b1")
     close = Order("orb", Asset("DDD"), OrderSide.SELL, quantity=D(2), intent=CLOSED, client_order_id="orb:d1", identifier="d1")
     pick = Pick("BBB", PositionSide.SHORT, D(49), D("49.80"), D(24), 2.5, 8.0)
-    return OrbState(
-        day=DAY, month="2016-03", month_list=["BBB", "AAA"], trades={"AAA": trade, "CCC": waiting}, sent=[SentOrder(entry, now, pick), SentOrder(close, now, None)], cancelled_at={"s1": now}
+    limit = Order("orb", Asset("EEE"), OrderSide.SELL, order_type=OrderType.LIMIT, quantity=D(7), limit_price=D("20.01"), intent=OPEN, client_order_id="orb:l1", identifier="l1")
+    limit_pick = Pick("EEE", PositionSide.SHORT, D("20.01"), D("20.50"), D(7), 6.0, 3.0, OrderType.LIMIT)
+    return OpeningState(
+        day=DAY,
+        month="2016-03",
+        month_list=["BBB", "AAA"],
+        trades={"AAA": trade, "CCC": waiting},
+        sent=[SentOrder(entry, now, pick), SentOrder(close, now, None), SentOrder(limit, now, limit_pick)],
+        cancelled_at={"s1": now},
     )
 
 
@@ -789,7 +805,7 @@ def test_the_state_survives_the_file(day: LiveDay) -> None:
     day.start(_at(DAY, "08:00"))
     state = _full_state()
     assert atomic_write_json(day.state, encode_state(state), log=day.strategy._log)
-    loaded = load_state(day.state)
+    loaded = load_state(day.state, "orb")
     assert dataclasses.replace(loaded, sent=[]) == dataclasses.replace(state, sent=[])
     assert [dataclasses.asdict(sent.order) for sent in loaded.sent] == [dataclasses.asdict(sent.order) for sent in state.sent]
     assert [(sent.at, sent.pick) for sent in loaded.sent] == [(sent.at, sent.pick) for sent in state.sent]
@@ -811,12 +827,13 @@ def _without(field: str) -> Callable[[str], str]:
         lambda text: "",
         lambda text: text[:50],
         lambda text: "[]",
-        lambda text: text.replace('"version": 1', '"version": 99'),
+        lambda text: text.replace('"version": 2', '"version": 99'),
+        lambda text: text.replace('"version": 2', '"version": 1'),
         lambda text: text.replace("100.80", "a lot"),
         _without("day"),
         _without("quantity"),
     ],
-    ids=["empty", "cut", "not an object", "another version", "not a number", "no day", "no quantity"],
+    ids=["empty", "cut", "not an object", "another version", "the version before", "not a number", "no day", "no quantity"],
 )
 def test_an_unreadable_state_stops_the_start_and_is_left_as_it_is(day: LiveDay, damage: Callable[[str], str]) -> None:
     day.start(_at(DAY, "08:00"))
@@ -849,8 +866,8 @@ def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatc
     else:
         monkeypatch.setattr(day.strategy, "get_positions", _interrupt)
         day.strategy.executor.run()
-    assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
-    lock_state(day.state).close()  # free again
+    assert any("AAA" in message and "12 shares long" in message and "orb did not start" in message for message in _logged(caplog))
+    lock_state(day.state, "orb").close()  # free again
 
 
 def _cannot_short(day: LiveDay, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
@@ -939,7 +956,7 @@ def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> N
     first = day.start(_at(DAY, "08:00"))
     first.initialize()
     second = OrbStrategy(day.broker, mode=TradingMode.PAPER, project_root=day.folder, settings=day.settings)
-    with pytest.raises(FatalStrategyError, match="another ORB process"):
+    with pytest.raises(FatalStrategyError, match="another orb process"):
         second.initialize()
     end_processes()
     second.initialize()
@@ -949,13 +966,13 @@ def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> N
 
 def test_the_lock_goes_with_a_process_that_is_killed(tmp_path: Path) -> None:
     path = tmp_path / "orb_state_paper.json"
-    code = f"from pathlib import Path; from trading_agent_strategies.orb.state import lock_state; lock = lock_state(Path({str(path)!r})); print('locked', flush=True); input()"
+    code = f"from pathlib import Path; from trading_agent_strategies.common.opening.state import lock_state; lock = lock_state(Path({str(path)!r}), 'orb'); print('locked', flush=True); input()"
     with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
         assert other.stdout is not None and other.stdout.readline() == "locked\n"
-        with pytest.raises(FatalStrategyError, match="another ORB process"):
-            lock_state(path)
+        with pytest.raises(FatalStrategyError, match="another orb process"):
+            lock_state(path, "orb")
         other.kill()
-    lock_state(path).close()
+    lock_state(path, "orb").close()
 
 
 def test_a_backtest_beside_a_paper_run_needs_no_lock(day: LiveDay) -> None:
@@ -1010,7 +1027,7 @@ def test_without_a_state_file_no_entry_is_sent_but_the_closes_are(day: LiveDay, 
     day.breakouts(NEXT_DAY)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
-    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "atomic_write_json", lambda *args, **kwargs: False))
+    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(opening_strategy, "atomic_write_json", lambda *args, **kwargs: False))
     day.strategy.executor.run()
     assert day.markets() == [("15 15:55", "AAA"), ("15 15:55", "BBB")]
     assert day.entries() == ["AAA", "BBB"]  # of the first day only
@@ -1024,7 +1041,7 @@ def test_the_state_is_written_only_when_it_changed(day: LiveDay, monkeypatch: py
         written.append(json.dumps(payload, default=str))
         return True
 
-    monkeypatch.setattr(agent_orb, "atomic_write_json", note)
+    monkeypatch.setattr(opening_strategy, "atomic_write_json", note)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
     day.strategy.executor.run()
@@ -1050,6 +1067,71 @@ def test_a_full_disk_is_told_once_until_saving_works_again(day: LiveDay, caplog:
     assert len([message for message in _logged(caplog, logging.WARNING) if "could not be saved" in message]) == 2
     assert len([message for message in _logged(caplog, logging.INFO) if "can be saved again" in message]) == 1
     assert len([order for _, order in day.sent if order.intent is CLOSED]) == 4 and day.broker.positions == []
+
+
+# --- limit entries ------------------------------------------------------------------------
+
+
+def _short_bbb_at_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The day's only trade is a short of BBB at 50.01 or above."""
+    pick = Pick("BBB", PositionSide.SHORT, D("50.01"), D("50.50"), D(24), 2.5, 8.0, OrderType.LIMIT)
+    monkeypatch.setattr(agent_orb, "select", lambda *args: [pick])
+
+
+def test_a_limit_entry_works_until_the_check_of_0940(any_day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = any_day
+    _short_bbb_at_a_limit(monkeypatch)
+    day.start(_at(DAY, "08:00"))
+    cancelled: list[str] = []
+    cancel = day.broker.cancel_order
+
+    def note(order: Order) -> None:
+        cancelled.append(f"{day.clock.now():%H:%M:%S}")
+        cancel(order)
+
+    day.broker.cancel_order = note
+    day.strategy.executor.run()
+    assert day.orders() == [("09:35", "BBB", OrderSide.SELL, OrderType.LIMIT)]
+    assert cancelled == ["09:40:00"] and day.strategy.desk.trades == {}
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_limit_entry_found_by_a_restart_after_the_deadline_is_cancelled_at_once(any_day: LiveDay, monkeypatch: pytest.MonkeyPatch, answered: bool) -> None:
+    day = any_day
+    _short_bbb_at_a_limit(monkeypatch)
+    day.start(_at(DAY, "08:00"))
+    if answered:
+        day.clock.at(_at(DAY, "09:37"), day.kill)
+    else:
+        day.die_on_next_submit()
+    day.dies()
+    day.start(_at(DAY, "11:00"))
+    day.clock.at(_at(DAY, "11:01"), day.kill)
+    day.dies()
+    assert [order.asset.symbol for order in day.broker.canceled] == ["BBB"]
+    assert day.entries() == ["BBB"] and day.strategy.desk.trades == {}
+
+
+def test_from_the_exit_time_on_the_late_entries_are_left_to_the_exit(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check of 15:54 takes until after 15:55."""
+    day.start(_at(DAY, "08:00"))
+    desk = day.strategy.desk
+    reconcile, cancel_late = desk.reconcile, desk.cancel_late_entries
+    calls: list[datetime] = []
+
+    def slow(until: datetime | None = None) -> None:
+        reconcile(until)
+        if day.clock.now() >= _at(DAY, "15:54"):
+            day.clock.advance(70)
+
+    def note() -> None:
+        calls.append(day.clock.now())
+        cancel_late()
+
+    monkeypatch.setattr(desk, "reconcile", slow)
+    monkeypatch.setattr(desk, "cancel_late_entries", note)
+    day.strategy.executor.run()
+    assert (calls[0], calls[-1]) == (_at(DAY, "09:40"), _at(DAY, "15:53"))
 
 
 # --- crash and restart -------------------------------------------------------------------

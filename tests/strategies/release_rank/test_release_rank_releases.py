@@ -35,7 +35,7 @@ class FakeEdgar:
             raise FundamentalsNotFoundError("no such ticker")
         return f"cik-{symbol}"
 
-    def get_submissions_payload(self, cik: str, *, as_of: Any, max_age_days: int) -> dict[str, Any]:
+    def get_submissions_payload(self, cik: str, *, as_of: Any, max_age_days: int, fresh_only: bool) -> dict[str, Any]:
         if cik == "cik-DOWN":
             raise FundamentalsError("the SEC does not answer")
         files = [{"name": "older.json", "filingTo": "2026-09-01"}] if self.older else []

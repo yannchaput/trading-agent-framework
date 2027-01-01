@@ -25,8 +25,8 @@ from trading_agent_framework.config.env import AlpacaCredentials, load_strategy_
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_strategies.common.all_stocks import build
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, listing_key
+from trading_agent_strategies.common.opening.universe import backtest_lists
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.universe import backtest_lists
 
 CACHE = Path("cache/orb_earnings_quality")
 LISTS = CACHE / "lists.json"  # month -> tickers

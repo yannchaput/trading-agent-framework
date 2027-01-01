@@ -23,10 +23,12 @@ from trading_agent_framework.entities.enums import OrderSide
 from trading_agent_framework.utils.errors import BacktestError, FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.opening import strategy as opening_strategy
+from trading_agent_strategies.common.opening.bars import Candidate
+from trading_agent_strategies.common.opening.desk import Desk
+from trading_agent_strategies.common.opening.strategy import OpeningStrategy
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Candidate
 
 DAYS = weekdays(date(2016, 1, 4), date(2016, 4, 29))
 DAY = date(2016, 3, 15)
@@ -123,7 +125,7 @@ class Rig:
         self.closes: dict[date, str] = {}  # early closes
         self.stocks: AllStocks | None = None
         self.candidates: list[dict[str, Candidate]] = []  # what each day's selection was given
-        self.strategy: OrbStrategy | None = None
+        self.strategy: OpeningStrategy | None = None
         self._trading = FakeTradingClient()
         select = agent_orb.select
 
@@ -132,8 +134,8 @@ class Rig:
             return select(candidates, *args)
 
         monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: self._trading)
-        monkeypatch.setattr(agent_orb, "build_stock_data_client", lambda credentials: self.market)
-        monkeypatch.setattr(agent_orb, "orb_stocks", lambda start, end: self.stocks)
+        monkeypatch.setattr(opening_strategy, "build_stock_data_client", lambda credentials: self.market)
+        monkeypatch.setattr(opening_strategy, "opening_stocks", lambda start, end: self.stocks)
         monkeypatch.setattr(agent_orb, "select", spy)
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
@@ -149,7 +151,7 @@ class Rig:
             self.market.opening |= {("AAA", day): UP, ("BBB", day): DOWN}
             self.market.minutes |= {("AAA", day): A_MINUTES, ("BBB", day): B_MINUTES}
 
-    def run(self, first: date = DAY, last: date = DAY, *, strategy: type[OrbStrategy] = OrbStrategy, settings: OrbParameters | None = None) -> BacktestResult:
+    def run(self, first: date = DAY, last: date = DAY, *, strategy: type[OpeningStrategy] = OrbStrategy, settings: OrbParameters | None = None) -> BacktestResult:
         if self.stocks is None:
             self.list_stocks(_a_and_b())
         self._trading.calendar_response = [make_alpaca_calendar(day.isoformat(), close_at=self.closes.get(day, "16:00")) for day in DAYS]
@@ -367,14 +369,14 @@ def test_a_failed_download_ends_the_run(rig: Rig, timeframe: str) -> None:
 @pytest.mark.parametrize("damage", [Path.unlink, lambda path: path.write_bytes(b"not a parquet file")], ids=["missing", "corrupt"])
 def test_a_price_file_that_cannot_be_read_ends_the_run(rig: Rig, monkeypatch: pytest.MonkeyPatch, damage: Callable[[Path], object]) -> None:
     rig.trade_a_and_b(DAY)
-    ranked = agent_orb.backtest_lists
+    ranked = opening_strategy.backtest_lists
 
     def damaged_once_ranked(*args: Any) -> Any:
         lists = ranked(*args)
         damage(rig.folder / "universe" / "bars" / "BBB.parquet")
         return lists
 
-    monkeypatch.setattr(agent_orb, "backtest_lists", damaged_once_ranked)
+    monkeypatch.setattr(opening_strategy, "backtest_lists", damaged_once_ranked)
 
     with pytest.raises(BacktestError, match="arquet") as failure:
         rig.run()

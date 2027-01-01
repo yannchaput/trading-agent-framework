@@ -18,7 +18,7 @@ from tests.strategies.orb.test_orb_desk import CLOSE, LONG_PICK, SELL, SHORT_PIC
 from trading_agent_framework.entities.enums import OrderEvent, OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError, OrderValidationError
-from trading_agent_strategies.orb.signals import Pick
+from trading_agent_strategies.common.opening.bars import Pick
 
 EXIT = et(2026, 9, 1, 15, 59)
 

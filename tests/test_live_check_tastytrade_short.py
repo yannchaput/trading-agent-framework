@@ -94,6 +94,7 @@ class _Account(TastytradeVenue):
 
 ROUND_TRIPS = [
     ("Stop", "Sell to Open"),
+    ("Limit", "Sell to Open"),
     ("Market", "Sell to Open"),
     ("Stop", "Buy to Close"),
     ("Market", "Buy to Close"),
@@ -148,7 +149,7 @@ def test_a_good_account_passes_every_check_and_ends_flat(run: SimpleNamespace, c
     assert all(body["legs"][0]["quantity"] == "1" for _, body in run.account.sent)
     assert [body["stop-trigger"] for _, body in run.account.sent if body["order-type"] == "Stop"] == ["5.00", "10.50", "9.50"]
     assert run.account.is_flat()
-    assert out.count("PASS:") == 11 and not any(word in out for word in ("FAIL", "NOT SEEN", "LATE"))
+    assert out.count("PASS:") == 12 and not any(word in out for word in ("FAIL", "NOT SEEN", "LATE"))
     assert "REAL MONEY" in out and "some_warning" in out and "Nothing is left" in out
     assert ACCOUNT not in out and ACCOUNT[-4:] in out
 
@@ -339,7 +340,7 @@ def test_a_close_that_fills_between_two_reads_of_the_cleanup_is_not_sent_twice(r
     waiting: list[Body] = []
 
     def held_back(order: Body, *args: Any, **kwargs: Any) -> None:
-        if order["order-type"] == "Market" and order["legs"][0]["action"] == "Buy to Close" and len(run.account.sent) == 3:
+        if order["order-type"] == "Market" and order["legs"][0]["action"] == "Buy to Close" and len(run.account.sent) == 4:
             waiting.append(order)
         else:
             fill(order, *args, **kwargs)
@@ -523,7 +524,7 @@ def test_a_fill_that_the_positions_show_late_is_closed_after_an_interrupt(run: S
 
     def post(body: Body) -> Body:
         real(body)
-        if body["order-type"] == "Market" and len(run.account.sent) == 2:
+        if body["order-type"] == "Market" and len(run.account.sent) == 3:
             raise KeyboardInterrupt
         return {"order": run.account.orders[max(run.account.orders)]}
 
@@ -546,3 +547,116 @@ def test_shares_that_are_not_the_scripts_are_never_closed(run: SimpleNamespace) 
     assert run.main() == 1
     assert run.account.positions["F"] == 5
     assert all(body["legs"][0]["quantity"] == "1" for _, body in run.account.sent)
+
+
+# --- the short sale entered with a limit order ------------------------------------------------
+
+
+def _limits(run: SimpleNamespace) -> list[Body]:
+    return [order for order in run.account.orders.values() if order["order-type"] == "Limit"]
+
+
+def test_a_short_by_limit_rests_far_above_the_price_and_is_cancelled_before_any_position(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run.main() == 0
+    assert "PASS: a short sale by limit far above the price" in capsys.readouterr().out
+    assert [D(body["price"]) for _, body in run.account.sent if body["order-type"] == "Limit"] == [D("12")]
+    assert run.account.order_kinds()[1] == ("Limit", "Sell to Open")  # no market order before it
+    assert [order["status"] for order in _limits(run)] == ["Cancelled"]
+
+
+def test_a_limit_price_that_tastytrade_shows_differently_fails(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    place = run.account._place
+
+    def other_price(body: Body) -> Body:
+        order = place(body)
+        if body["order-type"] == "Limit":
+            order["price"] = "11.00"
+        return order
+
+    run.account._place = other_price
+    assert run.main() == 1
+    assert "FAIL: a short sale by limit" in capsys.readouterr().out
+    assert run.account.is_flat()
+
+
+def _refusing(run: SimpleNamespace, how: str) -> None:
+    """Tastytrade says no to the limit order, at once or after it has taken it."""
+    place, arrive = run.account._place, run.account._arrive
+
+    def at_once(body: Body) -> Body:
+        if body["order-type"] == "Limit":
+            raise TastytradeHTTPError(422, "422 price_too_far")
+        return place(body)
+
+    def after(order: Body) -> None:
+        if order["order-type"] != "Limit":
+            return arrive(order)
+        order["status"], order["reject-reason"] = "Rejected", "price_too_far"
+        run.account.tell(order)
+
+    if how == "at once":
+        run.account._place = at_once
+    else:
+        run.account._arrive = after
+
+
+@pytest.mark.parametrize("how", ["at once", "after it took it"])
+def test_a_refused_short_by_limit_fails_and_leaves_orbs_checks(run: SimpleNamespace, capsys: pytest.CaptureFixture[str], how: str) -> None:
+    _refusing(run, how)
+    assert run.main() == 1
+    out = capsys.readouterr().out
+    assert "price_too_far" in out and "FAIL: a short sale by limit" in out and out.count("PASS:") == 11
+    assert "earnings_open must not run live" in out and "ORB is not concerned" in out and "ORB must not run" not in out
+    assert run.account.order_kinds() == ROUND_TRIPS
+    assert run.account.is_flat()
+
+
+def test_an_unconfirmed_cancel_of_the_short_by_limit_stops_the_run(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    confirm = run.account._confirm_cancel
+    run.account._confirm_cancel = lambda order: None if order["order-type"] == "Limit" else confirm(order)
+    assert run.main() == 1
+    assert "STILL OPEN" in capsys.readouterr().out
+    assert run.account.order_kinds() == ROUND_TRIPS[:2]
+
+
+def test_a_position_after_the_cancel_of_the_short_by_limit_stops_the_run(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    delete = run.account._delete
+
+    def with_a_position(number: int, *, lost: bool) -> Body:
+        if run.account.orders[number]["order-type"] == "Limit":
+            run.account.positions["F"] = run.account._shown["F"] = D(-1)
+        return delete(number, lost=lost)
+
+    run.account._delete = with_a_position
+    assert run.main() == 1
+    assert "STILL OPEN" in capsys.readouterr().out
+    assert run.account.order_kinds() == ROUND_TRIPS[:2]
+
+
+def test_a_short_by_limit_that_fills_is_bought_back(run: SimpleNamespace) -> None:
+    arrive = run.account._arrive
+
+    def fills(order: Body) -> None:
+        arrive(order)
+        if order["order-type"] == "Limit":
+            run.account.fill(order)
+
+    run.account._arrive = fills
+    assert run.main() == 1
+    assert run.account.order_kinds() == [*ROUND_TRIPS[:2], ("Market", "Buy to Close")]
+    assert run.account.is_flat()
+
+
+def test_an_interrupt_while_the_short_by_limit_works_cancels_it(run: SimpleNamespace) -> None:
+    delete = run.account._delete
+    interrupts = [KeyboardInterrupt()]
+
+    def interrupted(number: int, *, lost: bool) -> Body:
+        if run.account.orders[number]["order-type"] == "Limit" and interrupts:
+            raise interrupts.pop()
+        return delete(number, lost=lost)
+
+    run.account._delete = interrupted
+    assert run.main() == 1
+    assert [order["status"] for order in _limits(run)] == ["Cancelled"]
+    assert run.account.is_flat()

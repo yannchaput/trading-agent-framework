@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import os
+import threading
+import time
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -11,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client
+from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client, read_earnings_events
 from trading_agent_framework.utils.errors import ConfigurationError, FundamentalsError, FundamentalsNotFoundError
 
 _TICKERS = {"0": {"cik_str": 320193, "ticker": "AAPL"}}
@@ -580,3 +582,72 @@ def test_only_the_press_release_of_a_filing_is_kept(tmp_path: Path, kind: str, r
     assert [client.get_press_release("0001084869", "0001437749-25-015520") for _ in range(2)] == [release, release]
     assert urls == ["https://www.sec.gov/Archives/edgar/data/1084869/000143774925015520/0001437749-25-015520.txt"]
     assert sum(path.stat().st_size for path in tmp_path.rglob("*") if path.is_file()) < 100
+
+
+def _stale_copy(tmp_path: Path, status: int) -> tuple[SecEdgarClient, dict[str, object]]:
+    """A client whose only cached submissions file is ten days old and whose requests answer `status`."""
+    path = tmp_path / "submissions" / "CIK0000320193.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"filings": {}}), encoding="utf-8")
+    old = (datetime.now(UTC) - timedelta(days=10)).timestamp()
+    os.utime(path, (old, old))
+    return _client(tmp_path, lambda request: httpx.Response(status)), {"filings": {}}
+
+
+def test_fresh_only_raises_when_the_refresh_fails(tmp_path: Path) -> None:
+    client, _ = _stale_copy(tmp_path, 503)
+
+    with pytest.raises(FundamentalsError):
+        client.get_submissions_payload("0000320193", as_of=datetime.now(UTC), fresh_only=True)
+    with pytest.raises(FundamentalsError):
+        read_earnings_events(client, "AAPL", "0000320193", as_of=datetime.now(UTC), since=date(2025, 1, 1), fresh_only=True)
+
+
+def test_without_fresh_only_the_old_copy_is_served_with_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    client, old = _stale_copy(tmp_path, 503)
+
+    assert client.get_submissions_payload("0000320193", as_of=datetime.now(UTC)) == old
+    assert "could not be refreshed, using the cached copy" in caplog.text
+
+
+def test_fresh_only_serves_a_copy_that_is_fresh_for_the_date(tmp_path: Path) -> None:
+    client, old = _stale_copy(tmp_path, 500)  # any request would raise
+
+    assert client.get_submissions_payload("0000320193", as_of=datetime.now(UTC) - timedelta(days=10), fresh_only=True) == old
+
+
+def test_threads_keep_the_spacing_between_requests(tmp_path: Path) -> None:
+    starts: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        starts.append(time.monotonic())
+        return httpx.Response(200, json={})
+
+    client = SecEdgarClient("TestApp test@example.com", tmp_path, min_request_interval_seconds=0.02, transport=httpx.MockTransport(handler))
+    threads = [threading.Thread(target=client.fetch_json, args=("https://data.sec.gov/x.json",)) for _ in range(4)]
+    before = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # Measured from before the threads start: a thread the scheduler holds back can only start later, never fail this.
+    assert len(starts) == 4
+    assert all(start - before >= index * 0.02 for index, start in enumerate(sorted(starts)))
+
+
+def test_the_client_timeout_applies_unless_a_request_gives_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    timeouts: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, text="<DOCUMENT></DOCUMENT>")
+
+    client = SecEdgarClient("TestApp test@example.com", tmp_path, min_request_interval_seconds=0.0, transport=httpx.MockTransport(handler), timeout=5.0)
+    client.get_text("https://data.sec.gov/x.htm", ("x.htm",))
+    client.get_press_release("0001084869", "0001437749-25-015520")
+    monkeypatch.setenv("SEC_EDGAR_USER_AGENT", "TestApp test@example.com")
+    with default_client(tmp_path, timeout=7.0) as built:
+        assert built.timeout == 7.0
+
+    assert timeouts == [5.0, 120.0]
