@@ -398,22 +398,90 @@ def test_a_limit_price_that_alpaca_shows_differently_fails(monkeypatch: pytest.M
     assert [order.status for order in _limits(client)] == [OrderStatus.CANCELED] and client.held == 0
 
 
-def test_a_refused_short_by_limit_ends_the_run_with_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    _stream(monkeypatch)
-    client = _Venue(refuses=True, reads_to_cancel=3)
+def _stops(client: _Venue) -> list[Order]:
+    return [order for order in client.orders.values() if order.type is OrderType.STOP]
 
+
+def _refusing(monkeypatch: pytest.MonkeyPatch, client: _Venue, how: str) -> None:
+    """Alpaca says no to the limit order, at once or after it has taken it."""
     send = client.submit_order
 
     def refused(order_data: OrderRequest) -> Order:
-        if order_data.type is OrderType.LIMIT:
+        if order_data.type is not OrderType.LIMIT:
+            return send(order_data)
+        if how == "at once":
             raise make_api_error(422)
-        return send(order_data)
+        order = send(order_data)
+        client._set(str(order.id), status=OrderStatus.REJECTED)
+        return client.orders[str(order.id)]
 
     monkeypatch.setattr(client, "submit_order", refused)
 
-    with pytest.raises(BrokerError):  # `__main__` turns it into exit code 1
-        _run_main(monkeypatch, client)
-    assert client.held == 0 and client.orders == {}
+
+@pytest.mark.parametrize(("how", "says"), [("at once", "Alpaca refused it"), ("after it took it", "rejected")])
+def test_a_refused_short_by_limit_fails_and_leaves_orbs_answers(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], how: str, says: str) -> None:
+    _stream(monkeypatch, *IN_PARTS)
+    client = _Venue(refuses=True, reads_to_cancel=3)
+    _refusing(monkeypatch, client, how)
+
+    assert _run_main(monkeypatch, client) == 1
+
+    out = capsys.readouterr().out
+    assert says in out and "FAIL: a short sale by limit" in out
+    assert "PASS: the cover of a short" in out and "PASS: the sale of a long" in out
+    assert "earnings_open must not run on paper" in out and "ORB is not concerned" in out and "ORB must not run" not in out
+    assert len(_stops(client)) == 2 and client.held == 0
+
+
+@pytest.mark.parametrize(("refuses", "reads", "also"), [(False, 3, "ORB must not run"), (True, 0, "A NOT SEEN is not a proof")])
+def test_a_failed_limit_check_does_not_hide_orbs_own_answers(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], refuses: bool, reads: int, also: str) -> None:
+    _stream(monkeypatch, *IN_PARTS)
+    client = _Venue(refuses=refuses, reads_to_cancel=reads)
+    _refusing(monkeypatch, client, "at once")
+
+    assert _run_main(monkeypatch, client) == 1
+    assert also in capsys.readouterr().out
+
+
+def test_a_short_by_limit_without_an_answer_stops_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=0)
+    send = client.submit_order
+
+    def no_answer(order_data: OrderRequest) -> Order:
+        send(order_data)
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(client, "submit_order", no_answer)
+
+    with pytest.raises(BrokerError):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1 and [order.status for order in _limits(client)] == [OrderStatus.CANCELED]
+
+
+def test_an_unconfirmed_cancel_of_the_short_by_limit_stops_the_run(capsys: pytest.CaptureFixture[str]) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=10**9)
+
+    with pytest.raises(smoke.SmokeTestFailure, match="to be canceled"):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1
+    assert "F is still open on the paper account" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("filled", "held"), [("3", -3), ("3", 0), ("0", -3)], ids=["partial fill", "fill not in the positions yet", "position only"])
+def test_any_fill_or_position_after_the_cancel_stops_the_run(monkeypatch: pytest.MonkeyPatch, filled: str, held: int) -> None:
+    client = _Venue(refuses=True, reads_to_cancel=0)
+    cancel = client.cancel_order_by_id
+
+    def with_a_fill(order_id: str) -> None:
+        cancel(order_id)
+        client._set(order_id, filled_qty=filled)
+        client.held = D(held)
+
+    monkeypatch.setattr(client, "cancel_order_by_id", with_a_fill)
+
+    with pytest.raises(smoke.SmokeTestFailure, match="short sale by limit"):
+        smoke._trade(_broker(client), client)
+    assert len(client.submitted) == 1 and client.held == 0
 
 
 def test_a_short_by_limit_that_fills_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -429,7 +497,7 @@ def test_a_short_by_limit_that_fills_is_closed(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(client, "submit_order", filled)
 
-    with pytest.raises(smoke.SmokeTestFailure, match="to be new"):
+    with pytest.raises(smoke.SmokeTestFailure, match="filled instead of new"):
         smoke._trade(_broker(client), client)
     assert client.held == 0
 

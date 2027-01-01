@@ -9,7 +9,9 @@ env/.env.alpaca.integration-tests:
 It switches shorting on with a margin multiplier of 1. First it sends a short sale
 of 10 F by limit 20% above the price, as earnings_open does just above the bid: PASS
 when Alpaca accepts it, shows it as working with its limit price and cancels it,
-without a position. A refusal by Alpaca stops the run. Then it shorts 10 shares of F at
+without a position. A clear refusal by Alpaca, or a wrong limit price, is a FAIL and
+the other checks go on. No answer, an unconfirmed cancel, a fill or a position stop
+the run. Then it shorts 10 shares of F at
 market, rests a protective buy stop 5% above the fill, cancels it and covers
 without waiting for the end of the cancel, as ORB's exit does. Then the same
 with a long: buy, sell stop 5% below, cancel, sell.
@@ -23,14 +25,16 @@ Three more answers decide whether ORB may run on paper; each is PASS, FAIL or NO
 3. Do the stream's messages give `filled_qty` as the total filled so far? Only
    an order that fills in several parts can tell.
 
-earnings_open, too, may run on paper only after an exit code of 0.
+earnings_open, too, may run on paper only after an exit code of 0. One exception for
+ORB: when the only FAIL is the short sale by limit and the other three answers are
+PASS, ORB may run on paper.
 
 Exit code: 0 when all four are PASS, 3 when one is NOT SEEN and none failed
 (run it again), 1 on any failure.
 
 It also prints whether multiplier 1 is enough, how the short position is
-reported (`qty`, `side`) and the `side` of the fill activity. On any other
-refusal it prints Alpaca's message and stops: it never tries another multiplier.
+reported (`qty`, `side`) and the `side` of the fill activity. On a refusal of any
+other order it prints Alpaca's message and stops: it never tries another multiplier.
 Every exit, Ctrl-C included, cancels the open F orders, closes F, confirms both
 at Alpaca and switches shorting off again; a second Ctrl-C stops that and prints
 what is still open.
@@ -61,7 +65,7 @@ from trading_agent_framework.config.env import AlpacaCredentials
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderType
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import BrokerError, TradingFrameworkError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError, TradingFrameworkError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_FILE = PROJECT_ROOT / "env" / ".env.alpaca.integration-tests"
@@ -246,18 +250,43 @@ def _try_to_see(broker: AlpacaBroker, client: orders.AlpacaTradingClient, entry_
 
 
 def _check_short_by_limit(broker: AlpacaBroker) -> str:
-    """Rest a short sale by limit far above the price and cancel it; prints and returns the answer."""
+    """Rest a short sale by limit far above the price and cancel it; prints and returns the answer.
+
+    Only a definite refusal or a wrong limit price is a FAIL that lets the other checks go on. Anything uncertain, any fill
+    and any position raise: the next check would sell short again.
+    """
+    what = "a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position"
     price = broker.get_last_price(Asset(SYMBOL))
     if price is None:
         raise SmokeTestFailure(f"{SYMBOL} has no last price.")
     limit = (price * LIMIT_ABOVE).quantize(Decimal("0.01"))
-    entry = broker.submit_order(Order(STRATEGY_NAME, Asset(SYMBOL), OrderSide.SELL, order_type=OrderType.LIMIT, quantity=QUANTITY, limit_price=limit, intent=OrderIntent.OPEN))
-    shown = _wait_for_status(broker, entry, "new")
-    print(f"Short sale by limit at {limit} works; Alpaca shows the limit price {shown.limit_price}.")
-    broker.cancel_order(entry)
-    _wait_for_status(broker, entry, "canceled")
-    verdict = "PASS" if shown.limit_price == limit and not _is_held(broker) else "FAIL"
-    _print_verdict("a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position", verdict)
+    order = Order(STRATEGY_NAME, Asset(SYMBOL), OrderSide.SELL, order_type=OrderType.LIMIT, quantity=QUANTITY, limit_price=limit, intent=OrderIntent.OPEN)
+    try:
+        entry = broker.submit_order(order)
+    except BrokerRefusedError as exc:  # no other error: it can hide an order that Alpaca took
+        print(f"Short sale by limit at {limit}: Alpaca refused it: {exc}")
+        _print_verdict(what, "FAIL")
+        return "FAIL"
+
+    def read() -> Order | None:
+        pulled = broker.pull_order(entry.identifier)
+        return pulled if _raw_status(pulled) in FINAL_STATUSES | {"new"} else None
+
+    shown = _wait_until(read, "the sell order to be new")
+    status = _raw_status(shown)
+    if status == "rejected":
+        print(f"Short sale by limit at {limit}: Alpaca took it, then its status is {status}.")
+        ended, right = shown, False
+    elif status == "new":
+        print(f"Short sale by limit at {limit} works; Alpaca shows the limit price {shown.limit_price}.")
+        broker.cancel_order(entry)
+        ended, right = _wait_for_status(broker, entry, "canceled"), shown.limit_price == limit
+    else:
+        raise SmokeTestFailure(f"The short sale by limit is {status} instead of new.")
+    if ended.filled_quantity or _is_held(broker):
+        raise SmokeTestFailure(f"The short sale by limit left something: {ended.filled_quantity} shares filled, or a position on {SYMBOL}.")
+    verdict = "PASS" if right else "FAIL"
+    _print_verdict(what, verdict)
     return verdict
 
 
@@ -399,14 +428,18 @@ def _run() -> int:
         print(f"Fill message: {message.quantity} shares, filled_qty={message.filled_qty}, order {message.order_id}")
     verdicts.append(_total_verdict(messages))
     _print_verdict("a stream message's `filled_qty` is the total filled so far", verdicts[-1])
-    if not restored or "FAIL" in verdicts:
+    short_by_limit, *orbs = verdicts
+    if not restored or "FAIL" in orbs:
         print("\nORB must not run on paper: show this output to the developer.")
         return 1
     print("\nNothing is left on the account.")
-    if "NOT SEEN" in verdicts:
+    if short_by_limit == "FAIL":
+        print("earnings_open must not run on paper: show this output to the developer. ORB is not concerned by this failure.")
+    if "NOT SEEN" in orbs:
         print("A NOT SEEN is not a proof: run the script again, a few times if needed.")
-        return NOT_SEEN_EXIT_CODE
-    return 0
+    if short_by_limit == "FAIL":
+        return 1
+    return NOT_SEEN_EXIT_CODE if "NOT SEEN" in orbs else 0
 
 
 if __name__ == "__main__":

@@ -5,14 +5,16 @@ Run it by hand, during market hours, while ORB is stopped:
 
     uv run python scripts/tests/live_check_tastytrade_short.py
 
-Neither ORB nor earnings_open may run live on Tastytrade before it has exited with 0. It reads env/.env.orb.live and sends every order through
-`TastytradeBroker`, as ORB does. Its name must never start with `smoke_`: `run_smoke_tests.sh` runs all of those.
+Neither ORB nor earnings_open may run live on Tastytrade before it has exited with 0. It reads env/.env.orb.live and
+sends every order through `TastytradeBroker`, as ORB does. Its name must never start with `smoke_`: `run_smoke_tests.sh` runs all of those.
 
 It sends nothing before you type `yes`. It then checks, each with PASS, FAIL, NOT SEEN or LATE:
 
 1. A closing order without a position is rejected (dry runs, nothing is placed). If not, it stops here.
 2. A short sale stop far below the price is accepted, and can be cancelled. So is a short sale by limit 20% above the
    price, as earnings_open sends just above the bid: it shows as working with its limit price, and leaves no position.
+   A clear refusal of this limit order, or a wrong limit price, is a FAIL and the other checks go on. No answer, an
+   unconfirmed cancel, a fill or a position stop the run.
 3. It shorts one share at market and sends a buy stop 5% above at once. While that stop works, is a second closing order
    refused (dry run)?
 4. The stop is cancelled, Tastytrade confirms it, the share is bought back and the account is flat.
@@ -28,7 +30,8 @@ Every exit, Ctrl-C included, cancels this script's orders and closes its share, 
 positions both say that nothing is left. A second Ctrl-C stops that. When something may be left, it prints how to close it.
 
 Exit code: 0 when all is PASS; 3 when something is NOT SEEN (run it again) or LATE (tell the developer before running ORB
-live) and nothing failed; 1 on any failure.
+live) and nothing failed; 1 on any failure. One exception for ORB: when the only FAIL is the short sale by limit and
+every other answer is PASS, ORB may run live.
 """
 
 from __future__ import annotations
@@ -56,7 +59,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
-from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, TradingFrameworkError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError, ConfigurationError, TradingFrameworkError
 
 ENV_FILE = Path(__file__).resolve().parents[2] / "env" / ".env.orb.live"
 F = Asset("F")
@@ -213,19 +216,33 @@ def _check_resting_entry(broker: TastytradeBroker, sent: list[Order]) -> str:
 
 
 def _check_short_by_limit(broker: TastytradeBroker, sent: list[Order]) -> str:
-    """The rest of check 2: rest a short sale by limit far above the price, and cancel it."""
+    """The rest of check 2: rest a short sale by limit far above the price, and cancel it.
+
+    Only a definite refusal or a wrong limit price is a FAIL that lets the other checks go on. Anything uncertain and any
+    position raise: the next check would sell short again.
+    """
+    what = "a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position"
     price = broker.get_last_price(F)
     if price is None:
         raise LiveCheckFailure("F has no last price.")
     entry = _order(broker, OrderSide.SELL, OrderIntent.OPEN, limit_price=(price * LIMIT_ABOVE).quantize(Decimal("0.01")))
-    _submit(broker, sent, entry)
-    _wait_for_status(broker, entry, "Live")
-    shown = broker.pull_order(entry.identifier)
-    limit = None if shown is None else shown.limit_price
-    print(f"  short sale by limit at {entry.limit_price} works; Tastytrade shows the limit price {limit}")
-    _cancel(broker, entry)
-    right = limit == entry.limit_price and _position(broker) is None
-    return _verdict("a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position", "PASS" if right else "FAIL")
+    try:
+        _submit(broker, sent, entry)
+        refusal = _rejection(broker, entry)
+    except BrokerRefusedError as exc:  # no other error: it can hide an order that Tastytrade took
+        refusal = str(exc)
+    right = False
+    if refusal:
+        print(f"  short sale by limit at {entry.limit_price}: Tastytrade refused it: {refusal}")
+    else:
+        shown = broker.pull_order(entry.identifier)
+        limit = None if shown is None else shown.limit_price
+        print(f"  short sale by limit at {entry.limit_price} works; Tastytrade shows the limit price {limit}")
+        _cancel(broker, entry)
+        right = limit == entry.limit_price
+    if _position(broker) is not None:
+        raise LiveCheckFailure("The short sale by limit left a position on F.")
+    return _verdict(what, "PASS" if right else "FAIL")
 
 
 def _cancel(broker: TastytradeBroker, order: Order) -> None:
@@ -317,12 +334,12 @@ def _submit_stop(broker: TastytradeBroker, sent: list[Order], stop: Order) -> st
     return None
 
 
-def _rejection(broker: TastytradeBroker, stop: Order) -> str | None:
-    """Wait until `stop` works; returns the reason when it was rejected after Tastytrade had taken it, None when it works."""
+def _rejection(broker: TastytradeBroker, order: Order) -> str | None:
+    """Wait until `order` works; returns the reason when it was rejected after Tastytrade had taken it, None when it works."""
     try:
-        _wait_for_status(broker, stop, "Live")
+        _wait_for_status(broker, order, "Live")
     except LiveCheckFailure as exc:
-        pulled = broker.pull_order(stop.identifier)
+        pulled = broker.pull_order(order.identifier)
         if pulled is not None and pulled.raw.get("status") == "Rejected":
             return str(exc)
         raise
@@ -458,16 +475,22 @@ def _check_start(broker: TastytradeBroker) -> None:
         raise LiveCheckFailure("F is not easy to borrow today.")
 
 
-def _trade(broker: TastytradeBroker) -> list[str]:
-    """All the checks, then the cleanup; one more FAIL when the cleanup could not confirm that nothing is left."""
+def _trade(broker: TastytradeBroker) -> tuple[list[str], str]:
+    """All the checks, then the cleanup.
+
+    Returns:
+        ORB's answers, with one more FAIL when the run stopped or the cleanup could not confirm that nothing is left, and
+        the answer about the short sale by limit, which only earnings_open needs.
+    """
     verdicts = _check_strict_closes(broker)
     if verdicts != ["PASS", "PASS"]:
         raise LiveCheckFailure("Tastytrade did not clearly reject a closing order without a position. No real order was sent.")
     clean = False
+    short_by_limit = "PASS"  # a run that stops before or in that check has a FAIL in `verdicts`
     sent: list[Order] = []  # every order of this run
     try:
         verdicts.append(_check_resting_entry(broker, sent))
-        verdicts.append(_check_short_by_limit(broker, sent))  # before any position exists
+        short_by_limit = _check_short_by_limit(broker, sent)  # before any position exists
         verdicts += _check_round_trip(broker, sent, OrderSide.SELL)
         verdicts += _check_round_trip(broker, sent, OrderSide.BUY)
     except TradingFrameworkError as exc:
@@ -481,10 +504,10 @@ def _trade(broker: TastytradeBroker) -> list[str]:
                 print("Nothing is left on F.")
             else:
                 _print_what_is_open(broker, sent)
-    return verdicts if clean else [*verdicts, "FAIL"]
+    return verdicts if clean else [*verdicts, "FAIL"], short_by_limit
 
 
-def _exit_code(verdicts: Sequence[str]) -> int:
+def _exit_code(verdicts: Sequence[str], short_by_limit: str = "PASS") -> int:
     """0 when every answer is PASS, 3 when one is NOT SEEN or LATE, 1 when one is FAIL."""
     if "FAIL" in verdicts:
         print("\nORB must not run live on Tastytrade: show this output to the developer.")
@@ -493,6 +516,9 @@ def _exit_code(verdicts: Sequence[str]) -> int:
         print("\nLATE: ORB's trades could be without a stop for up to a minute. Show this output: tell the developer before running ORB live.")
     if "NOT SEEN" in verdicts:
         print("\nA NOT SEEN is not a proof: run the script again. ORB must not run live on Tastytrade before it exits with 0.")
+    if short_by_limit == "FAIL":
+        print("\nearnings_open must not run live on Tastytrade: show this output to the developer. ORB is not concerned by this failure.")
+        return 1
     if "LATE" in verdicts or "NOT SEEN" in verdicts:
         return 3
     print("\nEvery check passed.")
@@ -513,7 +539,7 @@ def _check_account(env: dict[str, str]) -> int:
         broker.start_stream()
         if not broker.wait_for_stream(WAIT_SECONDS):
             raise LiveCheckFailure(f"The account stream does not work, and ORB needs it: {broker.stream_error}")
-        return _exit_code(_trade(broker))
+        return _exit_code(*_trade(broker))
     finally:
         broker.stop_stream()
 
@@ -543,7 +569,8 @@ def main() -> int:
     try:
         with redirect_stdout(terminal), redirect_stderr(terminal):
             print(f"This uses REAL MONEY: the live Tastytrade account ...{number[-4:]}.")
-            print("It shorts one share of F and buys it back, then buys one share and sells it. ORB must be stopped.")
+            print("It first rests a short sale stop at half the price and a short sale by limit 20% above it, and cancels both.")
+            print("Then it shorts one share of F and buys it back, then buys one share and sells it. ORB must be stopped.")
             print("It takes a few minutes. Ctrl-C once closes everything.")
             print("Type yes to start: ", end="", flush=True)
             if sys.stdin.readline().strip() != "yes":

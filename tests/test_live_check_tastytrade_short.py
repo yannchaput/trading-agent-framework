@@ -579,18 +579,58 @@ def test_a_limit_price_that_tastytrade_shows_differently_fails(run: SimpleNamesp
     assert run.account.is_flat()
 
 
-def test_a_refused_short_by_limit_fails_before_any_position(run: SimpleNamespace) -> None:
-    place = run.account._place
+def _refusing(run: SimpleNamespace, how: str) -> None:
+    """Tastytrade says no to the limit order, at once or after it has taken it."""
+    place, arrive = run.account._place, run.account._arrive
 
-    def refused(body: Body) -> Body:
+    def at_once(body: Body) -> Body:
         if body["order-type"] == "Limit":
             raise TastytradeHTTPError(422, "422 price_too_far")
         return place(body)
 
-    run.account._place = refused
+    def after(order: Body) -> None:
+        if order["order-type"] != "Limit":
+            return arrive(order)
+        order["status"], order["reject-reason"] = "Rejected", "price_too_far"
+        run.account.tell(order)
+
+    if how == "at once":
+        run.account._place = at_once
+    else:
+        run.account._arrive = after
+
+
+@pytest.mark.parametrize("how", ["at once", "after it took it"])
+def test_a_refused_short_by_limit_fails_and_leaves_orbs_checks(run: SimpleNamespace, capsys: pytest.CaptureFixture[str], how: str) -> None:
+    _refusing(run, how)
     assert run.main() == 1
-    assert run.account.order_kinds() == ROUND_TRIPS[:2]
+    out = capsys.readouterr().out
+    assert "price_too_far" in out and "FAIL: a short sale by limit" in out and out.count("PASS:") == 11
+    assert "earnings_open must not run live" in out and "ORB is not concerned" in out and "ORB must not run" not in out
+    assert run.account.order_kinds() == ROUND_TRIPS
     assert run.account.is_flat()
+
+
+def test_an_unconfirmed_cancel_of_the_short_by_limit_stops_the_run(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    confirm = run.account._confirm_cancel
+    run.account._confirm_cancel = lambda order: None if order["order-type"] == "Limit" else confirm(order)
+    assert run.main() == 1
+    assert "STILL OPEN" in capsys.readouterr().out
+    assert run.account.order_kinds() == ROUND_TRIPS[:2]
+
+
+def test_a_position_after_the_cancel_of_the_short_by_limit_stops_the_run(run: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    delete = run.account._delete
+
+    def with_a_position(number: int, *, lost: bool) -> Body:
+        if run.account.orders[number]["order-type"] == "Limit":
+            run.account.positions["F"] = run.account._shown["F"] = D(-1)
+        return delete(number, lost=lost)
+
+    run.account._delete = with_a_position
+    assert run.main() == 1
+    assert "STILL OPEN" in capsys.readouterr().out
+    assert run.account.order_kinds() == ROUND_TRIPS[:2]
 
 
 def test_a_short_by_limit_that_fills_is_bought_back(run: SimpleNamespace) -> None:

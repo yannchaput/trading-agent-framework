@@ -43,7 +43,7 @@ sells the shares. Exit 0 with a PASS line means both were accepted (exit 0 with 
 A "CLEAN BY HAND" line means something may be left on the account.
 
 ## Smoke Alpaca short selling
-Manual paper-trading check of short selling on Alpaca. **`orb` must not run on paper before it has exited with 0.**
+Manual paper-trading check of short selling on Alpaca. **`orb` and `earnings_open` must not run on paper before it has exited with 0.**
 
 NOT part of the automated test suite. Run it by hand during US market hours, not in the last 10 minutes of the session:
 
@@ -64,6 +64,10 @@ Besides that first PASS or FAIL, it answers three questions, each with PASS, FAI
 
 If Alpaca accepts the close in 1 or 2, the stop and the close can both fill and reverse the position.
 
+A clear refusal of the limit order, or a wrong limit price, is a FAIL and the other checks go on: when the three answers
+are PASS, it concerns `earnings_open` only, and `orb` may run on paper. No answer, an unconfirmed cancel, a fill or a
+position stop the run, and then neither may run.
+
 Exit codes:
 
   - 0: every answer is PASS.
@@ -72,10 +76,11 @@ Exit codes:
   - 1: an answer is FAIL, the cleanup failed, or the script could not run (market closed, F already held...).
 
 Ctrl-C once starts the cleanup. Do not press it during the cleanup: that stops it, and the script prints what is
-still open on F, to be closed by hand.
+still open on F, to be closed by hand. After a failed run, look at the account again a few minutes later: an order or a
+position can show late.
 
 ## Live check of short selling on Tastytrade
-**This script trades REAL MONEY.** `orb` must not run live on Tastytrade before it has exited with 0.
+**This script trades REAL MONEY.** `orb` and `earnings_open` must not run live on Tastytrade before it has exited with 0.
 
 NOT part of the automated test suite, and `run_smoke_tests.sh` never runs it: its name must not start with `smoke_`.
 Run it by hand in a terminal, during US market hours, not in the last 10 minutes of the session, while `orb` is stopped:
@@ -93,7 +98,9 @@ share back. Then it does the same with a share it buys. Each answer is PASS, FAI
      script stops here.
   2. Is a short sale stop far below the price accepted, and can it be cancelled? The same for a short sale by limit 20%
      above the price, as `earnings_open` sends just above the bid: it must show as working with its limit price, and
-     leave no position.
+     leave no position. A clear refusal of this limit order, or a wrong limit price, is a FAIL and the other checks go on:
+     when they are all PASS, it concerns `earnings_open` only, and `orb` may run live. No answer, an unconfirmed cancel, a
+     fill or a position stop the run, and then neither may run.
   3. Is a second closing order refused while the stop works? Nothing is placed for this one either.
   4. Is the share closed once Tastytrade has confirmed the cancel of the stop?
   5. Does the position show on the right side with 1 share, and does each fill count once?
