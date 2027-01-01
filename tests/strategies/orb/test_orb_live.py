@@ -36,6 +36,7 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
 from trading_agent_strategies.common.json_state import atomic_write_json
+from trading_agent_strategies.common.opening import strategy as opening_strategy
 from trading_agent_strategies.common.opening.bars import Pick
 from trading_agent_strategies.common.opening.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
 from trading_agent_strategies.common.opening.lost_orders import SentOrder
@@ -129,8 +130,8 @@ class LiveDay:
         self.sent: list[tuple[datetime, Order]] = []
         self.set_list("AAA", "BBB")
         monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: self.trading)
-        monkeypatch.setattr(agent_orb, "build_stock_data_client", lambda credentials: self.market)
-        monkeypatch.setattr(agent_orb, "default_output_dir", lambda: folder)
+        monkeypatch.setattr(opening_strategy, "build_stock_data_client", lambda credentials: self.market)
+        monkeypatch.setattr(opening_strategy, "default_output_dir", lambda: folder)
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
         monkeypatch.delenv("ALPACA_DATA_FEED", raising=False)
@@ -671,6 +672,14 @@ def test_a_split_effective_today_is_read_from_the_adjusted_bars(day: LiveDay, mo
     assert (seen[0]["AAA"].relative_volume, seen[0]["AAA"].atr) == pytest.approx((3.0, 2.0))
 
 
+def test_the_previous_day_of_a_live_morning_is_the_last_session_before_it(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[date] = []
+    choose = OrbStrategy.choose
+    monkeypatch.setattr(OrbStrategy, "choose", lambda self, candidates, previous_day: (seen.append(previous_day), choose(self, candidates, previous_day))[1])
+    day.run(_at(DAY, "08:00"))
+    assert seen == [DAYS[DAYS.index(DAY) - 1]]
+
+
 # --- late starts -----------------------------------------------------------------------
 
 
@@ -849,7 +858,7 @@ def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatc
     else:
         monkeypatch.setattr(day.strategy, "get_positions", _interrupt)
         day.strategy.executor.run()
-    assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
+    assert any("AAA" in message and "12 shares long" in message and "orb did not start" in message for message in _logged(caplog))
     lock_state(day.state, "orb").close()  # free again
 
 
@@ -1010,7 +1019,7 @@ def test_without_a_state_file_no_entry_is_sent_but_the_closes_are(day: LiveDay, 
     day.breakouts(NEXT_DAY)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
-    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(agent_orb, "atomic_write_json", lambda *args, **kwargs: False))
+    day.clock.at(_at(DAY, "12:00"), lambda: monkeypatch.setattr(opening_strategy, "atomic_write_json", lambda *args, **kwargs: False))
     day.strategy.executor.run()
     assert day.markets() == [("15 15:55", "AAA"), ("15 15:55", "BBB")]
     assert day.entries() == ["AAA", "BBB"]  # of the first day only
@@ -1024,7 +1033,7 @@ def test_the_state_is_written_only_when_it_changed(day: LiveDay, monkeypatch: py
         written.append(json.dumps(payload, default=str))
         return True
 
-    monkeypatch.setattr(agent_orb, "atomic_write_json", note)
+    monkeypatch.setattr(opening_strategy, "atomic_write_json", note)
     day.start(_at(DAY, "08:00"))
     day.fill_both_at(_at(DAY, "09:50"))
     day.strategy.executor.run()

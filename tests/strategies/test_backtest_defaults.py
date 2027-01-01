@@ -25,6 +25,7 @@ from trading_agent_strategies.bill_ackman import BillAckmanStrategy
 from trading_agent_strategies.bull_bear import BullBearStrategy, agent_bull_bear
 from trading_agent_strategies.common.all_stocks import backtest as all_stocks_backtest
 from trading_agent_strategies.common.all_stocks.build import AllStocks
+from trading_agent_strategies.common.opening import strategy as opening_strategy
 from trading_agent_strategies.common.universe_history import UniverseHistory
 from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy, agent_cross_momentum
@@ -32,7 +33,7 @@ from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
-from trading_agent_strategies.orb import OrbStrategy, agent_orb
+from trading_agent_strategies.orb import OrbStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
@@ -63,8 +64,8 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
         monkeypatch.setattr("trading_agent_framework.backtesting.data.alpaca.AlpacaBacktestData.sessions", lambda self, start, end: [])
-        monkeypatch.setattr(agent_orb, "opening_stocks", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
-        monkeypatch.setattr(agent_orb, "backtest_lists", lambda *args: {})
+        monkeypatch.setattr(opening_strategy, "opening_stocks", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
+        monkeypatch.setattr(opening_strategy, "backtest_lists", lambda *args: {})
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),
         "bull_bear": lambda: BullBearStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, bars_source=object(), sector_of=lambda s: "Tech", fundamentals_of=lambda s, d: {}),

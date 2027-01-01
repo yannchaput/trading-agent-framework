@@ -21,7 +21,7 @@ class OpeningParameters:
 
     # --- the day ---
     entry_deadline: time = time(9, 40)  # market time; no entry is sent from then on
-    exit_minutes_before_close: int = 5  # time to retry a refused close; the article: 1
+    exit_minutes_before_close: int = 5  # a refused close needs time to be tried again
 
     # --- data and order handling ---
     max_missing_sip: float = 0.10  # share of the list without an opening bar above which the day is not traded
