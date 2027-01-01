@@ -71,7 +71,8 @@ class EarningsOpenStrategy(OpeningStrategy):
         """Renew the copy that `ticker_to_cik` reads; the client keeps the old one, with a warning, when the SEC does not answer."""
         assert self._sec is not None
         try:
-            self._sec.tickers_by_cik(as_of=now, max_age_days=0)  # 0: yesterday's copy can be a few seconds less than a day old
+            if not self._sec.tickers_by_cik(as_of=now, max_age_days=0):  # 0: yesterday's copy can be a few seconds less than a day old
+                self.log_error("the SEC's list of tickers is empty: no stock has a known company, so nothing can be traded")
         except FundamentalsError as exc:
             self.log_error(f"the SEC's list of tickers could not be read, and there is no old copy; to be asked for again when stocks are chosen: {exc}")
 
@@ -91,8 +92,12 @@ class EarningsOpenStrategy(OpeningStrategy):
         limits = self._limits(blocked)
         chosen = {symbol: c for symbol, c in chosen.items() if symbol not in blocked or symbol in limits}
         portfolio = self.get_portfolio_value()
+        shares = sizes(chosen, self._params)
+        # A stock too expensive for one share takes no money, so the others are sized without it.
+        affordable = {symbol: c for symbol, c in chosen.items() if make_pick(symbol, c, shares[symbol], portfolio, limits.get(symbol), self._params) is not None}
+        shares |= sizes(affordable, self._params)
         picks = []
-        for symbol, share in sizes(chosen, self._params).items():
+        for symbol, share in shares.items():
             pick = make_pick(symbol, chosen[symbol], share, portfolio, limits.get(symbol), self._params)
             self._log_chosen(symbol, chosen[symbol], share, pick, at_limit=symbol in limits)
             if pick is not None:

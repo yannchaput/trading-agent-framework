@@ -370,6 +370,23 @@ def test_sizes_are_those_of_the_trades_left(day: PaperDay, caplog: pytest.LogCap
     assert len(chosen) == 5 and all("share 0.196000" in line for line in chosen)
 
 
+def test_a_stock_too_expensive_for_one_share_does_not_shrink_the_others(day: PaperDay, caplog: pytest.LogCaptureFixture) -> None:
+    """Six strong trades get 16.3% each, too little for a share of the first one: the five others get 98 / 5 = 19.6%."""
+    symbols = ["AAA", "BBB", "CCC", "DDD", "EEE"]
+    price = 2 * float(day.start(MORNING).get_portfolio_value())
+    day.trade({"HIGH": (1.02 * price, 1.04 * price, 1.01 * price, 1.03 * price, 13 * USUAL)} | dict.fromkeys(symbols, _long(12)))
+    day.market.daily["HIGH"] = daily_bars(DAYS, price)
+    day.answer(*[RELEASE] * 6)
+
+    day.run(MORNING)
+
+    first, *others = _chosen(_logged(caplog, logging.INFO))
+    assert first == "chosen 2016-03-15 HIGH: long, market, relative volume 13.00, share 0.163333, quantity 0"
+    assert [line.split()[2] for line in others] == [f"{symbol}:" for symbol in symbols]
+    assert all("share 0.196000" in line for line in others)
+    assert [symbol for _, symbol, *_ in day.opened()] == symbols
+
+
 def test_a_failed_bid_request_drops_the_blocked_shorts_only(day: PaperDay, caplog: pytest.LogCaptureFixture) -> None:
     day.trade({"AAA": _blocked(12), "BBB": _long(6)})
     day.answer(RELEASE, RELEASE)
@@ -535,6 +552,31 @@ def test_an_old_list_of_tickers_serves_when_the_new_one_fails(day: PaperDay, sec
 
     assert [(moment, symbol) for moment, symbol, *_ in day.opened()] == [("09:35", "AAA")]
     assert _logged(caplog) == [] and any("using the cached copy" in message for message in _logged(caplog, logging.WARNING))
+
+
+def test_a_failed_refresh_is_tried_once_a_day(day: PaperDay, sec: _Sec) -> None:
+    """The preparation fails until 08:33 for another reason, and is made again each minute."""
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+    sec.answers[TICKERS] = 503
+    _old_tickers(sec, 1, _at(BEFORE[-1], "08:30"))
+    day.start(MORNING)
+    day.market.fails = lambda timeframe, asked: day.clock.now() < _at(DAY, "08:33")
+
+    day.strategy.executor.run()
+
+    assert sec.asked == [TICKERS, "CIK0000000001.json"]
+    assert [symbol for _, symbol, *_ in day.opened()] == ["AAA"]
+
+
+def test_an_empty_list_of_tickers_is_an_error(day: PaperDay, sec: _Sec, caplog: pytest.LogCaptureFixture) -> None:
+    day.trade({"AAA": _long(6)})
+    sec.answers[TICKERS] = {}
+
+    day.run(MORNING)
+
+    [error] = _logged(caplog)
+    assert "list of tickers" in error and "empty" in error
 
 
 def test_a_morning_without_any_list_of_tickers_is_an_error_and_the_choice_asks_again(day: PaperDay, sec: _Sec, caplog: pytest.LogCaptureFixture) -> None:
