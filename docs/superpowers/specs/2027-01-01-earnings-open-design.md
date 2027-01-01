@@ -19,10 +19,10 @@ pick different trades without an explanation.
 
 | Step | Rule |
 |---|---|
-| Stocks | ORB's monthly list: the 1,000 most traded above $5, delisted companies included in backtests; ATR(14) above $0.50, counted as the ATR share of the days before (against the previous close) times today's open **[test]** |
+| Stocks | ORB's monthly list: the 1,000 most traded above $5, delisted companies included in backtests; ATR(14) above $0.50, counted as the ATR share of the days before (approximated as the ATR over the previous close) times today's open **[test]** |
 | Earnings | An 8-K with item 2.02 accepted by the SEC from 16:00 of the previous session's day to 09:30 today **[test]** |
 | Volume | 09:30-09:35 volume above 5 times the mean of the 14 previous ones (at least 10 known) **[test]** |
-| Cost | Estimated half spread below 0.15%, from price, opening dollar volume and ATR against the previous close, with the test's coefficients **[test]** |
+| Cost | Estimated half spread below 0.15%, from price, opening dollar volume and the same ATR share, with the test's coefficients **[test]** |
 | Direction | The first 5-minute bar goes the same way as the overnight gap: up = long, down = short. A gap of 50% or more is left out **[test]** |
 | Size | **20% of the portfolio when the volume is above 10 times normal, 10% otherwise [user]** |
 | Total | **At most 98% of the portfolio value invested, longs and shorts added; the other 2% is the framework's buffer [user]**. When the day's trades need more, all are reduced in the same proportion |

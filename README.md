@@ -75,7 +75,7 @@ pattern, so a plain `git add` will not pick it up.
 | `IBKR_HOST`, `IBKR_PORT`, `IBKR_CLIENT_ID` | IBKR trading | `BROKER=ibkr` (all have defaults) |
 | `TASTYTRADE_CLIENT_SECRET`, `TASTYTRADE_REFRESH_TOKEN`, `TASTYTRADE_ACCOUNT_NUMBER` | Tastytrade trading | `BROKER=tastytrade`, live |
 | `ALPACA_DATA_API_KEY`, `ALPACA_DATA_API_SECRET`, `ALPACA_DATA_IS_PAPER` | market data and calendar | paper/live (every broker: Alpaca, IBKR, Tastytrade); `AlpacaBacktestData` backtests for historical market data |
-| `ALPACA_DATA_FEED` | the opening bars of `orb` and `earnings_open`, and the bids `earnings_open` reads, in paper/live | optional: `iex` (default) or `sip` (needs Alpaca's paid plan) |
+| `ALPACA_DATA_FEED` | the opening bars of `orb` and `earnings_open`, and the bids `earnings_open` reads, in paper/live | optional: `iex` (default) or `sip` (needs Alpaca's paid plan); `earnings_open` needs `sip` for live |
 | `ALPACA_NEWS_API_KEY`, `ALPACA_NEWS_API_SECRET` | news tool | a strategy uses the news tool |
 | `LLM_REASONING_EFFORT` | every agent's model calls (`reasoning_effort` in the request) | optional: `low`, `medium`, `high` or `xhigh`; blank sends nothing |
 | `DASHBOARD_DISPLAY` | dashboard Live/Paper picker (the agent ignores it) | `true` to show the strategy in that mode's picker (`BROKER=alpaca` or `tastytrade`); missing means hidden |
@@ -138,7 +138,7 @@ backtest env file only picks the Tastytrade fee schedule).
 1. Create an OAuth application and a grant at my.tastytrade.com; the grant's refresh token never expires.
 2. Use a **cash** account: the broker refuses to trade live on a margin account. A strategy that sells short is the
    opposite: with `BROKER_ALLOW_SHORT=true` the account must be a **margin** account. Only
-   [`orb`](#orb-live-on-tastytrade) sells short here.
+   [`orb`](#orb-live-on-tastytrade) and [`earnings_open`](#earnings_open-on-paper-or-live) sell short here.
 3. There is no Tastytrade paper trading here: the sandbox clears trades and positions every 24 hours,
    so strategies refuse to run against it. Forward-test on Alpaca paper; the sandbox is for the manual
    checks in `scripts/tests/HOWTO.md`.
@@ -146,7 +146,7 @@ backtest env file only picks the Tastytrade fee schedule).
    of eligible stocks only: a fractional limit or stop is rejected, and a fraction on a non-eligible stock is
    rounded down to whole shares. A dollar amount on an eligible stock goes as a notional market order;
    otherwise it is rounded down to whole shares (with a warning).
-5. Known limitation: some strategy desks (`vwap_pullback`, `congress_trades`, ...; not `orb`) do not yet handle
+5. Known limitation: some strategy desks (`vwap_pullback`, `congress_trades`, ...; not `orb` or `earnings_open`) do not yet handle
    `BrokerUncertainError` (an order whose outcome is unknown after a timeout); read
    `src/trading_agent_framework/brokers/CLAUDE.md` before trading them live on Tastytrade.
 
@@ -222,7 +222,7 @@ No strategy may sell short unless its entry in the config says so (`orb` and `ea
 ```
 
 - **One strategy per stock.** Alpaca adds up the positions of all the strategies in a stock, so a strategy that may short shares its stocks with nobody. It cannot open a stock that another strategy is in, nor one the account holds outside Janus. While it is in a stock, no other strategy can open it.
-- **What it costs the others**: their buy of such a stock is refused with `JanusRefusedError`, for `orb` normally between 09:35 and the close. Their sales are never refused for this reason. Strategies that do not short still share stocks as before.
+- **What it costs the others**: their buy of such a stock is refused with `JanusRefusedError`, for `orb` or `earnings_open` normally between 09:35 and the close. Their sales are never refused for this reason. Strategies that do not short still share stocks as before.
 - **The account** must be a margin account with at least $2,000. This counts for the whole account, not for the slice.
 - **To switch the option on**: stop the strategy, edit the config, start it, then restart the other strategies. They read at each buy who may short, but a restart makes every check know it at once.
 - **To switch it off, close the shorts first**: stop the strategy (`orb` then closes its positions, if the market is open), check that the account has no short left, then edit the config. With the option off, `orb` does not start any more, so nothing would close what is left.
@@ -834,7 +834,7 @@ If you ran ORB live on another account before, move its state file away first (s
 | **Benchmark** | SPY |
 | **Env file** | `env/.env.earnings_open.<mode>`: `ALPACA_DATA_*` and `SEC_EDGAR_USER_AGENT` in every mode; `BROKER` (whose fees to charge) in backtests; the broker keys, `BROKER_ALLOW_SHORT` and `ALPACA_DATA_FEED` in paper/live |
 
-When a company publishes its results, its stock often jumps at the next open and keeps going the same way during the day. This strategy trades that move, for a few stocks a day. Some days it trades nothing. Every value is in `EarningsOpenParameters` and `OpeningParameters` (the two `parameters.py`).
+When a company publishes its results, its stock often jumps at the next open and keeps going the same way during the day. This strategy trades that move, for a few stocks a day. Some days it trades nothing. The main values are in `EarningsOpenParameters` and `OpeningParameters` (the two `parameters.py`).
 
 1. **Pick.** At 09:35 it keeps a stock of the monthly list when all of this is true:
    - the company published its results since the last close: it sent them to the SEC (the US market authority) between 16:00 on the last trading day and 09:30 today;
@@ -842,7 +842,7 @@ When a company publishes its results, its stock often jumps at the next open and
    - the stock usually moves by more than $0.50 a day;
    - trading it is cheap: the estimated cost of one order is below 0.15% of the price. This cost is half of the spread, the gap between the buying and the selling price.
 2. **Direction.** The stock opened above yesterday's close and rose in the first five minutes: it buys. It opened below and fell: it sells short. Both must agree, or there is no trade. A jump of 50% or more is left out.
-3. **Size.** 20% of the portfolio when the volume is more than 10 times the usual one, 10% otherwise. Whole shares only: with $10,000, 10% is $1,000, so a stock above $1,000 is skipped.
+3. **Size.** 20% of the portfolio when the volume is more than 10 times the usual one, 10% otherwise. Whole shares only: with $10,000, a stock above $1,000 is skipped at the 10% size, and one above $2,000 at the 20% size.
 4. **Total.** At most 98% of the portfolio is invested, longs and shorts added. When the day's trades need more, all are made smaller in the same proportion. The other 2% stays free, because prices move while the orders are sent.
 5. **Enter.** An order at the market price, as soon as the first five minutes are known. An entry that has not filled at 09:40 is cancelled.
 6. **Protect.** Once an entry fills, a stop is placed 15% away. It is there for accidents only, and is almost never reached.
@@ -853,7 +853,7 @@ When a company publishes its results, its stock often jumps at the next open and
 #### What to expect from `earnings_open`
 
 - **About 11% a year** on the years of the test (2017 to August 2024), once the trading costs are taken off. This is an estimate from the past, **not a promise**.
-- **Falls of 20 to 25% are possible**, and a whole year can bring almost nothing: 2019 and 2023 were almost flat.
+- **Falls of 20 to 25% are possible**, and a whole year can bring almost nothing: 2019 and 2023 were almost flat. A year can also end with a loss.
 - **The cost of borrowing shares for the shorts is not in these figures.** Nobody measured it, nor how often a stock cannot be borrowed.
 
 #### Backtest of `earnings_open`
@@ -874,10 +874,10 @@ Follow the steps of `orb` [before paper](#before-you-run-it-on-paper), [while it
 
 - **The account**: a margin account with at least $2,000 that may sell short, as for `orb`. Do not give both strategies the same account, unless they run under Janus: they pick the same stocks.
 - **`SEC_EDGAR_USER_AGENT` is needed in paper and live too.** Without it the strategy does not start.
-- **`ALPACA_DATA_FEED=sip`** (Alpaca's paid plan) is needed for a paper run that says something about returns. The free `iex` sees a small part of the market: the picks differ, the cost is not checked and blocked shorts are skipped. Such a run only tests the orders.
-- **Run `scripts/tests/smoke_alpaca_short.py` before paper**, and `scripts/tests/live_check_tastytrade_short.py` before Tastytrade live (real money; it reads `env/.env.orb.live`, so that file must exist). Each must exit with 0. `orb` may ignore a failure of the short sale by limit, `earnings_open` may not.
+- **`ALPACA_DATA_FEED=sip`** (Alpaca's paid plan) is needed **for live**, and for a paper run that says something about returns. The free `iex` sees a small part of the market: the picks differ, the spread is **not checked** and blocked shorts are skipped. The strategy still starts and trades: use `iex` only on paper, to test the orders.
+- **Run `scripts/tests/smoke_alpaca_short.py` before paper**, and `scripts/tests/live_check_tastytrade_short.py` before Tastytrade live (real money; it reads `env/.env.orb.live`, so that file must hold the keys of the account `earnings_open` will use). Each must exit with 0. `orb` may ignore a failure of the short sale by limit, `earnings_open` may not.
 - **If the SEC does not answer** for one stock, that stock is skipped. If it answers for none, the strategy tries again each minute until 09:40, then trades nothing that day.
-- **On a very full day the last short can be refused**: Alpaca counts a short 3% above its price. The strategy then skips it.
+- **On a very full day with many shorts, the last order can be refused**: Alpaca counts a short 3% above its price. The strategy then skips it.
 
 ```bash
 uv run agent earnings_open paper              # alone on its account

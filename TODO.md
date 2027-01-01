@@ -173,6 +173,7 @@ Steps and limits are in the `earnings_open` section of `README.md`.
 [ ] Run `uv run python scripts/tests/smoke_alpaca_short.py` during market hours: it must exit with 0 before the paper run
 [ ] Run on paper, and look at how often a short cannot be borrowed
 * Live (Tastytrade margin account)
+[ ] Set `ALPACA_DATA_FEED=sip` in `env/.env.earnings_open.live`: on `iex` it trades without checking the spread
 [ ] Run `uv run python scripts/tests/live_check_tastytrade_short.py` during market hours (REAL MONEY, one share of F; it reads `env/.env.orb.live`). It must exit with 0 before the live run
 
 ### LLM benchmark

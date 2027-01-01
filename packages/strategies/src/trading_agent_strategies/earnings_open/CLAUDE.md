@@ -8,13 +8,13 @@ Design: `docs/superpowers/specs/2027-01-01-earnings-open-design.md`. Orders, dat
 - **No tuning on 2016 to 2026**: these years found the rules or tested them, so a better result on them proves nothing. Only new days can, paper trading first.
 - **The rules must stay those of `scripts/orb/earnings_quality.py`**, the script that tested them. Wanted differences: volumes adjusted for splits, orb's smoothed ATR, and a release of a weekend counts at any hour.
 - **The cost model's coefficients and price bases go together**: they were fitted as a whole, so a new figure in one place makes the estimate wrong, without an error.
-- **The ATR share is always measured against the previous close**, for the cost and for the ATR minimum (which then takes that share of today's open), because that is what the study measured. After a big gap, today's price gives another answer.
+- **The ATR share comes from the days before today only, as in the study** (approximated here as the ATR over the previous close), for the cost and for the ATR minimum, which then takes that share of today's open. After a big gap, today's price gives another answer.
 
 ## Sizes
 
-- **Two sizes, and 98% at most, are the user's choices.** The other 2% is the framework's buffer for prices that move before the fill (`core/CLAUDE.md`). Longs and shorts add up, as a short costs its value too.
+- **The two sizes and the limit on their total are the user's choices.** What the limit leaves free is the framework's buffer for prices that move before the fill (`core/CLAUDE.md`). Longs and shorts add up, as a short costs its value too.
 - **All trades of a day shrink in the same proportion** when they need more. A stock too expensive for one share is taken out first, or it would shrink the others for nothing.
-- **Alpaca values a market short at 3% above the ask**, so the last short of a full day can be refused. It is then skipped.
+- **Alpaca values a market short at 3% above the ask**, so on a full day with many shorts the last order sent, long or short, can be refused. It is then skipped.
 
 ## Blocked shorts (Rule 201)
 
@@ -25,7 +25,7 @@ Design: `docs/superpowers/specs/2027-01-01-earnings-open-design.md`. Orders, dat
 
 ## SEC
 
-- **Fresh answers only** (`fresh_only`): with an old copy, a release of this morning would be missing, unnoticed.
+- **Fresh answers only** (`fresh_only`, why: `fundamentals/CLAUDE.md`).
 - **The SEC is asked last, about the few stocks that pass every other rule**: every second lost at 09:35 costs money.
 - **One stock without an answer is skipped; when all fail, the choice is made again each minute until the deadline**: then the SEC is down, and a day without trades would look like a quiet one. In a backtest one failure ends the run, for the same reason.
 - **The list of tickers is read again each day before the open**: an old one can give a ticker its former company, and its releases.
@@ -38,4 +38,4 @@ Design: `docs/superpowers/specs/2027-01-01-earnings-open-design.md`. Orders, dat
 
 ## Log
 
-- **Scripts read the "chosen" lines: keep their format.** They name every trade wanted, sent or not; quantity 0 is a share of the portfolio that was not invested, because one share cost more.
+- **Keep the format of the "chosen" lines**: with them a run can be compared with the study's trades, filled or not. A blocked short without a usable bid is not among them, it has its own line. Quantity 0 is a share of the portfolio that was not invested, because one share cost more.

@@ -13,4 +13,4 @@ Source of the rules: [the QuantConnect article](https://www.quantconnect.com/res
 
 ## Known optimism of the backtest
 
-- **The stop is so close that it is often crossed in the minute of the entry**, which a backtest sees late: this weighs more here than in a strategy with a far stop.
+- **The stop is so close that it is often crossed in the minute of the entry**, so the optimism of `common/opening/CLAUDE.md` weighs much more here.
