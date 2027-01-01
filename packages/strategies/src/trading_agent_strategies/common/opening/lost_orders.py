@@ -103,9 +103,20 @@ class UnansweredOrders:
         taken = [sent for sent in self.orders if any(sent.order is order for order in found)]
         missing = [sent for sent in self.orders if sent not in taken]
         undecided = [sent for sent in missing if self._broker_undecided(sent.order) or (_is_sent_stop(sent.order) and now - sent.at < SETTLE_TIME)]
-        self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < _search_time(sent.order)]
+        self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < (ENTRY_SEARCH_TIME if _is_short_lived_entry(sent.order) else SETTLE_TIME)]
         self.orders = undecided + self._absent
+        for sent in missing:
+            if sent not in self.orders and _is_short_lived_entry(sent.order):
+                self._report_forgotten(sent.order)
         return taken
+
+    def _report_forgotten(self, order: Order) -> None:
+        """Say that an entry is no longer looked for."""
+        name, minutes = self._strategy.name, ENTRY_SEARCH_TIME.total_seconds() / 60
+        self._strategy.log_error(
+            f"[{name}] {order.asset.symbol}: the {order.order_type} {order.side} of {order.quantity} shares whose submit got no answer "
+            f"was not found in {minutes:.0f} minutes and is no longer looked for: check the account"
+        )
 
     def _broker_undecided(self, order: Order) -> bool:
         """Whether the broker still follows, as submitted, an order it does not find."""
@@ -118,7 +129,6 @@ def _is_sent_stop(order: Order) -> bool:
     return order.order_type is OrderType.STOP and order.status is not OrderStatus.UNPROCESSED
 
 
-def _search_time(order: Order) -> timedelta:
-    """How long the broker may ignore the order before it is forgotten."""
-    left = order.status is not OrderStatus.UNPROCESSED
-    return ENTRY_SEARCH_TIME if left and order.intent is OrderIntent.OPEN and order.order_type is not OrderType.STOP else SETTLE_TIME
+def _is_short_lived_entry(order: Order) -> bool:
+    """Whether it is a market or limit entry. Its status says nothing: an interrupted one may have left although it reads as unprocessed."""
+    return order.intent is OrderIntent.OPEN and order.order_type is not OrderType.STOP

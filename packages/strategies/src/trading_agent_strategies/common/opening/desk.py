@@ -2,8 +2,8 @@
 
 The life of a trade: `enter` sends its entry, a stop, market or limit order; once it has filled a stop on the other side
 protects it; the stop fills, or `flatten` cancels it and closes at market. A market or limit entry ends at the entry
-deadline (`cancel_late_entries`). At any moment a trade has at most one stop or close working, so two orders can never close the
-same shares. Its entry can work beside the stop: one whose cancel is rejected works again.
+deadline (`cancel_late_entries`). At any moment a trade has at most one stop or close working, so two orders can never
+close the same shares. Its entry can work beside the stop: one whose cancel is rejected works again.
 
 Everything goes through `_advance`: it books what the ended orders filled, then sends the next order if none is
 working. The order hooks, the check of every minute (`reconcile`, paper and live) and `flatten` all call it, so a step
@@ -249,10 +249,10 @@ class Desk:
                     self._cancel_and_advance(trade)
 
     def cancel_late_entries(self) -> None:
-        """Cancel the market and limit entries that still work, and protect what they filled. To be called from the entry deadline on.
+        """Cancel the market and limit entries that still work, and protect what they filled.
 
-        A market entry still works then when its stock is halted: a fill hours later would have no signal behind it. Stop
-        entries wait for their level all day.
+        To be called from the entry deadline on. A market entry still works then when its stock is halted: a fill hours later
+        would have no signal behind it. Stop entries wait for their level all day.
 
         In paper and live it comes after `reconcile`, which takes over an entry whose submit got no answer.
         """

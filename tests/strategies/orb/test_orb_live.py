@@ -1112,6 +1112,28 @@ def test_a_limit_entry_found_by_a_restart_after_the_deadline_is_cancelled_at_onc
     assert day.entries() == ["BBB"] and day.strategy.desk.trades == {}
 
 
+def test_from_the_exit_time_on_the_late_entries_are_left_to_the_exit(day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check of 15:54 takes until after 15:55."""
+    day.start(_at(DAY, "08:00"))
+    desk = day.strategy.desk
+    reconcile, cancel_late = desk.reconcile, desk.cancel_late_entries
+    calls: list[datetime] = []
+
+    def slow(until: datetime | None = None) -> None:
+        reconcile(until)
+        if day.clock.now() >= _at(DAY, "15:54"):
+            day.clock.advance(70)
+
+    def note() -> None:
+        calls.append(day.clock.now())
+        cancel_late()
+
+    monkeypatch.setattr(desk, "reconcile", slow)
+    monkeypatch.setattr(desk, "cancel_late_entries", note)
+    day.strategy.executor.run()
+    assert (calls[0], calls[-1]) == (_at(DAY, "09:40"), _at(DAY, "15:53"))
+
+
 # --- crash and restart -------------------------------------------------------------------
 
 

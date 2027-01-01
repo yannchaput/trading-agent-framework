@@ -291,9 +291,10 @@ class OpeningStrategy(OrderLoggingStrategy):
         session = self._open_session()
         if session is None:
             return
-        self.desk.reconcile(self._exit_time(session))
+        exit_time = self._exit_time(session)
+        self.desk.reconcile(exit_time)
         deadline = self._entry_deadline()
-        if self.clock.now() >= deadline:
+        if deadline <= self.clock.now() < exit_time:  # the exit cancels what still works
             self.desk.cancel_late_entries()
         today = market_day(self.clock.now())
         if self._state.day == today or not self._may_enter(today):

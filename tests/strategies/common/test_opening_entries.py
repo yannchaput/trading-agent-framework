@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from tests.fakes import et
-from tests.strategies.orb.test_orb_desk import BUY, CLOSE, FLAT, LONG_PICK, SELL, SHORT_PICK, BacktestRig, LiveRig, behind_janus
+from tests.strategies.orb.test_orb_desk import BUY, CLOSE, FLAT, LONG_PICK, SELL, SHORT_PICK, BacktestRig, LiveRig, _errors, behind_janus
 from tests.strategies.orb.test_orb_strategy import A_MINUTES, DAY, Rig, _trades
 
 from trading_agent_framework.entities.enums import OrderIntent, OrderStatus, OrderType
@@ -59,6 +59,14 @@ def _lose_answer(rig: LiveRig) -> None:
     rig.broker.lose_answer = lambda order: BrokerError("timed out") if order.intent is OrderIntent.OPEN else None
 
 
+def _fill_at_venue(rig: LiveRig, quantity: D) -> None:
+    """Fill the entry whose answer was lost, or a part of it: no event."""
+    [remote] = rig.broker.remote_orders.values()
+    remote.status = OrderStatus.FILL if quantity == remote.quantity else OrderStatus.PARTIAL_FILL
+    remote.filled_quantity, remote.avg_fill_price = quantity, D(100)
+    rig.broker.move(_entry(rig), quantity)
+
+
 def _hide_orders(rig: LiveRig) -> Callable[[], None]:
     """The broker's list of orders is empty until the function returned is called."""
     pull_orders = rig.broker.pull_orders
@@ -89,9 +97,7 @@ def test_a_lost_market_entry_that_was_accepted_gets_its_stop(rig: LiveRig, shows
     rig.desk.enter([MARKET_PICK])
     for minute in range(36, shows_at):
         _check_at(rig, minute)
-    [remote] = rig.broker.remote_orders.values()
-    remote.status, remote.filled_quantity, remote.avg_fill_price = OrderStatus.FILL, D(4), D(100)
-    rig.broker.move(_entry(rig), D(4))
+    _fill_at_venue(rig, D(4))
     show()
     _check_at(rig, shows_at)
     assert [(stop.side, stop.quantity, stop.stop_price) for stop in rig.stops()] == [(SELL, D(4), D("100.5"))]
@@ -133,6 +139,19 @@ def test_an_exit_closes_the_positions_before_it_looks_for_a_lost_entry_for_a_bou
     assert rig.broker.positions == [] and rig.desk.trades == {}
     assert closed_at[0] == et(2026, 9, 1, 9, 37)
     assert rig.clock.now() == et(2026, 9, 1, 9, 45)
+
+
+def test_an_entry_interrupted_before_its_answer_is_looked_for_as_long_as_a_lost_one(rig: LiveRig) -> None:
+    """Accepted and filled, then a Ctrl-C: the broker's list shows it 30 seconds later."""
+    rig.broker.lose_answer = lambda order: KeyboardInterrupt() if order.intent is OrderIntent.OPEN else None
+    show = _hide_orders(rig)
+    with pytest.raises(KeyboardInterrupt):
+        rig.desk.enter([MARKET_PICK])
+    _fill_at_venue(rig, D(4))
+    rig.clock.on_wait = lambda: show() if rig.clock.now() >= et(2026, 9, 1, 9, 35, 30) else None
+    rig.desk.flatten(CLOSE, interrupted=True)
+    assert [(close.side, close.quantity) for close in rig.markets()[1:]] == [(SELL, D(4))]
+    assert rig.broker.positions == [] and rig.desk.trades == {}
 
 
 # --- limit entries -------------------------------------------------------------------------
@@ -250,25 +269,49 @@ def test_a_refused_late_cancel_does_not_keep_the_other_limits_alive(rig: LiveRig
     assert rig.desk.trades == {}
 
 
+@pytest.mark.parametrize("filled", [D(0), D(20)])
 @pytest.mark.parametrize("shows_at", [40, 41, 44])
-def test_a_lost_limit_entry_that_shows_after_the_deadline_is_cancelled(rig: LiveRig, small: Pick, shows_at: int) -> None:
+def test_a_lost_limit_entry_that_shows_after_the_deadline_is_cancelled(rig: LiveRig, small: Pick, shows_at: int, filled: D) -> None:
     _lose_answer(rig)
     show = _hide_orders(rig)
     rig.desk.enter([small])
     for minute in range(36, shows_at):
         _check_at(rig, minute)
+    if filled:
+        _fill_at_venue(rig, filled)
+    cancel = rig.broker.cancel_order
+
+    def cancel_at_venue(order: Order) -> None:
+        cancel(order)
+        rig.broker.remote_orders[order.identifier].status = CANCELED
+
+    rig.broker.cancel_order = cancel_at_venue
     show()
     _check_at(rig, shows_at)
+    _check_at(rig, shows_at + 1)
     assert rig.broker.canceled == [_entry(rig)]
+    assert [(stop.side, stop.quantity, stop.stop_price) for stop in rig.stops()] == ([(BUY, D(20), D(101))] if filled else [])
 
 
-def test_a_limit_entry_that_never_arrived_is_forgotten_after_10_minutes(rig: LiveRig, small: Pick) -> None:
+@pytest.mark.parametrize("entry_type", [OrderType.MARKET, OrderType.LIMIT])
+def test_an_entry_not_found_in_10_minutes_is_forgotten_with_an_error(rig: LiveRig, small: Pick, caplog: pytest.LogCaptureFixture, entry_type: OrderType) -> None:
     rig.broker.refuse = lambda order: BrokerError("connection lost")
-    rig.desk.enter([small])
+    rig.desk.enter([replace(small, entry_type=entry_type)])
+    caplog.clear()
     _check_at(rig, 44)
-    assert len(rig.desk._unanswered) == 1
+    assert len(rig.desk._unanswered) == 1 and _errors(caplog) == []
     _check_at(rig, 45)
     assert len(rig.desk._unanswered) == 0
+    [error] = _errors(caplog)
+    assert "BBB" in error and "check the account" in error
+
+
+def test_a_stop_entry_that_never_arrived_is_forgotten_without_a_word(rig: LiveRig, caplog: pytest.LogCaptureFixture) -> None:
+    rig.broker.refuse = lambda order: BrokerError("connection lost")
+    rig.desk.enter([LONG_PICK])
+    caplog.clear()
+    _check_at(rig, 36)
+    assert len(rig.desk._unanswered) == 0 and _errors(caplog) == []
 
 
 def _restart(rig: LiveRig, folder: Path) -> LiveRig:
