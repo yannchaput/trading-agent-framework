@@ -231,9 +231,9 @@ class SecEdgarClient:
         return text
 
     def _keep(self, cache_path: Path, text: str) -> None:
-        """Cache a text that is never fetched again: a killed write must not leave a short file behind."""
+        """Cache a text in one step: a killed write leaves no short file behind, and another process never reads half of one."""
         cache_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = cache_path.with_name(cache_path.name + ".tmp")
+        temporary = cache_path.with_name(f"{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")  # its own: two runs can save the same file
         temporary.write_text(text, encoding="utf-8")
         temporary.replace(cache_path)
 
@@ -307,9 +307,7 @@ class SecEdgarClient:
             logger.log_warning(f"the SEC filings of CIK {cik} could not be refreshed, some can be missing from the saved copies: {exc}")
             return None
         for name, payload in payloads.items():
-            path = self._cache_path("submissions", name)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(payload), encoding="utf-8")
+            self._keep(self._cache_path("submissions", name), json.dumps(payload))
         return payloads[list_name]
 
     def fetch_submissions_payload(self, cik: str) -> dict[str, Any]:
@@ -340,7 +338,7 @@ def submission_pages(client: SecEdgarClient, cik: str, recent: dict[str, Any], s
         `recent`, then each older page, whose table is at the top level. A filing can come twice.
     """
     yield recent
-    counts = {entry["name"]: entry.get("filingCount") for entry in recent.get("filings", {}).get("files", []) if "name" in entry}
+    counts = {entry["name"]: entry.get("filingCount") for entry in (recent.get("filings") or {}).get("files") or [] if "name" in entry}
     names = sec.older_pages(recent, since)
     may_refresh = True
     for name in names:

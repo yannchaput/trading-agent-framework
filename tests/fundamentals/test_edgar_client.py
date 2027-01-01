@@ -9,6 +9,7 @@ import time
 import zipfile
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -521,6 +522,41 @@ def test_a_page_without_a_count_is_read_as_it_is(tmp_path: Path, count: int | No
 
     assert sec.days() == ["2023-06-01", "2023-05-10"]
     assert sec.asked == []
+
+
+@pytest.mark.parametrize("recent", [{"filings": None}, {"filings": {"recent": table("2023-06-01"), "files": None}}])
+def test_a_list_without_older_pages_is_read_alone(tmp_path: Path, recent: dict[str, Any]) -> None:
+    assert list(submission_pages(SecPages(tmp_path, {}).client, CIK, recent, date(2023, 4, 10))) == [recent]
+
+
+def test_a_refresh_never_shows_a_reader_a_half_written_file(tmp_path: Path) -> None:
+    sec = moved(tmp_path)
+    old = sec.read(LIST)
+
+    with (sec.saved / LIST).open() as reader:
+        sec.client.refresh_submissions(CIK, [PAGE_1, PAGE_2])
+        assert json.load(reader) == old  # the new file took its place, the old one was not written over
+
+    assert sec.read(LIST) == sec.answers[LIST]
+
+
+def test_two_refreshes_of_one_company_at_the_same_time_both_succeed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sec = moved(tmp_path)
+    write_text = Path.write_text
+    other = threading.Thread(target=sec.client.refresh_submissions, args=(CIK, [PAGE_1]))
+
+    def write_then_let_the_other_finish(path: Path, *args: Any, **kwargs: Any) -> int:
+        written = write_text(path, *args, **kwargs)
+        if other.ident is None:
+            other.start()
+            other.join()
+        return written
+
+    monkeypatch.setattr(Path, "write_text", write_then_let_the_other_finish)
+
+    assert sec.client.refresh_submissions(CIK, [PAGE_1]) == sec.answers[LIST]
+    assert sec.read(LIST) == sec.answers[LIST]
+    assert sorted(path.name for path in sec.saved.iterdir()) == sorted([LIST, PAGE_1, PAGE_2])
 
 
 def test_read_filings_gives_each_filing_once_after_a_refresh(tmp_path: Path) -> None:
