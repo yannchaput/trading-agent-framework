@@ -158,6 +158,23 @@ Steps and limits are in the `orb` section of `README.md`.
 [ ] Dashboard: once an account has sold short, shares received by transfer or split and then sold show as a short
 [ ] Janus: an order sent just before a crash is not booked for the strategies that do not sell short
 
+### earnings_open
+
+Steps and limits are in the `earnings_open` section of `README.md`.
+
+* Setup
+[ ] After the merge, install the new strategy in the main checkout: `uv sync --all-packages --extra dashboard`
+[ ] Create `env/.env.earnings_open.backtesting`, then `.paper` and `.live`, from `env/.env.example`. `SEC_EDGAR_USER_AGENT` is needed in all three
+* Backtest
+[ ] Run the years of the test: `uv run agent --start 2017-01-03 --end 2024-08-30 earnings_open backtesting`
+[ ] Then the last two years: `uv run agent earnings_open backtesting`
+* Paper (Alpaca)
+[ ] Pay for Alpaca's `sip` feed and set `ALPACA_DATA_FEED=sip`: on `iex` a paper run only tests the orders
+[ ] Run `uv run python scripts/tests/smoke_alpaca_short.py` during market hours: it must exit with 0 before the paper run
+[ ] Run on paper, and look at how often a short cannot be borrowed
+* Live (Tastytrade margin account)
+[ ] Run `uv run python scripts/tests/live_check_tastytrade_short.py` during market hours (REAL MONEY, one share of F; it reads `env/.env.orb.live`). It must exit with 0 before the live run
+
 ### LLM benchmark
 
 [x] Upgrade Deepseek configuration once 128Gb of RAM installed
