@@ -24,7 +24,12 @@ _SIZE_STEP = Decimal("0.000001")
 def half_spread_bps(c: Candidate) -> float:
     """The estimated half spread in basis points, from the opening bar's close and volume and the ATR over the previous close."""
     base, price, volume, atr = COST_MODEL
-    return exp(base + price * log(c.close) + volume * log(c.volume * c.close) + atr * log(c.atr / c.previous_close) + COST_MODEL_HALF_VARIANCE)
+    return exp(base + price * log(c.close) + volume * log(c.volume * c.close) + atr * log(_atr_share(c)) + COST_MODEL_HALF_VARIANCE)
+
+
+def _atr_share(c: Candidate) -> float:
+    """The ATR as a share of the price it was measured on, the closes before today."""
+    return c.atr / c.previous_close
 
 
 def side_of(c: Candidate) -> PositionSide | None:
@@ -105,4 +110,5 @@ def _is_setup(c: Candidate, params: EarningsOpenParameters) -> bool:
     # `is_sound` leaves out `previous_close`, which the gap needs, and a volume of 0, whose spread has no estimate.
     if not (is_sound(c) and isfinite(c.previous_close) and c.previous_close > 0 and c.volume > 0):
         return False
-    return c.relative_volume > params.min_relative_volume and c.atr > params.min_atr and abs(c.open / c.previous_close - 1) < params.max_gap and side_of(c) is not None
+    daily_range = _atr_share(c) * c.open  # in dollars at today's price, which `min_atr` is held against
+    return c.relative_volume > params.min_relative_volume and daily_range > params.min_atr and abs(c.open / c.previous_close - 1) < params.max_gap and side_of(c) is not None

@@ -29,8 +29,6 @@ SHORT = replace(LONG, open=98.0, high=99.0, low=96.0, close=97.0)
         ({}, True),
         ({"relative_volume": 5.0}, False),
         ({"relative_volume": 5.01}, True),
-        ({"atr": 0.50}, False),
-        ({"atr": 0.51}, True),
         ({"open": 150.0, "high": 153.0, "low": 149.0, "close": 152.0}, False),  # gap of 50%
         ({"open": 149.0, "high": 153.0, "low": 148.0, "close": 152.0}, True),
         ({"open": 50.0, "high": 51.0, "low": 48.0, "close": 49.0}, False),  # gap of 50% downwards
@@ -47,6 +45,23 @@ def test_each_setup_rule_at_its_limit(changes: dict[str, float], kept: bool) -> 
     found = setups({"AAA": replace(LONG, **changes)}, PARAMS, check_cost=True)
 
     assert list(found) == (["AAA"] if kept else [])
+
+
+@pytest.mark.parametrize(
+    ("opening", "close", "atr", "kept"),
+    [
+        (80.0, 79.0, 0.624, False),  # a fall: 0.499 at today's open
+        (80.0, 79.0, 0.625, False),  # exactly 0.50
+        (80.0, 79.0, 0.626, True),
+        (125.0, 126.0, 0.399, False),  # a jump: 0.499 at today's open
+        (125.0, 126.0, 0.40, False),  # exactly 0.50
+        (125.0, 126.0, 0.401, True),  # 0.501, though under 0.50 dollars at the previous close
+    ],
+)
+def test_the_smallest_daily_range_is_read_at_todays_open(opening: float, close: float, atr: float, kept: bool) -> None:
+    candidate = replace(LONG, open=opening, high=max(opening, close), low=min(opening, close), close=close, atr=atr)
+
+    assert list(setups({"AAA": candidate}, PARAMS, check_cost=False)) == (["AAA"] if kept else [])
 
 
 def test_a_half_spread_at_the_limit_is_out_unless_the_cost_is_not_checked() -> None:
