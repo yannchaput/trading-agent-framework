@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 import zipfile
 from collections.abc import Iterator
@@ -61,6 +62,7 @@ class SecEdgarClient:
         *,
         min_request_interval_seconds: float = 0.2,
         transport: httpx.BaseTransport | None = None,
+        timeout: float = REQUEST_TIMEOUT_SECONDS,
     ) -> None:
         """Create the client.
 
@@ -69,6 +71,7 @@ class SecEdgarClient:
             cache_dir: Directory for cached responses.
             min_request_interval_seconds: Minimum spacing between requests, to respect SEC rate limits.
             transport: HTTP transport override, used by tests.
+            timeout: Seconds a request may take; the large files keep their own, longer limit.
         """
         if not user_agent or not user_agent.strip():
             raise ConfigurationError("Missing or blank SEC_EDGAR_USER_AGENT environment variable")
@@ -77,7 +80,9 @@ class SecEdgarClient:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.min_request_interval_seconds = max(float(min_request_interval_seconds), 0.0)
         self._last_request_at = 0.0
-        self._client = httpx.Client(transport=transport, timeout=REQUEST_TIMEOUT_SECONDS)
+        self._rate_limit_lock = threading.Lock()
+        self.timeout = timeout
+        self._client = httpx.Client(transport=transport, timeout=timeout)
 
     def close(self) -> None:
         """Close the underlying `httpx.Client` and its connection pool."""
@@ -101,17 +106,18 @@ class SecEdgarClient:
         return self.cache_dir.joinpath(*safe)
 
     def _rate_limit(self) -> None:
-        """Sleep long enough to keep the minimum spacing between requests."""
-        elapsed = time.monotonic() - self._last_request_at
-        if elapsed < self.min_request_interval_seconds:
-            time.sleep(self.min_request_interval_seconds - elapsed)
-        self._last_request_at = time.monotonic()
+        """Sleep long enough to keep the minimum spacing between requests, across threads."""
+        with self._rate_limit_lock:  # held while waiting: threads leave one after the other, a full interval apart
+            elapsed = time.monotonic() - self._last_request_at
+            if elapsed < self.min_request_interval_seconds:
+                time.sleep(self.min_request_interval_seconds - elapsed)
+            self._last_request_at = time.monotonic()
 
-    def _get(self, url: str, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> httpx.Response:
+    def _get(self, url: str, *, timeout: float | None = None) -> httpx.Response:
         """One rate-limited request. HTTP 404 raises `FundamentalsNotFoundError`, any other failure `FundamentalsError`."""
         self._rate_limit()
         try:
-            response = self._client.get(url, headers=self._headers(), timeout=timeout)
+            response = self._client.get(url, headers=self._headers(), timeout=self.timeout if timeout is None else timeout)
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
@@ -131,7 +137,7 @@ class SecEdgarClient:
             # sometimes serves an HTML block page with a 2xx status instead of JSON.
             raise FundamentalsError(f"Failed to fetch {url}: {exc}") from exc
 
-    def get_json(self, url: str, cache_key: tuple[str, ...], *, as_of: datetime | None = None, max_age_days: int | None = None) -> dict[str, Any]:
+    def get_json(self, url: str, cache_key: tuple[str, ...], *, as_of: datetime | None = None, max_age_days: int | None = None, fresh_only: bool = False) -> dict[str, Any]:
         """The payload at `url`, cached to disk.
 
         Without `as_of` and `max_age_days` a cached file is served forever (the original behaviour). With both,
@@ -139,7 +145,8 @@ class SecEdgarClient:
         fetched again (`freshness.is_stale`, the screen's rule): in a backtest `as_of` is simulated, and a file
         written today is fresh for every past date. The cached payload getters pass `DEFAULT_MAX_AGE_DAYS` (one day)
         unless the caller gives its own. A stale file that cannot be refreshed is served with a warning rather
-        than failing the caller.
+        than failing the caller, unless `fresh_only`: then the `FundamentalsError` is raised. Only `as_of` with
+        `max_age_days` makes a copy stale, so `fresh_only` has no effect without them.
         """
         cache_path = self._cache_path(*cache_key)
         cached = self._read_cached_json(cache_path)
@@ -148,7 +155,7 @@ class SecEdgarClient:
         try:
             payload = self.fetch_json(url)
         except FundamentalsError as exc:
-            if cached is None:
+            if cached is None or fresh_only:
                 raise
             logger.log_warning(f"{url} could not be refreshed, using the cached copy: {exc}")
             return cached
@@ -271,9 +278,9 @@ class SecEdgarClient:
         """Uncached: the payload is about 4 MB, and the quality screen keeps only a reduced copy."""
         return self.fetch_json(_company_facts_url(cik))
 
-    def get_submissions_payload(self, cik: str, *, as_of: datetime | None = None, max_age_days: int | None = DEFAULT_MAX_AGE_DAYS) -> dict[str, Any]:
-        """A company's filing submissions, cached and refreshed when older than `max_age_days` at `as_of`."""
-        return self.get_json(_submissions_url(cik), ("submissions", f"CIK{cik}.json"), as_of=as_of, max_age_days=max_age_days)
+    def get_submissions_payload(self, cik: str, *, as_of: datetime | None = None, max_age_days: int | None = DEFAULT_MAX_AGE_DAYS, fresh_only: bool = False) -> dict[str, Any]:
+        """A company's filing submissions, cached and refreshed when older than `max_age_days` at `as_of` (see `get_json` for `fresh_only`)."""
+        return self.get_json(_submissions_url(cik), ("submissions", f"CIK{cik}.json"), as_of=as_of, max_age_days=max_age_days, fresh_only=fresh_only)
 
     def get_submissions_page(self, name: str) -> dict[str, Any]:
         """An older submissions page (`filings.files[].name`), cached until the SEC adds filings to it.
@@ -322,20 +329,21 @@ def read_filings(client: SecEdgarClient, cik: str, *, as_of: datetime, since: da
                 yield row
 
 
-def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of: datetime, since: date) -> list[sec.EarningsEvent]:
+def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of: datetime, since: date, fresh_only: bool = False) -> list[sec.EarningsEvent]:
     """A company's earnings releases, oldest first; the older pages are read back to `since`.
 
     `max_age_days=0`, so a release of this morning is never missed. As with `sec.earnings_events`, the caller drops
-    the releases accepted after its clock.
+    the releases accepted after its clock. With `fresh_only`, a recent list that cannot be refreshed raises instead
+    of being read from an old copy.
     """
-    recent = client.get_submissions_payload(cik, as_of=as_of, max_age_days=0)
+    recent = client.get_submissions_payload(cik, as_of=as_of, max_age_days=0, fresh_only=fresh_only)
     pages = [client.get_submissions_page(name) for name in sec.older_pages(recent, since)]
     return sec.earnings_events(symbol, [recent, *pages])
 
 
-def default_client(project_root: Path) -> SecEdgarClient:
+def default_client(project_root: Path, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> SecEdgarClient:
     """A `SecEdgarClient` from `SEC_EDGAR_USER_AGENT`, caching to `<project_root>/cache/sec`."""
     user_agent = os.environ.get("SEC_EDGAR_USER_AGENT", "")
     if not user_agent.strip():
         raise ConfigurationError("Missing or blank SEC_EDGAR_USER_AGENT environment variable")
-    return SecEdgarClient(user_agent, project_root / "cache" / "sec")
+    return SecEdgarClient(user_agent, project_root / "cache" / "sec", timeout=timeout)
