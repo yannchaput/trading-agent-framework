@@ -14,7 +14,7 @@ from trading_agent_framework.entities.enums import OrderType, PositionSide
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_strategies.common.opening.bars import Candidate, build_candidates, is_sound
 from trading_agent_strategies.earnings_open.parameters import EarningsOpenParameters
-from trading_agent_strategies.earnings_open.signals import half_spread_bps, is_blocked_short, make_pick, setups, side_of, sizes
+from trading_agent_strategies.earnings_open.signals import cent_above, half_spread_bps, is_blocked_short, make_pick, setups, side_of, sizes
 
 PARAMS = EarningsOpenParameters()
 PORTFOLIO = Decimal("10000")
@@ -33,7 +33,10 @@ SHORT = replace(LONG, open=98.0, high=99.0, low=96.0, close=97.0)
         ({"atr": 0.51}, True),
         ({"open": 150.0, "high": 153.0, "low": 149.0, "close": 152.0}, False),  # gap of 50%
         ({"open": 149.0, "high": 153.0, "low": 148.0, "close": 152.0}, True),
+        ({"open": 50.0, "high": 51.0, "low": 48.0, "close": 49.0}, False),  # gap of 50% downwards
+        ({"open": 51.0, "high": 51.5, "low": 48.0, "close": 49.0}, True),
         ({"close": 102.0}, False),  # no direction
+        ({"volume": 0.0}, False),
         ({"previous_close": float("nan")}, False),
         ({"previous_close": 0.0}, False),
         ({"volume": float("inf")}, False),
@@ -135,6 +138,11 @@ def test_a_limit_pick_counts_shares_and_stop_from_the_limit_and_stops_a_short_ab
 
     assert pick is not None
     assert (pick.side, pick.entry_type, pick.entry, pick.stop, pick.quantity) == (PositionSide.SHORT, OrderType.LIMIT, Decimal("97.35"), Decimal("111.95"), Decimal(10))
+
+
+@pytest.mark.parametrize(("price", "limit"), [("45.20", "45.21"), ("45.201", "45.22"), ("45.209", "45.22")])
+def test_a_limit_is_one_cent_above_rounded_up(price: str, limit: str) -> None:
+    assert cent_above(Decimal(price)) == Decimal(limit)
 
 
 @pytest.mark.parametrize(

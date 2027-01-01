@@ -21,6 +21,7 @@ from trading_agent_strategies.cross_momentum.utils import load_cross_momentum_un
 from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_open import EarningsOpenStrategy
 from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwingStrategy
 from trading_agent_strategies.fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
@@ -96,6 +97,11 @@ def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: M
 def build_orb(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
     """Build the opening range breakout strategy over all stocks."""
     return _build_with_stock_list(OrbStrategy, broker, mode, parameters)
+
+
+def build_earnings_open(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the strategy of the opening after earnings over all stocks."""
+    return _build_with_stock_list(EarningsOpenStrategy, broker, mode, parameters)
 
 
 def build_ray_dalio(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:

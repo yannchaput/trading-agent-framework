@@ -31,6 +31,7 @@ from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy, agent_cross_momentum
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
+from trading_agent_strategies.earnings_open import EarningsOpenStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
 from trading_agent_strategies.orb import OrbStrategy
@@ -60,7 +61,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: None)
         monkeypatch.setattr(all_stocks_backtest, "past_records", lambda *args: None)  # no SEC table is read
-    if name == "orb":
+    if name in ("earnings_open", "orb"):
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
         monkeypatch.setattr("trading_agent_framework.backtesting.data.alpaca.AlpacaBacktestData.sessions", lambda self, start, end: [])
@@ -72,6 +73,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         "congress_trades": lambda: CongressTradesStrategy(_broker(name), mode=mode, project_root=tmp_path, source=object()),
         "cross_momentum": lambda: CrossMomentumStrategy(_broker(name), mode=mode, project_root=tmp_path, universe=["AAA"]),
         "earnings_drift": lambda: EarningsDriftStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, settings=DriftParams(), event_source=StaticEvents([])),
+        "earnings_open": lambda: EarningsOpenStrategy(_broker(name), mode=mode, project_root=tmp_path),
         "insider_trades": lambda: InsiderTradesStrategy(_broker(name), mode=mode, project_root=tmp_path, source=object()),
         "news_builtin": lambda: NewsBinaryStrategy(_broker(name), mode=mode, project_root=tmp_path),
         "orb": lambda: OrbStrategy(_broker(name), mode=mode, project_root=tmp_path),
@@ -85,6 +87,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
 
 
 YEAR = (et(2025, 9, 29), et(2026, 10, 5))
+SLIPPAGE = {"earnings_open": Decimal("0.0010")}  # the others: the framework's 5 bps per side
 # name -> (window, parameters["warmup_trading_days"], timestep); the budget is 10000 and the benchmark SPY everywhere
 EXPECTED: dict[str, tuple[tuple[datetime, datetime], int, str]] = {
     "bill_ackman": (YEAR, 260, "day"),
@@ -92,6 +95,7 @@ EXPECTED: dict[str, tuple[tuple[datetime, datetime], int, str]] = {
     "congress_trades": (YEAR, 10, "day"),
     "cross_momentum": ((et(2017, 3, 1), et(2026, 10, 5)), 300, "day"),
     "earnings_drift": (YEAR, 283, "day"),
+    "earnings_open": (backtest_window(PredefinedWindow.BI_YEAR_LATEST), 0, "minute"),
     "insider_trades": (YEAR, 10, "day"),
     "news_builtin": (YEAR, 10, "minute"),
     "orb": (backtest_window(PredefinedWindow.BI_YEAR_LATEST), 0, "minute"),
@@ -115,7 +119,7 @@ def test_strategy_backtest_defaults_unchanged(name: str, tmp_path: Path, monkeyp
     assert seen["start"] == start and seen["end"] == end
     assert seen["budget"] == Decimal(10000)
     assert seen["benchmark"] == "SPY"
-    assert seen["slippage"] == Decimal("0.0005")
+    assert seen["slippage"] == SLIPPAGE.get(name, Decimal("0.0005"))
     assert seen["timestep"] == timestep
     if timestep == "day":
         regime_floor = DAILY_WARMUP_FLOOR

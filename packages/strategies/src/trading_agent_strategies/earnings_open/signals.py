@@ -6,7 +6,7 @@ Every rule but earnings, which needs the SEC.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from math import exp, isfinite, log
 
 from trading_agent_framework.entities.enums import OrderType, PositionSide
@@ -17,6 +17,7 @@ from trading_agent_strategies.earnings_open.parameters import EarningsOpenParame
 COST_MODEL = (10.447214551589198, 0.6525400497171452, -0.4846577452198257, 0.7898486756967619)
 COST_MODEL_HALF_VARIANCE = 0.32367109395605087
 
+_CENT = Decimal("0.01")
 _SIZE_STEP = Decimal("0.000001")
 
 
@@ -58,6 +59,11 @@ def is_blocked_short(c: Candidate, params: EarningsOpenParameters) -> bool:
     return side_of(c) == PositionSide.SHORT and round(fall, 9) <= params.blocked_fall
 
 
+def cent_above(price: Decimal) -> Decimal:
+    """The limit of a blocked short: one cent above this price, rounded up to the cent."""
+    return (price + _CENT).quantize(_CENT, rounding=ROUND_CEILING)
+
+
 def sizes(chosen: Mapping[str, Candidate], params: EarningsOpenParameters) -> dict[str, Decimal]:
     """Each trade's share of the portfolio, all reduced in the same proportion when their sum is above the limit."""
     strong, normal, limit = (Decimal(str(value)) for value in (params.strong_size, params.normal_size, params.max_invested))
@@ -96,7 +102,7 @@ def make_pick(symbol: str, c: Candidate, size: Decimal, portfolio: Decimal, limi
 
 def _is_setup(c: Candidate, params: EarningsOpenParameters) -> bool:
     """The filters on the figures, the spread aside."""
-    # `is_sound` leaves `previous_close` out, and the gap needs it.
-    if not (is_sound(c) and isfinite(c.previous_close) and c.previous_close > 0):
+    # `is_sound` leaves out `previous_close`, which the gap needs, and a volume of 0, whose spread has no estimate.
+    if not (is_sound(c) and isfinite(c.previous_close) and c.previous_close > 0 and c.volume > 0):
         return False
     return c.relative_volume > params.min_relative_volume and c.atr > params.min_atr and abs(c.open / c.previous_close - 1) < params.max_gap and side_of(c) is not None

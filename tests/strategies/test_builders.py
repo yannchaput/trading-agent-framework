@@ -15,6 +15,7 @@ from trading_agent_strategies.congress_trades import CongressTradesStrategy
 from trading_agent_strategies.cross_momentum import CrossMomentumStrategy
 from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
+from trading_agent_strategies.earnings_open import EarningsOpenStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
 from trading_agent_strategies.orb import OrbStrategy
@@ -45,6 +46,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "diamonds_in_the_rough",
         "earnings_drift",
         "earnings_drift_baseline",
+        "earnings_open",
         "fallout_defensive_swing",
         "fallout_defensive_swing_leveraged",
         "insider_trades",
@@ -83,7 +85,7 @@ def test_ray_dalio_returns_the_strategy() -> None:
     assert strategy.is_backtesting
 
 
-@pytest.mark.parametrize(("name", "strategy"), [("diamonds_in_the_rough", DiamondsStrategy), ("orb", OrbStrategy)])
+@pytest.mark.parametrize(("name", "strategy"), [("diamonds_in_the_rough", DiamondsStrategy), ("earnings_open", EarningsOpenStrategy), ("orb", OrbStrategy)])
 def test_a_strategy_on_all_stocks_needs_their_list_except_in_a_backtest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, name: str, strategy: type) -> None:
     monkeypatch.setattr(builders, "default_output_dir", lambda: tmp_path)
     broker = _broker(name)
