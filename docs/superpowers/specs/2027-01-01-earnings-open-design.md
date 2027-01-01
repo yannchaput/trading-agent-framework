@@ -33,7 +33,9 @@ pick different trades without an explanation.
 
 **Blocked shorts.** US Rule 201 forbids selling short at the bid once a stock has traded 10% below its previous close, until the end of the
 next day. So when the opening bar's low, or yesterday's low, is 10% or more below the close before it, the short is sent as a limit order
-at the bid + $0.01, and cancelled at 09:40 if it has not filled. Without a usable bid there is no entry. In a backtest, which has no
+at the bid + $0.01, and cancelled at 09:40 if it has not filled. The bid must be the national one (SIP feed) and within 20% of the opening
+bar's close, as in the test; without one there is no entry. `Strategy.get_quote` always reads IEX, one exchange whose bid can be below the
+national one, so the quote is read on the strategy's own feed. On IEX these shorts are skipped **[call]**. In a backtest, which has no
 quotes, the limit is the opening bar's close + $0.01.
 
 ## 3. What was measured
@@ -88,19 +90,25 @@ earnings_open/           parameters.py, signals.py (pure rules), earnings.py (SE
 - **`Candidate`** also gets the opening volume, the previous close in today's shares, and yesterday's fall.
 - **`Pick`** also says how to enter: a stop (ORB), a market order, or a limit. The desk sends that order and protects its fill as today.
   The saved state holds it too; ORB has never run on paper or live, so no old state file has to be read.
-- **New in the desk:** an entry limit that has not filled is cancelled at 09:40. What it filled until then is kept and protected.
+- **New in the desk:** an entry limit that has not filled is cancelled at 09:40. One that filled in part follows ORB's rule: the rest is
+  cancelled at the next minute's check, and the shares held get their stop. Alpaca refuses a stop while the entry works, and a smaller
+  position is better than one without protection.
 - **Log lines and errors** name the running strategy, not "orb".
 
 **Earnings.** The SEC is asked last, and only about the stocks that pass every other rule: a few a day, so about a second. It goes through
 `read_earnings_events`, and a filing accepted after the clock is dropped. In a backtest the company comes from the universe's listing, never
-from today's ticker list. A stock without a known company is not traded.
+from today's ticker list. A stock without a known company, or unknown to the SEC (404), is not traded.
+
+**A stale answer must not pass for a fresh one.** When a refresh fails, the SEC client serves its old copy with a warning: this morning's
+release would be missing unnoticed. It gets an option to raise instead, off by default, so the strategies that use it today do not change.
 
 **Order of the work at 09:35, paper and live:** opening bars finished (not before 09:35:15, as ORB) -> price rules -> SEC -> sizes -> entries,
-largest relative volume first. The time each entry left is logged.
+largest relative volume first. Leaving by 09:35:30 is a target, not a condition: the time of each entry is logged. So that one slow answer
+does not hold back every entry, the SEC is asked about several stocks at once, with 5 seconds at most for each.
 
 ## 6. When something goes wrong
 
-- **The SEC does not answer for a stock:** that stock is skipped with an error. When it answers for none, the selection is tried again each
+- **The SEC does not answer in time for a stock:** that stock is skipped with an error. When it answers for none, the selection is tried again each
   minute until 09:40. In a backtest it ends the run: a quiet day would hide it.
 - **A short cannot be borrowed, or the broker refuses it:** skipped, not replaced.
 - **Too many opening bars missing:** no trade that day, as ORB.
@@ -112,9 +120,11 @@ largest relative volume first. The time each entry left is logged.
   needed in paper and live too. Short selling must be allowed, on a margin account with at least $2,000.
 - Janus: needs `allow_short`, as ORB. ORB and this strategy must not share an account outside Janus: they pick the same stocks.
 - **Backtest:** default two years, $10,000, SIP minute bars, the broker's fees, and **10 bps of slippage a side [call]**: 13 measured at the
-  entry and 5 at the exit, rounded up.
+  entry and 5 at the exit, rounded up. It also applies to the limit entries, which pay no spread in reality: blocked shorts look about
+  0.10% worse than they are. Accepted, as exempting limits would change other strategies' backtests.
 - **Paper needs Alpaca's paid SIP feed to say anything about returns.** On the free IEX feed the volumes cover a small part of the market,
-  so the picks differ: such a run only tests the orders.
+  so the picks differ: such a run only tests the orders. The cost rule is off on IEX, with a warning: it needs the real dollar volume and would
+  refuse nearly every stock.
 - **Before paper**, `smoke_alpaca_short.py` must exit with 0; before Tastytrade live, `live_check_tastytrade_short.py` too. Both gain a check
   of a short entry by limit. The user runs them.
 
@@ -122,7 +132,8 @@ largest relative volume first. The time each entry left is logged.
 
 1. **ORB is unchanged:** the same backtest before and after the move gives the same trades and the same equity, to the cent.
 2. **Same trades as the test:** over 2023, at least 95% of the trades of `scripts/orb/earnings_quality.py` are picked, and every other
-   difference is explained. Known causes: this strategy adjusts volumes for splits and smooths the ATR as ORB does.
+   difference is explained. Known causes: this strategy adjusts volumes for splits, smooths the ATR as ORB does,
+   and counts a filing made on a weekend before 16:00.
 3. **Tests without network** for each rule at its limit: 5x and 10x volume, 98% total with reduction, the 16:00 and 09:30 filing times, a
    Monday and a holiday, a filing after the clock, blocked and free shorts, a partly filled limit at 09:40, a restart with a limit at work.
 4. **The user runs the backtests:** 2017 to August 2024, then the last two years. Neither is new evidence; both check the code. Paper trading
