@@ -8,7 +8,7 @@ close, and enters those at market, or at a limit for a short that Rule 201 forbi
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +17,7 @@ from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.fundamentals.edgar_client import default_client
 from trading_agent_framework.utils.errors import BrokerError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.opening.bars import Candidate, Pick
+from trading_agent_strategies.common.opening.live_data import Morning
 from trading_agent_strategies.common.opening.strategy import OpeningStrategy
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.earnings_open.earnings import reported
@@ -44,6 +45,7 @@ class EarningsOpenStrategy(OpeningStrategy):
         self._params = settings or EarningsOpenParameters()
         super().__init__(broker, mode=mode, settings=self._params, **kwargs)
         self._sec: SecEdgarClient | None = None  # set at the start of the run
+        self._tickers_read_on: date | None = None  # the last day the SEC's list of tickers was asked for
         self._warned_on: date | None = None  # the last day the limits of the IEX feed were told
 
     def initialize(self) -> None:
@@ -56,6 +58,22 @@ class EarningsOpenStrategy(OpeningStrategy):
         """Create the SEC client, then start; here, so that a failure names the trades still open."""
         self._sec = default_client(self.project_root, timeout=self._params.sec_timeout_seconds)
         super()._start_paper_or_live()
+
+    def _prepare(self) -> Morning:
+        """Paper and live: also read the SEC's list of tickers again, once a day: an old one can give a ticker its former company."""
+        now = self.clock.now()
+        if self._tickers_read_on != market_day(now):
+            self._tickers_read_on = market_day(now)  # first, so that a failure never costs the day more than one try
+            self._refresh_tickers(now)
+        return super()._prepare()
+
+    def _refresh_tickers(self, now: datetime) -> None:
+        """Renew the copy that `ticker_to_cik` reads; the client keeps the old one, with a warning, when the SEC does not answer."""
+        assert self._sec is not None
+        try:
+            self._sec.tickers_by_cik(as_of=now, max_age_days=0)  # 0: yesterday's copy can be a few seconds less than a day old
+        except FundamentalsError as exc:
+            self.log_error(f"the SEC's list of tickers could not be read, and there is no old copy; to be asked for again when stocks are chosen: {exc}")
 
     def choose(self, candidates: Mapping[str, Candidate], previous_day: date) -> list[Pick]:
         """The trades of these candidates, highest relative volume first, each logged.

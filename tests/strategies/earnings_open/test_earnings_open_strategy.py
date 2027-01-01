@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from typing import Any
 
 import alpaca.data.models as alpaca_data_models
 import pytest
@@ -462,7 +465,90 @@ def test_a_day_without_a_setup_is_no_failure(day: PaperDay, sec: _Sec, caplog: p
 
     day.run(MORNING)
 
-    assert day.sent == [] and sec.asked == [] and _logged(caplog) == []
+    assert day.sent == [] and sec.asked == [TICKERS] and _logged(caplog) == []
+
+
+# --- the SEC's list of tickers, paper and live ---------------------------------------------
+
+
+def _old_tickers(sec: _Sec, cik: int, at: datetime) -> Path:
+    """A copy of the SEC's list read at this time, in which AAA is this company."""
+    path = sec.client.cache_dir / TICKERS
+    path.write_text(json.dumps({"0": {"cik_str": cik, "ticker": "AAA", "title": "AAA"}}), encoding="utf-8")
+    os.utime(path, (at.timestamp(), at.timestamp()))
+    return path
+
+
+def test_a_ticker_that_changed_company_is_todays(day: PaperDay, sec: _Sec) -> None:
+    """The company that had the ticker until yesterday reported: nothing may be traded on it."""
+    day.trade({"AAA": _long(6)})
+    day.answer(NOTHING)
+    sec.answers["CIK0000000009.json"] = RELEASE
+    _old_tickers(sec, 9, _at(BEFORE[-1], "08:30"))
+
+    day.run(MORNING)
+
+    assert sec.asked == [TICKERS, "CIK0000000001.json"] and day.sent == []
+
+
+def test_the_list_of_tickers_is_read_once_each_morning(day: PaperDay, sec: _Sec) -> None:
+    """The copy of a morning is a few seconds less than a day old the next one, and is read again all the same."""
+    day.last_day = DAY + timedelta(days=1)
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+    path = _old_tickers(sec, 1, _at(BEFORE[-1], "08:30") + timedelta(seconds=2))
+    asked_at: list[str] = []
+    read = sec.client.tickers_by_cik
+
+    def note(**kwargs: Any) -> dict[str, set[str]]:
+        asked_at.append(f"{day.clock.now():%d %H:%M}")
+        tickers = read(**kwargs)
+        os.utime(path, (day.clock.now().timestamp() + 2,) * 2)
+        return tickers
+
+    sec.client.tickers_by_cik = note
+
+    day.run(MORNING)
+
+    assert asked_at == ["15 08:30", "16 08:30"]
+    assert sec.asked.count(TICKERS) == 2
+
+
+def test_a_late_start_reads_the_list_of_tickers_too(day: PaperDay, sec: _Sec) -> None:
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+    _old_tickers(sec, 9, _at(BEFORE[-1], "08:30"))
+
+    day.run(_at(DAY, "09:36"))
+
+    assert sec.asked == [TICKERS, "CIK0000000001.json"]
+    assert [symbol for _, symbol, *_ in day.opened()] == ["AAA"]
+
+
+def test_an_old_list_of_tickers_serves_when_the_new_one_fails(day: PaperDay, sec: _Sec, caplog: pytest.LogCaptureFixture) -> None:
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+    sec.answers[TICKERS] = 503
+    _old_tickers(sec, 1, _at(BEFORE[-1], "08:30"))
+
+    day.run(MORNING)
+
+    assert [(moment, symbol) for moment, symbol, *_ in day.opened()] == [("09:35", "AAA")]
+    assert _logged(caplog) == [] and any("using the cached copy" in message for message in _logged(caplog, logging.WARNING))
+
+
+def test_a_morning_without_any_list_of_tickers_is_an_error_and_the_choice_asks_again(day: PaperDay, sec: _Sec, caplog: pytest.LogCaptureFixture) -> None:
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+    good, sec.answers[TICKERS] = sec.answers[TICKERS], 503
+    day.start(MORNING)
+    day.clock.at(_at(DAY, "09:00"), lambda: sec.answers.update({TICKERS: good}))
+
+    day.strategy.executor.run()
+
+    [error] = _logged(caplog)
+    assert "list of tickers" in error and "503" in error
+    assert [(moment, symbol) for moment, symbol, *_ in day.opened()] == [("09:35", "AAA")]
 
 
 def test_paper_does_not_start_without_access_to_the_sec(day: PaperDay, monkeypatch: pytest.MonkeyPatch) -> None:
