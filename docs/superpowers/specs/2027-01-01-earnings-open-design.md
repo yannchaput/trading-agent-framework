@@ -62,7 +62,7 @@ price, so only its differences count.
 
 **Expect less than 14.8%.** The table leaves out the half spread of the 15:55 exit (0.05% on ORB's trades) and the seconds lost at the
 entry: about 0.20% a trade is left, or roughly 11% a year. About 15 sizing methods were compared on these years. Falls of 20 to 25% are
-possible, and 2019 and 2023 were almost flat.
+possible, and 2019 and 2023 were almost flat in the table, so a loss once the exit is paid too (2023: -6.6% in a backtest of the strategy).
 
 ## 4. Approaches
 

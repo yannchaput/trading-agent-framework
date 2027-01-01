@@ -433,11 +433,10 @@ def _run() -> int:
         print("\nORB must not run on paper: show this output to the developer.")
         return 1
     print("\nNothing is left on the account.")
-    if short_by_limit == "FAIL":
-        print("earnings_open must not run on paper: show this output to the developer. ORB is not concerned by this failure.")
     if "NOT SEEN" in orbs:
         print("A NOT SEEN is not a proof: run the script again, a few times if needed.")
     if short_by_limit == "FAIL":
+        print("earnings_open must not run on paper: show this output to the developer. ORB is not concerned by this failure.")
         return 1
     return NOT_SEEN_EXIT_CODE if "NOT SEEN" in orbs else 0
 

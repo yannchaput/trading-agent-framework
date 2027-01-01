@@ -105,7 +105,7 @@ class EarningsOpenStrategy(OpeningStrategy):
         return picks
 
     def _log_chosen(self, symbol: str, c: Candidate, share: Decimal, pick: Pick | None, *, at_limit: bool) -> None:
-        """One line per chosen trade, always in this format: it is read by scripts."""
+        """One line per chosen trade, always in this format, so that a run can be compared with the study's trades."""
         entry, quantity = "limit" if at_limit else "market", pick.quantity if pick is not None else 0
         self.log_info(f"chosen {market_day(self.clock.now())} {symbol}: {side_of(c)}, {entry}, relative volume {c.relative_volume:.2f}, share {share:.6f}, quantity {quantity}")
 

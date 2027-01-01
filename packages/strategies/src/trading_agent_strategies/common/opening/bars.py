@@ -134,7 +134,7 @@ def enough_bars(shown: int, listed: int, limit: float) -> bool:
 def build_candidates(
     opening: Mapping[Asset, pd.DataFrame], past: Mapping[date, Mapping[Asset, pd.DataFrame]], daily: Mapping[Asset, pd.DataFrame], split: Callable[[Asset], float], params: OpeningParameters
 ) -> dict[str, Candidate]:
-    """The figures of every stock with an opening bar today, enough history and a relative volume that `select` accepts.
+    """The figures of every stock with an opening bar today, enough history and a relative volume above `min_relative_volume`.
 
     Args:
         opening: Today's opening bars.
@@ -165,8 +165,8 @@ def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping
         params: Strategy values.
 
     Returns:
-        The figures, or None without enough past opening bars or daily bars, or when `select` would refuse the relative volume
-        anyway: the ATR, slow to compute, is spared.
+        The figures, or None without enough past opening bars or daily bars, or with a relative volume that is not above
+        `min_relative_volume`: the ATR, slow to compute, is spared.
     """
     so_far = split_ratios(daily).cumprod()
     shares_now = so_far.iloc[-1] / so_far * split  # today's shares for one share of each session

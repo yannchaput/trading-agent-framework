@@ -4,18 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 from trading_agent_framework.fundamentals.edgar_client import read_earnings_events
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
+from trading_agent_strategies.common.opening.data import CLOSE, OPEN
+from trading_agent_strategies.common.universe_history import market_day
 
 if TYPE_CHECKING:
     from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
 
-CLOSE = time(16, 0)
-OPEN = time(9, 30)
 THREADS = 4
 
 
@@ -36,7 +36,7 @@ def reported(client: SecEdgarClient, companies: Mapping[str, str], *, previous_d
         is in neither.
     """
     since_close = datetime.combine(previous_day, CLOSE, tzinfo=MARKET_TZ)
-    today_open = datetime.combine(now.astimezone(MARKET_TZ).date(), OPEN, tzinfo=MARKET_TZ)
+    today_open = datetime.combine(market_day(now), OPEN, tzinfo=MARKET_TZ)
     symbols_by_cik: dict[str, list[str]] = {}
     for symbol, cik in companies.items():
         symbols_by_cik.setdefault(cik, []).append(symbol)

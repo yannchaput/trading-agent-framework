@@ -853,7 +853,7 @@ When a company publishes its results, its stock often jumps at the next open and
 #### What to expect from `earnings_open`
 
 - **About 11% a year** on the years of the test (2017 to August 2024), once the trading costs are taken off. This is an estimate from the past, **not a promise**.
-- **Falls of 20 to 25% are possible**, and a whole year can bring almost nothing: 2019 and 2023 were almost flat. A year can also end with a loss.
+- **Falls of 20 to 25% are possible**, and a whole year can end with a loss: a backtest of 2023 lost 6.6% once every cost was counted, and 2019 was weak too.
 - **The cost of borrowing shares for the shorts is not in these figures.** Nobody measured it, nor how often a stock cannot be borrowed.
 
 #### Backtest of `earnings_open`

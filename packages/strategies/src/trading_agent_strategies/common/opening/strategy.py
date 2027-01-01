@@ -50,6 +50,9 @@ PREPARE_TRIES = 5  # before the open; then again at 09:35
 class OpeningStrategy(OrderLoggingStrategy):
     """Trades the opening on top of `Desk`; a subclass gives its settings and `choose`.
 
+    One that needs its own data may extend `_start_paper_or_live` (once, when paper or live starts) and `_prepare`
+    (before the open, and again at each try of the choice).
+
     A backtest iterates once a day, at 09:35; its clock then moves by one minute until the exit, so that a filled entry
     gets its stop before the next bar. Paper and live iterate every minute, to check the orders.
     """
