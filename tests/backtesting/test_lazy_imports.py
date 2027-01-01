@@ -38,6 +38,14 @@ def test_lazy_attributes_resolve_to_the_real_classes_in_process() -> None:
     assert backtesting.BacktestBroker is direct_broker
 
 
+def test_the_day_paged_types_are_lazily_exported() -> None:
+    from trading_agent_framework.backtesting.data import day_cache, day_paged
+
+    assert backtesting.DayCache is day_cache.DayCache
+    assert backtesting.DayFetch is day_cache.DayFetch
+    assert backtesting.DayPagedData is day_paged.DayPagedData
+
+
 def test_dir_includes_lazy_and_eager_names() -> None:
     names = dir(backtesting)
     for name in (

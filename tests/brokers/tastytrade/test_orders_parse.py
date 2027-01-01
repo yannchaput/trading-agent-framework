@@ -217,3 +217,20 @@ def test_a_non_string_external_identifier_is_treated_as_absent() -> None:
     order = orders.parse_order(make_tt_order(external=None, **{"external-identifier": 12345}), "s")
 
     assert (order.identifier, order.client_order_id) == ("1001", None)
+
+
+# --- a Filled order whose fills are still missing ---------------------------------------------
+
+
+@pytest.mark.parametrize(("fills", "filled"), [([], 0), ([make_tt_fill("f1", "4", "150")], 4)])
+def test_a_filled_order_with_fills_missing_has_not_ended(fills: list[dict[str, object]], filled: int) -> None:
+    order = orders.parse_order(make_tt_order(status="Filled", fills=fills), "s")
+
+    assert order.status in ACTIVE_ORDER_STATUSES
+    assert order.filled_quantity == filled
+
+
+def test_a_filled_notional_order_has_ended() -> None:
+    order = orders.parse_order(make_tt_order(status="Filled", quantity=None, fills=[make_tt_fill("f1", "1", "150")], **{"order-type": "Notional Market", "value": "250.0"}), "s")
+
+    assert order.status is OrderStatus.FILL

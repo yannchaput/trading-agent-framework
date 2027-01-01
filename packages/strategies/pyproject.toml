@@ -1,6 +1,6 @@
 [project]
 name = "trading-agent-strategies"
-version = "0.4.1"
+version = "0.4.2"
 description = "Concrete strategies for trading-agent-framework, discovered by the core through entry points."
 requires-python = ">=3.14"
 dependencies = ["trading-agent-framework"]
@@ -21,6 +21,7 @@ fallout_defensive_swing = "trading_agent_strategies.builders:build_fallout_defen
 fallout_defensive_swing_leveraged = "trading_agent_strategies.builders:build_fallout_defensive_swing_leveraged"
 insider_trades = "trading_agent_strategies.builders:build_insider_trades"
 news_binary = "trading_agent_strategies.builders:build_news_binary"
+orb = "trading_agent_strategies.builders:build_orb"
 ray_dalio = "trading_agent_strategies.builders:build_ray_dalio"
 release_rank = "trading_agent_strategies.builders:build_release_rank"
 sector_pods = "trading_agent_strategies.builders:build_sector_pods"

@@ -18,6 +18,8 @@ from tests.backtesting.fakes import FakeBacktestDataSource
 
 from trading_agent_framework.backtesting.broker import BacktestBroker
 from trading_agent_framework.backtesting.clock import BacktestClock
+from trading_agent_framework.backtesting.data.day_cache import DayCache
+from trading_agent_framework.backtesting.data.day_paged import DayPagedData
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.core.strategy import Strategy
 from trading_agent_framework.entities.asset import Asset
@@ -236,3 +238,25 @@ def test_full_simulated_session_dispatches_hooks_in_order_and_fills_next_bar(tmp
     identifier, price, quantity = strategy.vars.fill_args
     assert quantity == Decimal(5)
     assert price == Decimal("151.0")
+
+
+def test_day_paged_minutes_pass_the_gate_without_look_ahead(tmp_path: Path) -> None:
+    """The whole day's minutes are fetched and held in memory, yet the broker only ever sees the closed ones."""
+    sessions = _sessions(date(2026, 1, 5), 2)
+
+    def fetch(day, assets):
+        index = pd.date_range(datetime.combine(day, time(9, 31), tzinfo=ET), periods=390, freq="1min", name="timestamp")
+        return {asset: pd.DataFrame({c: [float(i) for i in range(390)] for c in ("open", "high", "low", "close", "volume")}, index=index) for asset in assets}
+
+    inner = FakeBacktestDataSource()
+    inner.set_sessions(sessions)
+    source = DayPagedData(inner, DayCache(tmp_path, fetch))
+    now = sessions[1].open + timedelta(minutes=5)
+    clock = BacktestClock(start=now, sessions=sessions)
+    broker = BacktestBroker("momentum", data_source=source, clock=clock, sessions=[], budget=Decimal(10000), timestep="minute")
+
+    bars = broker.get_bars([AAPL], 1000, "minute")[AAPL]
+    assert bars is not None
+    assert bars.df.index[-1] == now
+    assert len(bars.df) == 390 + 5  # the previous session, then today's closed minutes
+    assert broker.get_last_price(AAPL) == Decimal("4.0")

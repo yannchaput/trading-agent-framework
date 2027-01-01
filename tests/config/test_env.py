@@ -277,3 +277,15 @@ def test_tastytrade_secrets_stay_out_of_repr() -> None:
     assert "secret" not in text
     assert "refresh" not in text
     assert "5WT00001" in text
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), ("", False), ("false", False), ("true", True), (" TRUE ", True)])
+def test_broker_allow_short(raw: str | None, expected: bool) -> None:
+    env = {} if raw is None else {"BROKER_ALLOW_SHORT": raw}
+
+    assert BrokerSettings.from_env(env).allow_short is expected
+
+
+def test_broker_allow_short_rejects_anything_else() -> None:
+    with pytest.raises(ConfigurationError, match="BROKER_ALLOW_SHORT"):
+        BrokerSettings.from_env({"BROKER_ALLOW_SHORT": "maybe"})

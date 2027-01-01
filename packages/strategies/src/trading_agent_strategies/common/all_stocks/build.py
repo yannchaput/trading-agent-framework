@@ -13,6 +13,7 @@ import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time, timedelta
+from functools import cached_property
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,7 +31,7 @@ from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsNotFoundError, UniverseHistoryError
 from trading_agent_strategies.common import batch_us_stock_universe as batch
 from trading_agent_strategies.common.all_stocks.bars import ensure_bars, read_bars, restore_older_bars, split_lives
-from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates
+from trading_agent_strategies.common.all_stocks.listings import Candidate, Listing, merge_candidates, owner_at
 from trading_agent_strategies.common.universe_history import ALPACA_SOURCE, UniverseHistory, _month_keys, monthly_lists
 from trading_agent_strategies.common.universe_params import BACKTEST_FUNDS, LOOKBACK, MIN_DOLLAR_VOLUME, MIN_PRICE, TOP_N
 
@@ -87,6 +88,18 @@ class AllStocks:
     listings: list[Listing]
     cache_dir: Path
     counts: dict[str, int]
+
+    @cached_property
+    def by_ticker(self) -> dict[str, list[Listing]]:
+        """The listings of each ticker."""
+        found: dict[str, list[Listing]] = {}
+        for listing in self.listings:
+            found.setdefault(listing.ticker, []).append(listing)
+        return found
+
+    def owner(self, ticker: str, day: date) -> Listing | None:
+        """The company that has the ticker on that day; None when unknown."""
+        return owner_at(self.by_ticker.get(ticker, []), day)
 
 
 def all_stocks_parameters(built: AllStocks) -> dict[str, Any]:

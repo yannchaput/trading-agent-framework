@@ -201,3 +201,61 @@ def test_multi_statement_writes_require_write_lock(ledger: JanusLedger, call: Ca
         call(ledger)
     with ledger.write_lock():
         call(ledger)
+
+
+def test_short_holdings_are_negative_at_a_positive_average_cost(ledger: JanusLedger) -> None:
+    ledger.record_short_strategy("a")
+    _filled(ledger, "o1", OrderSide.SELL, "5", "100")
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(-5), Decimal(100))}
+
+    _filled(ledger, "o2", OrderSide.SELL, "5", "110")
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(-10), Decimal(105))}
+
+    _filled(ledger, "o3", OrderSide.BUY, "4", "90")
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(-6), Decimal(105))}
+
+    _filled(ledger, "o4", OrderSide.BUY, "6", "120")
+    assert ledger.holdings("a") == {}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [(OrderSide.BUY, OrderSide.SELL, Holding(Decimal(-3), Decimal(120))), (OrderSide.SELL, OrderSide.BUY, Holding(Decimal(3), Decimal(120)))],
+    ids=["long-to-short", "short-to-long"],
+)
+def test_fill_crossing_zero_closes_then_opens_at_the_fill_price(ledger: JanusLedger, first: OrderSide, second: OrderSide, expected: Holding) -> None:
+    ledger.record_short_strategy("a")
+    _filled(ledger, "o1", first, "5", "100")
+    _filled(ledger, "o2", second, "8", "120")
+
+    assert ledger.holdings("a") == {"AAPL": expected}
+
+
+def test_holdings_without_short_ignore_a_sale_of_shares_not_held(ledger: JanusLedger) -> None:
+    _filled(ledger, "o1", OrderSide.SELL, "5", "100")
+
+    assert ledger.holdings("a") == {}
+
+
+def test_short_strategies_are_recorded_once_and_kept(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.db"
+    for _ in range(2):
+        ledger = JanusLedger(path)
+        ledger.record_short_strategy("a")
+        assert (ledger.is_short_strategy("a"), ledger.is_short_strategy("b")) == (True, False)
+        ledger.close()
+
+
+def test_an_old_ledger_file_without_the_short_table_gives_the_same_holdings(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.db"
+    old = JanusLedger(path)
+    _filled(old, "o1", OrderSide.BUY, "5", "100")
+    _filled(old, "o2", OrderSide.SELL, "10", "100")
+    _filled(old, "o3", OrderSide.BUY, "5", "200")
+    old._conn.execute("DROP TABLE short_strategies")
+    old.close()
+
+    ledger = JanusLedger(path)
+
+    assert ledger.holdings("a") == {"AAPL": Holding(Decimal(5), Decimal(200))}
+    ledger.close()

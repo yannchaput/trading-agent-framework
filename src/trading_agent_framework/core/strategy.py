@@ -7,6 +7,7 @@ facade over the broker, so strategy code reads like lumibot strategy code.
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -21,6 +22,7 @@ from trading_agent_framework.agents.manager import AgentManager
 from trading_agent_framework.agents.stats_store import LLMStatsStore, llm_stats_db_path
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.brokers.fees import TradingFeeFactory
+from trading_agent_framework.brokers.shorting import held_quantity, is_opening, opposite_held, positions_value, refusal, signed_quantity
 from trading_agent_framework.config.env import TradingMode, find_project_root
 from trading_agent_framework.core.executor import StrategyExecutor
 from trading_agent_framework.core.indicators import Indicators
@@ -30,6 +32,7 @@ from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
 from trading_agent_framework.entities.enums import (
     ACTIVE_ORDER_STATUSES,
+    OrderIntent,
     OrderSide,
     OrderStatus,
     OrderType,
@@ -127,6 +130,8 @@ class Strategy:
     # per-instance copy, so the class-level dict is never mutated.
     parameters: dict[str, Any] = {}
 
+    # Whether a backtest lets this strategy sell short; in paper and live the broker's own settings decide.
+    allow_short: bool = False
     # backtesting defaults (Strategy.run_backtesting()), overridable per call. The call's argument wins, then
     # `parameters["backtesting_start"|"backtesting_end"|"budget"|"benchmark_symbol"|"slippage"|"warmup_trading_days"]`,
     # then these. Strategies set their window, budget and warmup in `parameters`; slippage is 5 bps per side unless
@@ -556,8 +561,12 @@ class Strategy:
         trail_price: Number | None = None,
         trail_percent: Number | None = None,
         time_in_force: TimeInForce | str = TimeInForce.DAY,
+        intent: OrderIntent | str | None = None,
     ) -> Order:
-        """Build (not submit) an order; the type follows from the prices given (a trail makes a trailing stop)."""
+        """Build (not submit) an order; the type follows from the prices given (a trail makes a trailing stop).
+
+        `intent` says whether the order opens or closes a position; None means a buy opens and a sell closes.
+        """
         limit = _to_optional_decimal(limit_price)
         stop = _to_optional_decimal(stop_price)
         trail = _to_optional_decimal(trail_price)
@@ -587,15 +596,19 @@ class Strategy:
             stop_limit_price=limit if is_stop_limit else None,
             trail_price=trail,
             trail_percent=trail_pct,
+            intent=None if intent is None else OrderIntent(intent),
         )
 
     def spendable_cash(self, account: AccountBalances | None = None) -> Decimal:
-        """Money a new buy may spend: the smaller of buying power and cash (after open orders), less 2% of the book.
+        """Money a new opening order may spend: the smaller of buying power and cash (after open orders), less 2% of the book.
 
         Open orders count for their unfilled part only (a filled part is already in cash): a sell credits its
         limit price (market: last price; a stop or trailing stop credits nothing, it may never trigger), a buy
         costs its limit price (market: last price). Negative when the book is fully invested.
         The account is read BEFORE the orders: a sell filling in between is then counted nowhere, never twice.
+        With a broker that may short, cash is replaced by the portfolio value less the longs and the shorts,
+        an opening order of either side costs (a stop: at its stop price) and a closing one counts for nothing.
+        The open orders are then read before the positions: an order filling in between is counted twice.
 
         Args:
             account: An account snapshot the caller just read, used instead of reading it again (the open
@@ -603,55 +616,108 @@ class Strategy:
         """
         if account is None:
             account = self.broker.get_account()
-        net_credit = Decimal(0)
-        open_orders = self.broker.tracker.get_active_orders()
-        # A stop sell is never priced: it credits nothing (below). A stop buy still costs money, so it is.
-        unpriced = {o.asset for o in open_orders if o.quantity is not None and (o.limit_price or o.stop_limit_price) is None and not (o.side is OrderSide.SELL and _is_stop(o))}
-        last_prices = self.get_last_prices(unpriced) if unpriced else {}  # one batched lookup, not one per order
-        for order in open_orders:
-            value = self._unfilled_value(order, last_prices)
-            if order.side is OrderSide.BUY:
-                net_credit -= value
-            elif not _is_stop(order):
-                net_credit += value
-        spendable = min(account.buying_power, account.cash + net_credit)
-        return spendable - BUY_BUFFER * account.portfolio_value
+        if not self.broker.allow_short:
+            return self._spendable(account, self.broker.tracker.get_active_orders(), [])
+        orders = self._snapshot_open_orders()  # before the positions
+        return self._spendable(account, orders, self.broker.pull_positions())
 
-    def _unfilled_value(self, order: Order, last_prices: Mapping[Asset, Decimal | None]) -> Decimal:
-        """Estimated money of the part of `order` still to fill; zero when it has no price estimate."""
+    def _snapshot_open_orders(self) -> list[Order]:
+        """Copies of the open orders: a fill arriving later does not change what they have left to fill."""
+        return [copy.copy(order) for order in self.broker.tracker.get_active_orders()]
+
+    def _spendable(self, account: AccountBalances, orders: Sequence[Order], positions: Sequence[Position]) -> Decimal:
+        """`spendable_cash` from reads already made; `positions` is empty for a long-only broker."""
+        held = {p.asset.symbol: signed_quantity(p) for p in positions}
+        open_orders = [(order, self._opens(order, held.get(order.asset.symbol, Decimal(0)))) for order in orders]
+        # A closing stop is never priced: it credits nothing (below). An opening one still costs money, so it is.
+        unpriced = {o.asset for o, opens in open_orders if o.quantity is not None and self._own_price(o, opens) is None and (opens or not _is_stop(o))}
+        last_prices = self.get_last_prices(unpriced) if unpriced else {}  # one batched lookup, not one per order
+        net_credit = Decimal(0)
+        for order, opens in open_orders:
+            value = self._unfilled_value(order, self._own_price(order, opens) or last_prices.get(order.asset))
+            if opens:
+                net_credit -= value
+            elif not self.broker.allow_short and not _is_stop(order):
+                net_credit += value  # never with shorts: a position already gone would count twice
+        cash = account.portfolio_value - positions_value(positions, self.get_last_prices) if self.broker.allow_short else account.cash
+        return min(account.buying_power, cash + net_credit) - BUY_BUFFER * account.portfolio_value
+
+    def _opens(self, order: Order, held: Decimal) -> bool:
+        """Whether an open order costs money; `held` is the signed position in its stock."""
+        if not self.broker.allow_short:
+            return order.side is OrderSide.BUY
+        # Orders adopted after a restart have no intent: one against the held position is closing, whatever it says.
+        return opposite_held(order.side, held) <= 0 and is_opening(order)
+
+    def _unfilled_value(self, order: Order, price: Decimal | None) -> Decimal:
+        """Estimated money of the part of `order` still to fill at `price`; zero without a price estimate."""
         if order.quantity is None:
             return order.notional or Decimal(0)  # a partly filled notional order counts in full: rare, the broker is the last check
-        price = order.limit_price or order.stop_limit_price or last_prices.get(order.asset)
         return (order.quantity - order.filled_quantity) * price if price is not None else Decimal(0)
 
-    def _order_price(self, order: Order) -> Decimal | None:
-        """The order's own limit price, else the asset's last price (`None` when neither is known)."""
-        return order.limit_price or order.stop_limit_price or self.get_last_price(order.asset)
+    def _own_price(self, order: Order, opens: bool) -> Decimal | None:
+        """The price the order itself carries (an opening stop's stop price with shorts), `None` when it has none."""
+        if self.broker.allow_short and opens and order.stop_price is not None:
+            return order.stop_price
+        return order.limit_price or order.stop_limit_price
 
-    def _check_buy_budget(self, order: Order) -> None:
-        """Raise `InsufficientFundsError` when a buy with a quantity costs more than the real money (`spendable_cash()` plus the buffer)."""
-        if order.side is not OrderSide.BUY or order.quantity is None:
+    def _check_buy_budget(self, order: Order, account: AccountBalances | None, orders: Sequence[Order] | None, positions: Sequence[Position]) -> None:
+        """Raise `InsufficientFundsError` when an opening order with a quantity costs more than the real money.
+
+        The money is `spendable_cash()` plus the buffer. `account` and `orders` are None when not read yet.
+        """
+        if order.quantity is None:
             return
-        price = self._order_price(order)
+        price = self._own_price(order, True) or self.get_last_price(order.asset)
         if price is None:
             return
         cost = order.quantity * price
-        account = self.broker.get_account()
-        spendable = self.spendable_cash(account)
+        if account is None:
+            account = self.broker.get_account()
+        if orders is None:
+            orders = self.broker.tracker.get_active_orders()
+        spendable = self._spendable(account, orders, positions)
         # Sizing keeps the buffer back, the check does not: the buffer absorbs price drift between sizing and sending.
         if cost <= spendable + BUY_BUFFER * account.portfolio_value:
             return
         max_quantity = (spendable / price).quantize(Decimal("0.000001"), rounding=ROUND_DOWN) if spendable > 0 else Decimal(0)
         raise InsufficientFundsError(
-            f"buy {order.quantity.normalize():f} {order.asset.symbol} needs ~${cost:,.2f}, spendable is ${spendable:,.2f} "
+            f"{order.side} {order.quantity.normalize():f} {order.asset.symbol} needs ~${cost:,.2f}, spendable is ${spendable:,.2f} "
             f"(cash after open orders, {BUY_BUFFER:.0%} of the book kept back): at most {max_quantity.normalize():f} shares",
             spendable=spendable,
             max_quantity=max_quantity,
         )
 
+    def _check_short_rules(self, order: Order) -> None:
+        """The checks of a broker that may short: open-or-close rules for every order, money for opening ones.
+
+        Open orders are read once, then the positions once: an order filling in between is counted twice, so
+        a close is refused rather than oversold and money is never missed. The account is read for an opening
+        order only, so a close never depends on it.
+        """
+        opens = is_opening(order)
+        account = self.broker.get_account() if opens else None
+        orders = self._snapshot_open_orders()  # before the positions
+        # Used by a closing order only, whose side is the closing side: every open order on it is a closing one.
+        open_closing = sum(((o.quantity or Decimal(0)) - o.filled_quantity for o in orders if o.asset == order.asset and o.side is order.side), Decimal(0))
+        positions = self.broker.pull_positions()
+        held = held_quantity(positions, order.asset.symbol)
+        if reason := refusal(order, held, open_closing, allow_short=self.broker.allow_short):
+            raise OrderValidationError(reason)
+        if opens:
+            self._check_buy_budget(order, account, orders, positions)
+
     def submit_order(self, order: Order) -> Order:
-        """Submit one order to the broker and return it; a buy above `spendable_cash()` raises `InsufficientFundsError`."""
-        self._check_buy_budget(order)
+        """Check and submit one order, and return it.
+
+        Raises:
+            InsufficientFundsError: An opening order costs more than `spendable_cash()` allows.
+            OrderValidationError: With a broker that may short, the open-or-close rules refuse the order.
+        """
+        if self.broker.allow_short:
+            self._check_short_rules(order)
+        elif order.side is OrderSide.BUY and order.intent is not OrderIntent.CLOSE:  # a short can outlive the setting
+            self._check_buy_budget(order, None, None, [])
         return self.broker.submit_order(order)
 
     def submit_orders(self, orders: Sequence[Order]) -> list[Order]:

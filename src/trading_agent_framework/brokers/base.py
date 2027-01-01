@@ -17,11 +17,12 @@ from decimal import Decimal
 from typing import ClassVar
 
 from trading_agent_framework.brokers.news import NewsProvider
+from trading_agent_framework.brokers.shorting import refusal
 from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.account import AccountBalances
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.bars import Bars
-from trading_agent_framework.entities.enums import OrderStatus
+from trading_agent_framework.entities.enums import ENDED_ORDER_STATUSES, OrderIntent, OrderSide
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
@@ -30,8 +31,7 @@ from trading_agent_framework.utils.errors import OrderValidationError
 
 logger = logging.getLogger(__name__)
 
-# What a venue may report for an order that will not change again (UNKNOWN is a gap in our mapping, not an outcome).
-_SETTLED = frozenset({OrderStatus.FILL, OrderStatus.CANCELED, OrderStatus.EXPIRED, OrderStatus.ERROR})
+_LOST_ORDER_LIMIT = 500  # recent orders searched for a lost one: the most Alpaca returns in one request
 
 
 class Broker(ABC):
@@ -59,6 +59,17 @@ class Broker(ABC):
         self.tracker = tracker if tracker is not None else OrderTracker()
         self.clock = clock
         self.is_paper = is_paper
+        self.allow_short = False
+
+    def is_shortable(self, symbol: str) -> bool:
+        """Whether `symbol` may be sold short now; a venue with its own easy-to-borrow list narrows this."""
+        return self.allow_short
+
+    def shorting_problem(self) -> str | None:
+        """Why this broker cannot short, as a sentence naming the setting to change; None when it can."""
+        if self.allow_short:
+            return None
+        return "Short selling is off: set BROKER_ALLOW_SHORT=true, or the `allow_short` option in the Janus config."
 
     def submit_order(self, order: Order) -> Order:
         """Validate, conform and submit `order`, then return it as tracked by the broker."""
@@ -66,6 +77,9 @@ class Broker(ABC):
         for field_name, size in (("quantity", order.quantity), ("notional", order.notional)):
             if size is not None and size <= 0:
                 raise OrderValidationError(f"{field_name} must be positive, got {size}; the direction goes in `side`, not the sign")
+        # `Strategy.submit_order` checks shorts only when they are on, so an opening sale is stopped here when they are off.
+        if not self.allow_short and order.intent is OrderIntent.OPEN and order.side is OrderSide.SELL:
+            raise OrderValidationError(refusal(order, Decimal(0), Decimal(0), allow_short=False))
         order = self._conform_order(order)
         return self._submit_order(order)
 
@@ -77,21 +91,54 @@ class Broker(ABC):
         """Look an order up in the tracker by identifier; `None` when it is not tracked."""
         return self.tracker.get_tracked_order(identifier)
 
-    def refresh_order(self, order: Order) -> None:
+    def refresh_order(self, order: Order, answer: Order | None = None) -> None:
         """Take the venue's own status of a tracked order whose stream event may have been lost.
 
         A final status (filled, canceled, expired, error) is copied onto `order`, which is then untracked so later
         lookups ask the venue again. An order the venue does not know, or still reports as working, is left alone.
 
+        Args:
+            order: The tracked order.
+            answer: The venue's order when the caller has just read it; asked for when None. A second answer can be older.
+
         Raises:
             BrokerError: the lookup failed; `order` is unchanged and may still be live.
         """
-        real = self.pull_order(order.identifier)
-        if real is None or real is order or real.status not in _SETTLED:
+        real = answer or self.pull_order(order.identifier)
+        if real is None or real is order or real.status not in ENDED_ORDER_STATUSES:
             return
         logger.warning("%s %s is %s at the broker: no event was received", order.side, order.asset.symbol, real.status)
-        order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
-        self.tracker.untrack(order)
+        with self.tracker.lock:  # a stream event of the same fill comes wholly before (overwritten) or after (ignored)
+            order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+            self.tracker.untrack(order)
+
+    def find_lost_orders(self, orders: Sequence[Order]) -> list[Order]:
+        """Look for orders whose submit failed: the venue may have accepted them although its answer was lost.
+
+        One request for all of them, none when no order was sent. Found by its client order id, an order takes the
+        venue's identifier, status and fills, and is tracked again while it can still fill.
+
+        Args:
+            orders: The orders `submit_order` raised for.
+
+        Returns:
+            Those the venue knows; another may still be on its way just after the failure.
+
+        Raises:
+            BrokerError: the lookup failed; the outcomes are still unknown.
+        """
+        sent = {order.client_order_id: order for order in orders if order.client_order_id is not None}  # None: refused before it was sent
+        found = []
+        for real in self.pull_orders(limit=_LOST_ORDER_LIMIT) if sent else []:
+            order = sent.get(real.client_order_id or "")
+            if order is None:
+                continue
+            order.set_identifier(real.identifier)
+            order.status, order.filled_quantity, order.avg_fill_price = real.status, real.filled_quantity, real.avg_fill_price
+            if real.status not in ENDED_ORDER_STATUSES and self.get_tracked_order(order.identifier) is None:
+                self.tracker.track_unprocessed(order)
+            found.append(order)
+        return found
 
     def news_provider(self) -> NewsProvider | None:
         """This broker's news source, or `None` when it has none (`news_tools` then reports an error)."""

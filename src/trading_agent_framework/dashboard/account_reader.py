@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 from alpaca.data.enums import Adjustment, DataFeed
 from alpaca.data.requests import StockBarsRequest, StockLatestTradeRequest
 from alpaca.data.timeframe import TimeFrame
+from alpaca.trading.enums import PositionSide
 from dotenv import dotenv_values
 
 from trading_agent_framework.backtesting.data.yahoo_daily_bars import HISTORY_BARS, YahooDailyBars
@@ -266,10 +267,11 @@ def _float(value: str | None) -> float | None:
 
 
 def to_broker_position(position: Position) -> BrokerPosition:
-    """Convert an Alpaca position to the project's position."""
+    """Convert an Alpaca position to the project's position, a short's quantity negative."""
+    qty = float(position.qty)
     return BrokerPosition(
         symbol=position.symbol,
-        qty=float(position.qty),
+        qty=-abs(qty) if position.side == PositionSide.SHORT else qty,
         avg_entry_price=float(position.avg_entry_price),
         current_price=_float(position.current_price),
         market_value=_float(position.market_value),
@@ -291,7 +293,8 @@ def _replay(activities: tuple[list[Fill], list[Fee], list[Dividend]], positions:
     if fills:
         first_day = min(market_day(f.time) for f in fills)
         closes = fetch_daily_closes(data, sorted({f.symbol for f in fills}), first_day, today)
-    return daily_account_pnl(fills, fees, closes, positions, today, dividends)
+    allow_short = any(f.side == "sell_short" for f in fills)  # only an account that shorted reads an unmatched sale as a short
+    return daily_account_pnl(fills, fees, closes, positions, today, dividends, allow_short)
 
 
 def load_return_bases(trading: AccountTradingClient, benchmark: BenchmarkBars, data: AccountDataClient, first_day: date, today: date) -> ReturnBases:

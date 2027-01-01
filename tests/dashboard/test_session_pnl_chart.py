@@ -49,3 +49,11 @@ def test_no_rows_gives_an_empty_chart_with_a_note() -> None:
 
     assert not fig.data
     assert fig.layout.annotations[0].text == "No trade data available"
+
+
+def test_the_hover_says_short_for_a_short() -> None:
+    position = {"symbol": "DDD", "side": "short", "qty": 2.0, "avg_cost": 50.0, "sell_price": 45.0, "pnl": 10.0, "pnl_pct": 10.0}
+
+    (hover,) = session_pnl_chart([{"date": "2026-01-07", "pnl": 10.0, "positions": [position]}]).data[0].hovertext
+
+    assert "DDD short: +$10.00" in hover and "(entry $50.00)" in hover

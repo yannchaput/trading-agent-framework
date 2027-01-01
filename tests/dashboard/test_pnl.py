@@ -268,3 +268,67 @@ def test_a_weekend_row_does_not_hide_mondays_benchmark_return() -> None:
     bases = ReturnBases(equity={}, benchmark={date(2026, 10, 9): 100.0, date(2026, 10, 12): 101.0})
 
     assert daily_returns_pct(days, bases)[-1]["benchmark"] == 1.0
+
+
+# --- short positions, only with `allow_short` -----------------------------------------------------
+
+
+def test_short_profit_is_entry_minus_exit_minus_fees() -> None:
+    book = AverageCostBook(allow_short=True)
+    assert book.apply(_fill("AAA", "sell_short", 10, 100, fee=1)) is None
+
+    sale = book.apply(_fill("AAA", "buy", 10, 90, fee=1))
+
+    assert sale is not None
+    assert (sale.side, sale.qty, sale.gross, sale.fees, sale.basis) == ("short", 10, 900, 1, 999)
+    assert sale.pnl == pytest.approx(98)
+    assert book.holdings() == {}
+    assert book.unmatched == {}
+
+
+def test_open_short_is_negative_shares_and_cost() -> None:
+    book = AverageCostBook(allow_short=True)
+    book.apply(_fill("AAA", "sell", 10, 100, fee=1))
+
+    assert book.holdings() == {"AAA": (-10, -999)}
+
+
+def test_a_partial_cover_splits_the_entry_and_the_exit_fee_pro_rata() -> None:
+    book = AverageCostBook(allow_short=True)
+    book.apply(_fill("AAA", "sell", 10, 100, fee=10))
+
+    sale = book.apply(_fill("AAA", "buy", 4, 90, fee=2))
+
+    assert sale is not None
+    assert (sale.qty, sale.basis, sale.gross, sale.fees) == (4, pytest.approx(396), 360, 2)
+    assert sale.pnl == pytest.approx(34)
+    assert book.holdings() == {"AAA": (-6, pytest.approx(-594))}
+
+
+@pytest.mark.parametrize(("first", "then", "closed_side", "left"), [("buy", "sell", "long", (-6, -654)), ("sell", "buy", "short", (6, 666))])
+def test_a_fill_larger_than_the_position_closes_it_and_opens_the_rest(first: str, then: str, closed_side: str, left: tuple[float, float]) -> None:
+    book = AverageCostBook(allow_short=True)
+    book.apply(_fill("AAA", first, 4, 100))
+
+    sale = book.apply(_fill("AAA", then, 10, 110, fee=10))
+
+    assert sale is not None
+    assert (sale.side, sale.qty, sale.fees) == (closed_side, 4, pytest.approx(4))
+    assert book.holdings() == {"AAA": (left[0], pytest.approx(left[1]))}
+
+
+def test_unrealized_of_a_short_falls_when_the_price_rises() -> None:
+    fills = [Fill(_at(MON), "AAA", "sell_short", 10, 100)]
+    closes = {"AAA": {MON: 95.0, TUE: 108.0}}
+
+    result = daily_account_pnl(fills, [], closes, [_priced_position("AAA", -10, 110.0, -100.0)], WED, allow_short=True)
+
+    assert [d["unrealized"] for d in result.days] == [50.0, -80.0, -100.0]
+    assert result.mismatches == []
+
+
+def test_without_allow_short_an_unmatched_sale_stays_unmatched() -> None:
+    result = daily_account_pnl([Fill(_at(MON), "AAA", "sell", 10, 100), Fill(_at(TUE), "AAA", "buy", 10, 90)], [], {}, [], TUE)
+
+    assert result.unmatched_sales == {"AAA": 10}
+    assert result.realized_total == 0.0

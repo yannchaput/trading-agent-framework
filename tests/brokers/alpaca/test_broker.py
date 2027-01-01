@@ -11,6 +11,7 @@ from alpaca.trading.enums import QueryOrderStatus
 from alpaca.trading.requests import GetOrdersRequest, LimitOrderRequest
 from tests.fakes import FakeTradingClient, make_alpaca_order, make_alpaca_position, make_api_error
 
+from trading_agent_framework.brokers.alpaca import broker as broker_module
 from trading_agent_framework.brokers.alpaca.broker import AlpacaBroker
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.entities.enums import (
@@ -21,7 +22,7 @@ from trading_agent_framework.entities.enums import (
     TimeInForce,
 )
 from trading_agent_framework.entities.order import Order
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
 from trading_agent_framework.utils.helpers import parse_insufficient_buying_power
 
 _BROKER_ORDER_ID = "11111111-1111-1111-1111-111111111111"
@@ -138,6 +139,33 @@ def test_submit_order_rejection_keeps_alpaca_body_so_buying_power_resync_still_p
         broker.submit_order(_make_order())
 
     assert parse_insufficient_buying_power(raised.value) == 132.45
+
+
+@pytest.mark.parametrize(
+    ("error", "seconds", "refused"),
+    [
+        (make_api_error(403), 0.2, True),
+        (make_api_error(422), 2.9, True),
+        (make_api_error(422), 3.0, False),  # may answer a second send of the SDK, the first one accepted
+        (make_api_error(504), 9.0, False),
+        (make_api_error(500), 0.2, False),
+        (make_api_error(None), 0.2, False),
+        (ConnectionError("reset"), 0.2, False),
+    ],
+)
+def test_only_a_first_answer_that_says_no_is_a_refusal(monkeypatch: pytest.MonkeyPatch, error: Exception, seconds: float, refused: bool) -> None:
+    now = [100.0]
+    monkeypatch.setattr(broker_module, "monotonic", lambda: now[0])
+    client = FakeTradingClient()
+    client.raise_on_submit = error
+
+    def answer_after() -> None:
+        now[0] += seconds
+
+    client.on_submit_order = answer_after
+    with pytest.raises(BrokerError) as raised:
+        AlpacaBroker("momentum", client).submit_order(_make_order())
+    assert isinstance(raised.value, BrokerRefusedError) is refused
 
 
 # Test 74

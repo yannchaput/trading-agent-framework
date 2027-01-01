@@ -29,8 +29,10 @@ def parse_balances(data: Mapping[str, Any]) -> AccountBalances:
     )
 
 
-def check_account(items: Sequence[Mapping[str, Any]], account_number: str, *, is_paper: bool) -> list[str]:
+def check_account(items: Sequence[Mapping[str, Any]], account_number: str, *, is_paper: bool, allow_short: bool = False) -> list[str]:
     """Refuse an account this login doesn't own, a closed one, and a live margin account; returns warnings.
+
+    With `allow_short` it is the other way round: a live account must be a margin one.
 
     `items` are `GET /customers/me/accounts`'s `data.items`: `{"account": {...}, "authority-level": ...}`.
     """
@@ -43,7 +45,10 @@ def check_account(items: Sequence[Mapping[str, Any]], account_number: str, *, is
         raise ConfigurationError(f"Tastytrade account {account_number} is closed")
     warnings: list[str] = []
     kind = found.get("margin-or-cash")
-    if kind == "Margin":
+    if allow_short and not is_paper:
+        if kind != "Margin":
+            raise ConfigurationError(f"BROKER_ALLOW_SHORT=true needs a margin account: the type of Tastytrade account {account_number} is {kind!r}")
+    elif kind == "Margin":
         if not is_paper:
             raise ConfigurationError(f"Tastytrade account {account_number} is a margin account; this framework expects a cash account (no margin, no shorting)")
         warnings.append(f"Tastytrade sandbox account {account_number} is a margin account (accepted in the sandbox only)")

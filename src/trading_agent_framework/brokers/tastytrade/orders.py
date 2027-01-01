@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from typing import Any
 
+from trading_agent_framework.brokers.shorting import is_opening
 from trading_agent_framework.brokers.tastytrade.values import decimal_of, optional_decimal
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
+from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderStatus, OrderType, PositionSide, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.errors import BrokerError, OrderValidationError
@@ -181,8 +182,11 @@ def build_order_json(order: Order) -> dict[str, Any]:
     buy = order.side is OrderSide.BUY
     effect = "Debit" if buy else "Credit"
     regular, extended = _TIME_IN_FORCE[order.time_in_force]
-    leg: dict[str, Any] = {"instrument-type": "Equity", "symbol": to_tastytrade_symbol(order.asset.symbol), "action": "Buy to Open" if buy else "Sell to Close"}
+    action = f"{'Buy' if buy else 'Sell'} to {'Open' if is_opening(order) else 'Close'}"
+    leg: dict[str, Any] = {"instrument-type": "Equity", "symbol": to_tastytrade_symbol(order.asset.symbol), "action": action}
     body: dict[str, Any] = {"time-in-force": extended if order.extended_hours and extended else regular, "source": SOURCE}
+    if order.intent is OrderIntent.CLOSE:  # else Tastytrade turns a close without a position into an opening order
+        body["advanced-instructions"] = {"strict-position-effect-validation": True}
     if order.client_order_id:
         body["external-identifier"] = order.client_order_id
     if order.notional is not None:
@@ -195,9 +199,10 @@ def build_order_json(order: Order) -> dict[str, Any]:
 
 
 def build_replace_json(order: Order) -> dict[str, Any]:
-    """The `PUT /accounts/{a}/orders/{id}` body: the order without its legs (they can't change on a replace)."""
+    """The `PUT /accounts/{a}/orders/{id}` body: the order without its legs (they can't change on a replace) and the strict flag (not in the PUT's schema)."""
     body = build_order_json(order)
     del body["legs"]
+    body.pop("advanced-instructions", None)
     return body
 
 
@@ -351,7 +356,10 @@ def parse_order(data: Mapping[str, Any], strategy_name: str) -> Order:
         order.filled_quantity = sum((f.quantity for f in fills), Decimal(0))
         if order.filled_quantity > 0:
             order.avg_fill_price = sum((f.quantity * f.price for f in fills), Decimal(0)) / order.filled_quantity
-    order.status = map_status(str(data.get("status", "")), has_fills=bool(fills))
+    status = str(data.get("status", ""))
+    if status == "Filled" and order.quantity is not None and order.filled_quantity < order.quantity:
+        status = "Live"  # Tastytrade says Filled before all the fills are in the legs: not over yet for us
+    order.status = map_status(status, has_fills=bool(fills))
     if order.status is OrderStatus.ERROR:
         order.error_message = str(data.get("reject-reason") or "rejected by Tastytrade")
     order.update_raw(dict(data))

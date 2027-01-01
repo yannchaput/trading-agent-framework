@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets
+from trading_agent_framework.brokers.janus.config import config_path, janus_trading_env, ledger_path, load_budgets, load_short_strategies
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.utils.errors import ConfigurationError
 
@@ -63,7 +63,7 @@ def _config(tmp_path: Path, credentials: object) -> Path:
 def test_janus_trading_env_reads_alpaca_keys_and_mode(tmp_path: Path) -> None:
     path = _config(tmp_path, {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s"})
 
-    assert janus_trading_env(path, TradingMode.PAPER) == {"BROKER": "alpaca", "BROKER_API_IS_PAPER": "true", "ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s"}
+    assert janus_trading_env(path, TradingMode.PAPER) == {"BROKER": "alpaca", "BROKER_API_IS_PAPER": "true", "ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s", "BROKER_ALLOW_SHORT": "false"}
     assert janus_trading_env(path, TradingMode.LIVE)["BROKER_API_IS_PAPER"] == "false"
 
 
@@ -103,3 +103,28 @@ def test_load_budgets_ignores_credentials(tmp_path: Path) -> None:
     path = _config(tmp_path, {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s"})
 
     assert load_budgets(path) == {"bull_bear": Decimal(5000)}
+
+
+def _shorts_config(tmp_path: Path, **orb: object) -> Path:
+    path = tmp_path / "janus.json"
+    strategies = [{"name": "orb", "budget": 3000, **orb}, {"name": "bull_bear", "budget": 5000}]
+    path.write_text(json.dumps({"strategies": strategies, "credentials": {"ALPACA_API_KEY": "k", "ALPACA_API_SECRET": "s"}}))
+    return path
+
+
+@pytest.mark.parametrize(("orb", "expected"), [({}, set()), ({"allow_short": False}, set()), ({"allow_short": True}, {"orb"})], ids=["absent", "false", "true"])
+def test_allow_short_lists_the_strategies_and_switches_the_account_on(tmp_path: Path, orb: dict[str, object], expected: set[str]) -> None:
+    path = _shorts_config(tmp_path, **orb)
+
+    assert load_short_strategies(path) == expected
+    assert janus_trading_env(path, TradingMode.PAPER)["BROKER_ALLOW_SHORT"] == ("true" if expected else "false")
+
+
+@pytest.mark.parametrize("value", ["yes", "true", 1, 0, None], ids=["yes", "text-true", "one", "zero", "null"])
+def test_allow_short_must_be_a_json_boolean(tmp_path: Path, value: object) -> None:
+    path = _shorts_config(tmp_path, allow_short=value)
+
+    for read in (load_short_strategies, lambda p: janus_trading_env(p, TradingMode.PAPER)):
+        with pytest.raises(ConfigurationError, match="`allow_short` of 'orb' must be true or false") as excinfo:
+            read(path)
+        assert str(path) in str(excinfo.value)

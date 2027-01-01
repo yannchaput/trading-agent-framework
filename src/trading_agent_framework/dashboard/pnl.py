@@ -27,61 +27,76 @@ class Fill:
 
 @dataclass(frozen=True, slots=True)
 class Sale:
-    """The part of a sell fill that closed held shares, against their average cost."""
+    """The part of a fill that closed a position, against its average cost: a sell of held shares, or a cover of a short.
+
+    `basis` is what entered the position: the cost of a long's shares, the proceeds of a short's (entry fee already in
+    both). `gross` is the other leg: the proceeds of a long's sale, the cost of a short's cover.
+    """
 
     symbol: str
     qty: float
-    gross: float  # qty * sell price
-    fees: float  # the sell fee's share for these shares
-    basis: float  # the sold shares' average cost, buy fees included
+    gross: float  # qty * exit price
+    fees: float  # the exit fee's share for these shares
+    basis: float  # the closed shares' average entry value, entry fees included
+    side: str = "long"  # "long" or "short": the position closed
 
     @property
     def pnl(self) -> float:
         """Return the realised profit of the sale.
 
         Returns:
-            Gross proceeds minus fees minus the cost basis, in dollars.
+            What was received minus what was paid minus fees, in dollars.
         """
-        return self.gross - self.fees - self.basis
+        move = self.basis - self.gross if self.side == "short" else self.gross - self.basis
+        return move - self.fees
 
 
 class AverageCostBook:
-    """Replays time-ordered fills: each symbol's shares and remaining cost (every buy fee in it).
+    """Replays time-ordered fills: each symbol's shares and remaining cost (every entry fee in it).
 
-    A sale leaves at
-    the average cost and pays its own fee; the shares sold beyond what is held are counted in `unmatched`.
+    A closing fill leaves at the average cost and pays its own fee. With `allow_short`, a short is held as negative
+    shares and negative cost (the entry proceeds, fee taken off); without it, the shares sold beyond what is held
+    are missing history, counted in `unmatched`.
     """
 
-    def __init__(self) -> None:
-        """Create an empty book."""
+    def __init__(self, allow_short: bool = False) -> None:
+        """Create an empty book.
+
+        Args:
+            allow_short: Whether a sale beyond the held shares opens a short.
+        """
+        self._allow_short = allow_short
         self._holdings: dict[str, tuple[float, float]] = {}
         self.unmatched: dict[str, float] = {}
 
     def apply(self, fill: Fill) -> Sale | None:
         """Apply one fill to the book.
 
-        A buy adds its cost (fee included) to the position. A sell closes what is held at the average cost; the part
-        larger than the holding is recorded as unmatched.
+        A fill first closes what is held on the other side, at the average cost. The rest opens or adds to a
+        position: a buy a long, a sell a short (with `allow_short`), else it is recorded as unmatched.
 
         Args:
-            fill: The fill, buy or sell.
+            fill: The fill; any side but "buy" is a sell.
 
         Returns:
-            The sale for the matched part of a sell, or None for a buy or when nothing was held.
+            The sale for the part that closed a position, or None when nothing was closed.
         """
         shares, cost = self._holdings.get(fill.symbol, (0.0, 0.0))
+        sign = 1 if fill.side.lower() == "buy" else -1
         sale = None
-        if fill.side.lower() == "buy":
-            shares, cost = shares + fill.qty, cost + fill.qty * fill.price + fill.fee
-        else:
-            closed = min(fill.qty, shares) if shares > _EPS else 0.0
-            if fill.qty - closed > _EPS:
-                self.unmatched[fill.symbol] = self.unmatched.get(fill.symbol, 0.0) + fill.qty - closed
-            if closed > 0:
-                basis = cost * closed / shares
-                sale = Sale(fill.symbol, closed, closed * fill.price, fill.fee * closed / fill.qty, basis)
-                shares, cost = shares - closed, cost - basis
-        if shares > _EPS:
+        closed = min(fill.qty, abs(shares)) if shares * sign < 0 else 0.0
+        if closed > 0:
+            basis = cost * closed / abs(shares)  # negative for a short
+            side = "long" if shares > 0 else "short"
+            sale = Sale(fill.symbol, closed, closed * fill.price, fill.fee * closed / fill.qty, abs(basis), side)
+            shares, cost = shares + sign * closed, cost - basis
+        rest = fill.qty - closed
+        if rest > _EPS:
+            if sign > 0 or self._allow_short:
+                shares, cost = shares + sign * rest, cost + sign * rest * fill.price + fill.fee * (rest / fill.qty)
+            else:
+                self.unmatched[fill.symbol] = self.unmatched.get(fill.symbol, 0.0) + rest
+        if abs(shares) > _EPS:
             self._holdings[fill.symbol] = (shares, cost)
         else:
             self._holdings.pop(fill.symbol, None)
@@ -91,7 +106,7 @@ class AverageCostBook:
         """Return the open positions.
 
         Returns:
-            A copy of `{symbol: (shares, total cost)}`.
+            A copy of `{symbol: (shares, total cost)}`, both negative for a short.
         """
         return dict(self._holdings)
 
@@ -239,17 +254,18 @@ def daily_account_pnl(
     positions: Sequence[BrokerPosition],
     today: date,
     dividends: Sequence[Dividend] = (),
+    allow_short: bool = False,
 ) -> AccountPnl:
     """Realized and unrealized P&L per day.
 
     Realized is each day's sales (net of fees, at average cost, plus that day's fee and dividend activities); unrealized is
     the P&L of the shares held at each day's close; today's unrealized is the broker's, not a close's. A day is any day with
-    a close, a fill, a fee or a dividend between the first fill and today, and today.
+    a close, a fill, a fee or a dividend between the first fill and today, and today. `allow_short` is the book's.
     """
     broker_unrealized = sum(p.unrealized_pl or 0.0 for p in positions)
     unrealized_now = broker_unrealized  # replaced below by the replay's figure once today's fills are in
     ordered = sorted(fills, key=lambda f: f.time)
-    book = AverageCostBook()
+    book = AverageCostBook(allow_short)
     days: list[dict[str, Any]] = []
     unpriced: set[str] = set()
     previous_unrealized = 0.0

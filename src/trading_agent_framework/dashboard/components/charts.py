@@ -982,7 +982,7 @@ def signed_usd(value: float) -> str:
 def session_pnl_chart(rows: list[dict[str, Any]], title: str = "Realized P&L per session") -> go.Figure:
     """One point per session at the P&L realized by the positions sold in it (`reader.load_session_pnl`).
 
-    The hover lists each position sold that session: its P&L in $ and %, quantity, sell price and average cost.
+    The hover lists each position closed that session: its P&L in $ and %, quantity, exit price and average cost (a short's entry price).
     """
     if not rows:
         fig = go.Figure()
@@ -995,7 +995,9 @@ def session_pnl_chart(rows: list[dict[str, Any]], title: str = "Realized P&L per
         lines = [f"<b>{row['date']}</b>", f"Session P&L: <b>{signed_usd(row['pnl'])}</b>"]
         for p in row["positions"]:
             pct = "" if p["pnl_pct"] is None else f" ({p['pnl_pct']:+.1f}%)"
-            lines.append(f"{p['symbol']}: {signed_usd(p['pnl'])}{pct} — {p['qty']:g} @ ${p['sell_price']:,.2f} (cost ${p['avg_cost']:,.2f})")
+            short = p.get("side") == "short"
+            name = f"{p['symbol']} short" if short else p["symbol"]
+            lines.append(f"{name}: {signed_usd(p['pnl'])}{pct} — {p['qty']:g} @ ${p['sell_price']:,.2f} ({'entry' if short else 'cost'} ${p['avg_cost']:,.2f})")
         hover.append("<br>".join(lines))
 
     fig = go.Figure(

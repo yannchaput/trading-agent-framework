@@ -156,3 +156,12 @@ def test_parse_broker_position_translates_alpacas_dot_share_class_symbol_to_our_
     position = parse_broker_position(make_alpaca_position(symbol="BRK.B"), strategy_name="momentum")
 
     assert position.asset.symbol == "BRK-B"
+
+
+def test_parse_broker_position_drops_the_sign_alpaca_puts_on_a_short() -> None:
+    response = make_alpaca_position(qty="-10", side=alpaca_enums.PositionSide.SHORT)
+
+    position = parse_broker_position(response, strategy_name="momentum")
+
+    assert position.quantity == Decimal(10)
+    assert position.side is PositionSide.SHORT

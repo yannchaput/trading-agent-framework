@@ -32,6 +32,7 @@ from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.earnings_drift.parameters import DriftParams
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.orb import OrbStrategy, agent_orb
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
 
@@ -58,6 +59,12 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         monkeypatch.setattr(agent_cross_momentum, "ensure_universe_history", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_bull_bear, "default_client", lambda root: None)
         monkeypatch.setattr(all_stocks_backtest, "past_records", lambda *args: None)  # no SEC table is read
+    if name == "orb":
+        monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
+        monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
+        monkeypatch.setattr("trading_agent_framework.backtesting.data.alpaca.AlpacaBacktestData.sessions", lambda self, start, end: [])
+        monkeypatch.setattr(agent_orb, "orb_stocks", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
+        monkeypatch.setattr(agent_orb, "backtest_lists", lambda *args: {})
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),
         "bull_bear": lambda: BullBearStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, bars_source=object(), sector_of=lambda s: "Tech", fundamentals_of=lambda s, d: {}),
@@ -66,6 +73,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         "earnings_drift": lambda: EarningsDriftStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, settings=DriftParams(), event_source=StaticEvents([])),
         "insider_trades": lambda: InsiderTradesStrategy(_broker(name), mode=mode, project_root=tmp_path, source=object()),
         "news_builtin": lambda: NewsBinaryStrategy(_broker(name), mode=mode, project_root=tmp_path),
+        "orb": lambda: OrbStrategy(_broker(name), mode=mode, project_root=tmp_path),
         "ray_dalio": lambda: RayDalioStrategy(_broker(name), mode=mode, project_root=tmp_path),
         "vwap_pullback": lambda: VwapPullbackStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path),
     }
@@ -85,6 +93,7 @@ EXPECTED: dict[str, tuple[tuple[datetime, datetime], int, str]] = {
     "earnings_drift": (YEAR, 283, "day"),
     "insider_trades": (YEAR, 10, "day"),
     "news_builtin": (YEAR, 10, "minute"),
+    "orb": (backtest_window(PredefinedWindow.BI_YEAR_LATEST), 0, "minute"),
     "ray_dalio": (backtest_window(PredefinedWindow.BI_YEAR_LATEST), 10, "day"),
     "vwap_pullback": ((et(2021, 9, 20), et(2026, 10, 5)), 75, "minute"),
 }

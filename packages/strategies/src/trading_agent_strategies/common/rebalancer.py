@@ -176,8 +176,8 @@ class Rebalancer:
     def _long_positions(self, *, warn: bool = False) -> list:
         """The long positions with a positive quantity.
 
-        IBKR and Tastytrade report a short as a POSITIVE quantity with
-        `side=SHORT`, and a sell against it would open more short, so a short is never a holding here: `warn` logs each one
+        Every broker reports a short as a positive quantity with `side=SHORT`,
+        and a sell against it would open more short, so a short is never a holding here: `warn` logs each one
         (the order path asks for it; the read-only views stay quiet).
         """
         positions = []

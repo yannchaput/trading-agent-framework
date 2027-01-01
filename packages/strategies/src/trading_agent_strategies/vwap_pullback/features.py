@@ -17,6 +17,8 @@ from typing import Literal, cast
 import numpy as np
 import pandas as pd
 
+from trading_agent_strategies.common.indicators import true_range
+
 # How a minute bar is timestamped by its source. Live Alpaca bars carry their OPEN time (the 09:30 bar
 # covers 09:30-09:31); every backtest data source indexes a bar by its CLOSE (the same bar is stamped
 # 09:31) so that "index <= cutoff" means "already knowable". Every function that maps a row to a minute
@@ -195,17 +197,11 @@ def _benchmark_return(closes: pd.Series, bench_open: float | None, bucket: int) 
     return 0.0 if upto.empty else float(upto.iloc[-1]) / bench_open - 1
 
 
-def _true_range(high: pd.Series, low: pd.Series, close: pd.Series) -> pd.Series:
-    """Per-bar true range: the widest of high-low and the gaps from the previous close."""
-    previous = close.shift(1)
-    return pd.concat([high - low, (high - previous).abs(), (low - previous).abs()], axis=1).max(axis=1)
-
-
 def daily_atr(df: pd.DataFrame, length: int) -> float | None:
     """Mean true range of the last `length` daily bars; None with fewer than `length + 1` bars."""
     if len(df) < length + 1:  # the first bar has no previous close, so `length` true ranges need `length + 1` bars
         return None
-    tr = _true_range(cast(pd.Series, df["high"].astype(float)), cast(pd.Series, df["low"].astype(float)), cast(pd.Series, df["close"].astype(float)))
+    tr = true_range(cast(pd.Series, df["high"].astype(float)), cast(pd.Series, df["low"].astype(float)), cast(pd.Series, df["close"].astype(float)))
     return float(tr.iloc[-length:].mean())
 
 

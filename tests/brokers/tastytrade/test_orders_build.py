@@ -7,7 +7,7 @@ import pytest
 
 from trading_agent_framework.brokers.tastytrade import orders
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import OrderSide, OrderType, TimeInForce
+from trading_agent_framework.entities.enums import OrderIntent, OrderSide, OrderType, TimeInForce
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import OrderValidationError
 
@@ -213,3 +213,31 @@ def test_a_replace_body_drops_the_legs_and_keeps_prices_and_identifier() -> None
 @pytest.mark.parametrize(("quantity", "expected"), [("10.000000", "10"), ("4.570", "4.57"), ("100", "100"), ("0.00001", "0.00001"), ("2.5E+1", "25")])
 def test_a_quantity_is_sent_without_padding_zeros(quantity: str, expected: str) -> None:
     assert orders.build_order_json(_order(quantity))["legs"][0]["quantity"] == expected
+
+
+STRICT = {"strict-position-effect-validation": True}
+
+
+@pytest.mark.parametrize(
+    ("side", "intent", "action", "instructions"),
+    [
+        (OrderSide.BUY, OrderIntent.OPEN, "Buy to Open", None),
+        (OrderSide.SELL, OrderIntent.OPEN, "Sell to Open", None),
+        (OrderSide.SELL, OrderIntent.CLOSE, "Sell to Close", STRICT),
+        (OrderSide.BUY, OrderIntent.CLOSE, "Buy to Close", STRICT),
+        (OrderSide.BUY, None, "Buy to Open", None),
+        (OrderSide.SELL, None, "Sell to Close", None),
+    ],
+)
+def test_the_intent_picks_the_action_and_a_closing_one_may_not_open(side: OrderSide, intent: OrderIntent | None, action: str, instructions: dict[str, bool] | None) -> None:
+    body = orders.build_order_json(_order(side=side, intent=intent))
+
+    assert body["legs"][0]["action"] == action
+    assert body.get("advanced-instructions") == instructions
+    assert ("advanced-instructions" in body) is (instructions is not None)
+
+
+def test_replacing_a_closing_order_leaves_out_the_strict_flag_the_put_does_not_take() -> None:
+    body = orders.build_replace_json(_order(side=OrderSide.BUY, order_type=OrderType.STOP, stop_price=D(160), intent=OrderIntent.CLOSE))
+
+    assert body == {"time-in-force": "Day", "source": "trading-agent-framework", "external-identifier": "s:abc", "order-type": "Stop", "stop-trigger": "160.00"}

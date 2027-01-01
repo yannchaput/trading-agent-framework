@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import logging
 import threading
@@ -9,11 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from tests.fakes import FakeBroker, FakeClock, et
 
 from trading_agent_framework.brokers.alpaca.stream import AlpacaTradeStream
 from trading_agent_framework.brokers.tracker import OrderTracker
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import OrderSide, OrderType
+from trading_agent_framework.entities.enums import OrderSide, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import OrderEventError
 
@@ -216,3 +218,45 @@ def test_stop_is_idempotent() -> None:
 
     trade_stream.stop()
     trade_stream.stop()
+
+
+# --- lost, doubled and late messages ----------------------------------------
+
+
+def _send(stream: AlpacaTradeStream, event: str, total: str, qty: str | None = None) -> bool:
+    """One message; Alpaca's `order` always carries the shares filled so far, whatever messages were lost."""
+    return asyncio.run(stream.handle_trade_update(_trade_update(event, _order_stub(filled_avg_price="100", filled_qty=total), price="100", qty=qty)))
+
+
+def test_the_total_of_a_message_repairs_a_lost_or_doubled_one() -> None:
+    tracker, order = OrderTracker(), _make_order()
+    tracker.track_unprocessed(order)
+    stream = AlpacaTradeStream(tracker)
+    _send(stream, "partial_fill", "3", "2")  # the message of the first share was lost
+    assert order.filled_quantity == 3
+    _send(stream, "partial_fill", "3", "2")  # sent twice
+    assert order.filled_quantity == 3
+    _send(stream, "canceled", "5")  # another lost one
+    assert order.filled_quantity == 5
+
+
+def test_a_fill_already_copied_from_the_broker_is_not_added_by_its_late_message() -> None:
+    """The stream thread has looked the order up when `refresh_order` copies the same fill (task 13, A7)."""
+    broker = FakeBroker(FakeClock(et(2026, 9, 14, 10)))
+    order = broker.submit_order(_make_order())
+    broker.remote_orders[order.identifier] = dataclasses.replace(order, status=OrderStatus.FILL, filled_quantity=Decimal(10), avg_fill_price=Decimal(100))
+    stream = AlpacaTradeStream(broker.tracker)
+    refresher = threading.Thread(target=broker.refresh_order, args=(order,))
+    look_up = broker.tracker.get_tracked_order
+
+    def look_up_then_refresh(identifier: str) -> Order | None:
+        found = look_up(identifier)
+        if threading.current_thread() is not refresher and refresher.ident is None:
+            refresher.start()
+            refresher.join(0.2)  # it must wait until this message is applied
+        return found
+
+    broker.tracker.get_tracked_order = look_up_then_refresh
+    asyncio.run(stream.handle_trade_update(_trade_update("fill", _order_stub(id=order.identifier, filled_avg_price="100"), price="100", qty="10")))
+    refresher.join()
+    assert order.filled_quantity == 10 and look_up(order.identifier) is None

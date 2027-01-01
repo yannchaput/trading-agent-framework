@@ -58,6 +58,7 @@ class Settings(BaseModel):
     backtesting_start: datetime | None = None
     backtesting_end: datetime | None = None
     budget: float = 0.0
+    allow_short: bool = False  # absent in older runs
     risk_free_rate: float = 0.0
     backtesting_data_sources: str = ""
     backtest_time_seconds: float = 0.0

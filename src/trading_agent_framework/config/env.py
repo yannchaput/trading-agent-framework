@@ -118,6 +118,14 @@ def _int_setting(source: Mapping[str, str], name: str, default: int) -> int:
         raise ConfigurationError(f"{name} must be an integer, got {raw!r}") from None
 
 
+def _allow_short(raw: str | None) -> bool:
+    """Short selling is opt-in: unset means off, and only `true` or `false` are accepted."""
+    value = (raw or "false").strip().lower()
+    if value not in ("true", "false"):
+        raise ConfigurationError(f"BROKER_ALLOW_SHORT must be true or false, got {raw!r}")
+    return value == "true"
+
+
 class BrokerKind(StrEnum):
     """Which broker trades in paper/live mode (`BROKER`).
 
@@ -132,10 +140,11 @@ class BrokerKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class BrokerSettings:
-    """Which broker to use and whether its account is paper."""
+    """Which broker to use, whether its account is paper, and whether it may sell short."""
 
     kind: BrokerKind
     is_paper: bool
+    allow_short: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> BrokerSettings:
@@ -148,7 +157,7 @@ class BrokerSettings:
         except ValueError:
             valid = ", ".join(k.value for k in BrokerKind)
             raise ConfigurationError(f"Unknown BROKER {raw_kind!r}; expected one of: {valid}") from None
-        return cls(kind=kind, is_paper=_is_paper(source.get("BROKER_API_IS_PAPER")))
+        return cls(kind=kind, is_paper=_is_paper(source.get("BROKER_API_IS_PAPER")), allow_short=_allow_short(source.get("BROKER_ALLOW_SHORT")))
 
 
 @dataclass(frozen=True, slots=True)

@@ -27,6 +27,7 @@ Layered, broker-agnostic:
 ## Key patterns / gotchas
 
 - **Money is `Decimal`** everywhere except three float boundaries: `orders.py` (SDK request fields; `brokers/ibkr/orders.py` likewise), `Bars.df` (float64 OHLCV, built only in `market_data._bars_frame`) and the ledger-to-reporting seam (`backtesting/metrics.py`, `report.py`). Don't add a fourth.
+- **Short selling is opt-in, and a position's quantity is always positive**: a filter on `quantity > 0` counts a short as a holding, so check `side` (`brokers/CLAUDE.md`).
 - **Strategy code runs on one thread.** Order hooks are dispatched by the executor while it waits, never on the stream thread. Broker/stream code only feeds `OrderTracker`. LangGraph nodes and agent tool calls can run on worker threads: a tool that changes broker or order state must carry `mutates_trading` (`agents/CLAUDE.md`).
 - **An exception in `on_trading_iteration` does NOT stop the run** (live must ride out a bad tick). To end a run on purpose, raise `FatalStrategyError` (`utils/errors.py`); only that hook honours it.
 - **No `time.sleep` / `datetime.now` in strategy or executor code**: use `strategy.sleep()` / `strategy.clock`, so a simulated clock can drive backtests.

@@ -46,39 +46,46 @@ def slice_dividends(ledger: JanusLedger, strategy: str) -> list[Dividend]:
     return [Dividend(day=day, amount=float(amount)) for day, amount in ledger.dividends(strategy)]
 
 
-def _read_ledger(strategy: str, mode: str, project_root: Path) -> tuple[list[Fill], list[Dividend], dict[str, Holding], float]:
-    """The slice's fills, dividends, holdings and cash flow; all empty when the ledger file does not exist."""
+def _read_ledger(strategy: str, mode: str, project_root: Path) -> tuple[list[Fill], list[Dividend], dict[str, Holding], float, bool]:
+    """The slice's fills, dividends, holdings, cash flow and whether it ever could short; all empty when the ledger file does not exist."""
     path = ledger_path(project_root, TradingMode(mode))
     if not path.exists():
-        return [], [], {}, 0.0
+        return [], [], {}, 0.0, False
     ledger = JanusLedger(path)
     try:
-        return slice_fills(ledger, strategy), slice_dividends(ledger, strategy), ledger.holdings(strategy), float(ledger.cash_flow(strategy))
+        return (
+            slice_fills(ledger, strategy),
+            slice_dividends(ledger, strategy),
+            ledger.holdings(strategy),
+            float(ledger.cash_flow(strategy)),
+            ledger.is_short_strategy(strategy),
+        )
     finally:
         ledger.close()
 
 
 def _position(symbol: str, holding: Holding, closes: dict[date, float], latest: float | None) -> BrokerPosition:
-    """A slice's holding priced at its latest trade, else its latest daily close; its unrealized P&L from the average cost (unpriced without either)."""
+    """A slice's holding (negative when short) priced at its latest trade, else its latest daily close; its unrealized P&L from the average cost (unpriced without either)."""
     qty, cost = float(holding.quantity), float(holding.average_cost)
     price = latest
     if price is None and closes:
         price = closes[max(closes)]
     if price is None:
         return BrokerPosition(symbol, qty, cost, None, None, None, None)
-    return BrokerPosition(symbol, qty, cost, price, qty * price, qty * (price - cost), price / cost - 1)
+    gain = price / cost - 1 if qty > 0 else 1 - price / cost
+    return BrokerPosition(symbol, qty, cost, price, qty * price, qty * (price - cost), gain)
 
 
 def _slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> tuple[AccountPnl, float]:
     """The slice's P&L and its cash flow (money in minus money out since the budget)."""
-    fills, dividends, holdings, cash_flow = _read_ledger(strategy, mode, project_root)
+    fills, dividends, holdings, cash_flow, short = _read_ledger(strategy, mode, project_root)
     closes: dict[str, dict[date, float]] = {}
     if fills:
         first_day = min(market_day(fill.time) for fill in fills)
         closes = account_reader.fetch_daily_closes(data, sorted({fill.symbol for fill in fills}), first_day, today)
     latest = account_reader.fetch_latest_prices(data, sorted(holdings))  # today's price: the daily closes stop at yesterday
     positions = [_position(symbol, holding, closes.get(symbol, {}), latest.get(symbol)) for symbol, holding in holdings.items()]
-    return daily_account_pnl(fills, [], closes, positions, today, dividends), cash_flow
+    return daily_account_pnl(fills, [], closes, positions, today, dividends, allow_short=short), cash_flow
 
 
 def load_slice_pnl(strategy: str, mode: str, project_root: Path, data: account_reader.AccountDataClient, today: date) -> AccountPnl:

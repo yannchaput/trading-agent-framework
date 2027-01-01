@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS dividend_shares (
     strategy TEXT NOT NULL,
     amount TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS short_strategies (
+    strategy TEXT PRIMARY KEY
+);
 """
 
 _ORDER_COLUMNS = "identifier, strategy, symbol, side, quantity, notional, limit_price, status, filled_quantity, avg_fill_price, created_at, filled_at"
@@ -271,6 +274,11 @@ class JanusLedger:
             self._execute("UPDATE orders SET status = 'replaced' WHERE identifier = ?", (old_identifier,))
             self.record_order(rows[0][0], new, now)
 
+    def order(self, strategy: str, identifier: str) -> LedgerOrder | None:
+        """One order of a strategy, or None when the ledger has none of that strategy under this identifier."""
+        rows = self._execute(f"SELECT {_ORDER_COLUMNS} FROM orders WHERE identifier = ? AND strategy = ?", (identifier, strategy))
+        return _to_ledger_order(rows[0]) if rows else None
+
     def open_orders(self, strategy: str) -> list[LedgerOrder]:
         """One strategy's orders that can still fill, oldest first."""
         placeholders = ", ".join("?" for _ in _CLOSED_STATUSES)
@@ -294,27 +302,40 @@ class JanusLedger:
             total += value if order.side == OrderSide.SELL else -value
         return total
 
-    def holdings(self, strategy: str) -> dict[str, Holding]:
-        """A slice's shares per symbol at average cost; a sell removes shares at the average cost.
+    def record_short_strategy(self, strategy: str) -> None:
+        """Remember for good that a strategy was allowed to short, so its past sales are always read as such."""
+        self._execute("INSERT OR IGNORE INTO short_strategies (strategy) VALUES (?)", (strategy,))
 
-        Symbols with no shares left are dropped.
+    def is_short_strategy(self, strategy: str) -> bool:
+        """Whether the strategy was ever allowed to short, whatever its config says today."""
+        return bool(self._execute("SELECT 1 FROM short_strategies WHERE strategy = ?", (strategy,)))
+
+    def holdings(self, strategy: str) -> dict[str, Holding]:
+        """A slice's shares per symbol at average cost; a closing fill removes shares at the average cost.
+
+        Symbols with no shares left are dropped. For a strategy that was ever allowed to short
+        (`record_short_strategy`), a sale beyond the held shares opens a short, held as a negative quantity at a
+        positive average cost (the average sale price); for any other, those shares are ignored.
         """
+        short = self.is_short_strategy(strategy)
         quantities: dict[str, Decimal] = {}
-        costs: dict[str, Decimal] = {}
+        costs: dict[str, Decimal] = {}  # negative for a short, like the quantity
         for order in self.filled_orders(strategy):
             quantity = quantities.get(order.symbol, Decimal(0))
             cost = costs.get(order.symbol, Decimal(0))
-            if order.side == OrderSide.BUY:
-                quantities[order.symbol] = quantity + order.filled_quantity
-                costs[order.symbol] = cost + order.filled_quantity * _fill_price(order)
-            elif order.filled_quantity >= quantity:
-                # Safety net: a sell never exceeds the shares filled before it, but never go negative.
-                quantities[order.symbol] = Decimal(0)
-                costs[order.symbol] = Decimal(0)
-            else:
-                quantities[order.symbol] = quantity - order.filled_quantity
-                costs[order.symbol] = cost - order.filled_quantity * cost / quantity
-        return {symbol: Holding(quantity, costs[symbol] / quantity) for symbol, quantity in quantities.items() if quantity > 0}
+            sign = 1 if order.side == OrderSide.BUY else -1
+            rest = order.filled_quantity
+            if quantity * sign < 0:  # close what is held on the other side first
+                closed = min(rest, abs(quantity))
+                cost = Decimal(0) if closed == abs(quantity) else cost - closed * cost / abs(quantity)
+                quantity += sign * closed
+                rest -= closed
+            if sign > 0 or short:
+                quantity += sign * rest
+                cost += sign * rest * _fill_price(order)
+            quantities[order.symbol] = quantity
+            costs[order.symbol] = cost
+        return {symbol: Holding(quantity, costs[symbol] / quantity) for symbol, quantity in quantities.items() if quantity}
 
     def record_dividend(
         self,

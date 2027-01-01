@@ -17,6 +17,7 @@ from trading_agent_strategies.diamonds import DiamondsStrategy
 from trading_agent_strategies.earnings_drift import EarningsDriftStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.orb import OrbStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.vwap_pullback import VwapPullbackStrategy
@@ -48,6 +49,7 @@ def test_the_installed_strategy_names_are_the_cli_names() -> None:
         "fallout_defensive_swing_leveraged",
         "insider_trades",
         "news_binary",
+        "orb",
         "ray_dalio",
         "release_rank",
         "sector_pods",
@@ -67,6 +69,13 @@ def test_news_binary_returns_the_strategy() -> None:
     assert strategy.is_backtesting
 
 
+def test_orb_returns_the_strategy() -> None:
+    strategy = build_strategy("orb", _broker("orb"), TradingMode.BACKTESTING)
+
+    assert isinstance(strategy, OrbStrategy)
+    assert strategy.is_backtesting
+
+
 def test_ray_dalio_returns_the_strategy() -> None:
     strategy = build_strategy("ray_dalio", _broker("ray_dalio"), TradingMode.BACKTESTING)
 
@@ -74,15 +83,16 @@ def test_ray_dalio_returns_the_strategy() -> None:
     assert strategy.is_backtesting
 
 
-def test_diamonds_needs_the_stock_list_except_in_a_backtest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(("name", "strategy"), [("diamonds_in_the_rough", DiamondsStrategy), ("orb", OrbStrategy)])
+def test_a_strategy_on_all_stocks_needs_their_list_except_in_a_backtest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, name: str, strategy: type) -> None:
     monkeypatch.setattr(builders, "default_output_dir", lambda: tmp_path)
-    broker = _broker("diamonds_in_the_rough")
+    broker = _broker(name)
 
-    assert build_strategy("diamonds_in_the_rough", broker, TradingMode.PAPER) is None
+    assert build_strategy(name, broker, TradingMode.PAPER) is None
     assert "batch-universe --all-stocks" in caplog.text
-    assert isinstance(build_strategy("diamonds_in_the_rough", broker, TradingMode.BACKTESTING), DiamondsStrategy)
+    assert isinstance(build_strategy(name, broker, TradingMode.BACKTESTING), strategy)
     (tmp_path / "us_stock_universe_all.json").write_text("{}")
-    assert isinstance(build_strategy("diamonds_in_the_rough", broker, TradingMode.PAPER), DiamondsStrategy)
+    assert isinstance(build_strategy(name, broker, TradingMode.PAPER), strategy)
 
 
 def test_congress_trades_returns_the_strategy_without_needing_a_universe_file(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -31,9 +31,12 @@ AROUND_FIRST_BAR = timedelta(days=15)  # enough sessions on each side to compare
 SAME_STOCK_JUMP = 1.5  # a larger move is new shares after a bankruptcy, or a change Alpaca does not adjust for (CDLR's receipts): a false gain or loss
 
 
-def read_bars(cache_dir: Path, key: str) -> pd.DataFrame:
-    """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`."""
-    frame = pd.read_parquet(cache_dir / "bars" / f"{key}.parquet")
+def read_bars(cache_dir: Path, key: str, columns: list[str] | None = None) -> pd.DataFrame:
+    """The cached daily bars of a candidate, indexed by bar close: adjusted OHLCV plus `traded_close` and `traded_volume`.
+
+    `columns` limits what is read; it must hold `traded_close`.
+    """
+    frame = pd.read_parquet(cache_dir / "bars" / f"{key}.parquet", columns=columns)
     if "traded_close" not in frame:
         raise UniverseHistoryError(f"{key} was cached from Yahoo by an earlier version: move {cache_dir} away to download every price again")
     return frame
@@ -92,10 +95,10 @@ def ensure_bars(candidates: Sequence[Candidate], start: date, end: date, *, cach
         by_asset = {Asset(candidate.ticker): candidate for candidate in group}
         asof = min((candidate.asof for candidate in group if candidate.asof is not None), default=None)
         for assets in chunk_assets(by_asset):
-            frames = _download(assets, start, end, asof, client, sessions)
+            frames = download_bars(assets, start, end, asof, client, sessions)
             missing = [asset for asset in assets if asset not in frames]
             if frames and missing:  # Alpaca leaves out a stock asked for beside another one that has its old bars (DOW beside DD)
-                frames |= _download(missing, start, end, asof, client, sessions)
+                frames |= download_bars(missing, start, end, asof, client, sessions)
             absent += batch._store_batch(bars_dir, index, {by_asset[asset].key: frames.get(asset, pd.DataFrame()) for asset in assets}, (start, end))
             done += len(assets)
             batch.console.print(f"  Downloaded {done}/{total}")
@@ -127,11 +130,11 @@ def restore_older_bars(tickers: Iterable[str], start: date, end: date, *, cache_
         firsts = [cached.index[0].date() for cached in late.values()]
         first, last = max(min(firsts) - AROUND_FIRST_BAR, start), min(max(firsts) + AROUND_FIRST_BAR, end)
         for assets in chunk_assets(late):
-            for asset, around in _download(assets, first, last, min(firsts) - BEFORE_END, client, sessions).items():
+            for asset, around in download_bars(assets, first, last, min(firsts) - BEFORE_END, client, sessions).items():
                 cached = late[asset]
                 if not _same_stock_before(around, cached):
                     continue
-                frame = _download([asset], start, end, cached.index[0].date() - BEFORE_END, client, sessions).get(asset)
+                frame = download_bars([asset], start, end, cached.index[0].date() - BEFORE_END, client, sessions).get(asset)
                 if frame is not None and frame.index[-1] == cached.index[-1]:
                     batch._store_batch(bars_dir, index, {asset.symbol: frame}, (start, end))
 
@@ -157,7 +160,7 @@ def _is_final(cache_dir: Path, index: dict[str, tuple[date, date]], candidate: C
     return bisect_right(days, downloaded_to) - bisect_right(days, last) > MAX_GAP
 
 
-def _download(assets: Sequence[Asset], start: date, end: date, asof: date | None, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> dict[Asset, pd.DataFrame]:
+def download_bars(assets: Sequence[Asset], start: date, end: date, asof: date | None, client: AlpacaStockDataClient, sessions: Sequence[MarketSession]) -> dict[Asset, pd.DataFrame]:
     """The joined adjusted and traded bars of one batch; an asset without bars is left out."""
     first, last = datetime.combine(start, time.min, MARKET_TZ), datetime.combine(end, time.max, MARKET_TZ)
 

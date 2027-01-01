@@ -25,6 +25,7 @@ from trading_agent_strategies.fallout_defensive_swing import FalloutDefensiveSwi
 from trading_agent_strategies.fallout_defensive_swing_leveraged import FalloutDefensiveSwingLeveragedStrategy
 from trading_agent_strategies.insider_trades import InsiderTradesStrategy
 from trading_agent_strategies.news_builtin import NewsBinaryStrategy
+from trading_agent_strategies.orb import OrbStrategy
 from trading_agent_strategies.ray_dalio import RayDalioStrategy
 from trading_agent_strategies.release_rank import ReleaseRankStrategy
 from trading_agent_strategies.sector_pods import SectorPodsStrategy
@@ -47,6 +48,14 @@ def _build_with_universe(strategy_class: Callable[..., Strategy], broker: Broker
         logger.warning("Universe file not found — run `uv run batch-universe` before executing this strategy.")
         return None
     return strategy_class(broker=broker, mode=mode, universe=universe, **kwargs)
+
+
+def _build_with_stock_list(strategy_class: Callable[..., Strategy], broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build a strategy that trades all stocks; None (with a warning) in paper/live while their list was never built."""
+    if mode is not TradingMode.BACKTESTING and not (default_output_dir() / LIVE_FILE).exists():
+        logger.warning("Stock list not found — run `uv run batch-universe --all-stocks` before executing this strategy.")
+        return None
+    return strategy_class(broker=broker, mode=mode, parameters=parameters)
 
 
 def build_cross_momentum(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
@@ -80,11 +89,13 @@ def build_release_rank(broker: Broker, mode: TradingMode, parameters: Mapping[st
 
 
 def build_diamonds_in_the_rough(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
-    """Build the diamonds strategy; None (with a warning) in paper/live while the list of all stocks was never built."""
-    if mode is not TradingMode.BACKTESTING and not (default_output_dir() / LIVE_FILE).exists():
-        logger.warning("Stock list not found — run `uv run batch-universe --all-stocks` before executing this strategy.")
-        return None
-    return DiamondsStrategy(broker=broker, mode=mode, parameters=parameters)
+    """Build the diamonds strategy over all stocks."""
+    return _build_with_stock_list(DiamondsStrategy, broker, mode, parameters)
+
+
+def build_orb(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:
+    """Build the opening range breakout strategy over all stocks."""
+    return _build_with_stock_list(OrbStrategy, broker, mode, parameters)
 
 
 def build_ray_dalio(broker: Broker, mode: TradingMode, parameters: Mapping[str, Any]) -> Strategy | None:

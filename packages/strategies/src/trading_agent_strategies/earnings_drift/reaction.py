@@ -14,6 +14,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
+from trading_agent_strategies.common.indicators import true_range
 from trading_agent_strategies.common.sessions import bar_dates
 
 
@@ -71,10 +72,9 @@ def _atr_pct(rows: pd.DataFrame, length: int = 14) -> float | None:
     window = rows.iloc[-(length + 1) :]
     if not np.isfinite(window[["high", "low", "close"]].to_numpy(dtype=float)).all():
         return None
-    previous = window["close"].shift(1)
-    true_range = pd.concat([window["high"] - window["low"], (window["high"] - previous).abs(), (window["low"] - previous).abs()], axis=1).max(axis=1)
+    ranges = true_range(cast(pd.Series, window["high"]), cast(pd.Series, window["low"]), cast(pd.Series, window["close"]))
     close = float(window["close"].iloc[-1])
-    return float(true_range.iloc[1:].mean()) / close if close > 0 else None
+    return float(ranges.iloc[1:].mean()) / close if close > 0 else None
 
 
 def reaction_features(stock: pd.DataFrame, benchmark: pd.DataFrame, day: date, *, baseline_sessions: int = 20) -> ReactionFeatures | None:

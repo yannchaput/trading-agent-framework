@@ -12,8 +12,10 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
+from time import monotonic
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
+from alpaca.common.constants import DEFAULT_RETRY_WAIT_SECONDS
 from alpaca.common.exceptions import APIError
 
 from trading_agent_framework.brokers.alpaca import account, orders
@@ -39,7 +41,7 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.entities.quote import Quote
 from trading_agent_framework.utils.clock import MarketClock
-from trading_agent_framework.utils.errors import BrokerError
+from trading_agent_framework.utils.errors import BrokerError, BrokerRefusedError
 
 if TYPE_CHECKING:
     from alpaca.trading.stream import TradingStream
@@ -48,6 +50,8 @@ if TYPE_CHECKING:
     from trading_agent_framework.config.env import AlpacaCredentials
 
 logger = logging.getLogger(__name__)
+
+_REFUSALS = (403, 422)  # Alpaca's documented answers for an order it does not take
 _ACTIVITY_PAGE_SIZE = 100  # Alpaca's largest activities page
 
 
@@ -108,6 +112,7 @@ class AlpacaBroker(Broker):
         data: AlpacaCredentials,
         news: Callable[[], AlpacaCredentials] | None = None,
         with_stream: bool = True,
+        allow_short: bool = False,
     ) -> AlpacaBroker:
         """Build an Alpaca broker (trading, data, optional news and stream) from credential groups."""
         # TradingClient's own signatures declare `T | RawData` (a dict) because
@@ -124,8 +129,43 @@ class AlpacaBroker(Broker):
             market_data=AlpacaMarketData.from_credentials(data),
             news_provider_factory=lazy_news_provider(news) if news is not None else None,
         )
-        broker.configure_account()
+        broker.allow_short = allow_short
+        broker.configure_account(no_shorting=not allow_short)
         return broker
+
+    def is_shortable(self, symbol: str) -> bool:
+        """Whether `symbol` may be sold short now: shorting is on and Alpaca lists it as easy to borrow.
+
+        Reads the raw asset: the SDK's `get_asset` model requires a field Alpaca no longer sends.
+
+        Raises:
+            BrokerError: the lookup failed, other than on an unknown symbol.
+        """
+        if not self.allow_short:
+            return False
+        try:
+            asset = self._client.get(f"/assets/{to_alpaca_symbol(symbol)}")
+        except Exception as exc:
+            if isinstance(exc, APIError) and exc.status_code == 404:
+                return False
+            raise BrokerError(f"Failed to fetch the Alpaca asset {symbol}: {exc}") from exc
+        return isinstance(asset, dict) and asset.get("shortable") is True and asset.get("borrow_status") == "easy_to_borrow"
+
+    def shorting_problem(self) -> str | None:
+        """Why this account cannot short, as a sentence; None when it can.
+
+        Raises:
+            BrokerError: the account could not be read.
+        """
+        if not self.allow_short:
+            return super().shorting_problem()
+        try:
+            response = self._client.get_account()
+        except Exception as exc:
+            raise BrokerError(f"Failed to fetch the Alpaca account: {exc}") from exc
+        if response.shorting_enabled:
+            return None
+        return f"Alpaca has shorting disabled on this account (equity ${response.equity}): short selling needs at least $2,000 of equity."
 
     def _conform_order(self, order: Order) -> Order:
         """Conform `order` to Alpaca's rules."""
@@ -142,15 +182,19 @@ class AlpacaBroker(Broker):
         # can report this order's "new" event before submit_order() returns, and it
         # needs to find the order already known or that event is silently dropped.
         self.tracker.track_unprocessed(order)
+        sent_at = monotonic()
         try:
             response = self._client.submit_order(order_data=request)
         except Exception as exc:
+            # After a 504 the SDK waits, then sends again: a later no can hide that the first send was accepted.
+            first_answer = monotonic() - sent_at < DEFAULT_RETRY_WAIT_SECONDS
+            refused = first_answer and isinstance(exc, APIError) and exc.status_code in _REFUSALS
             order.set_error(exc)
             logger.exception("Failed to submit order %s", order.identifier)
             self.tracker.untrack(order)
             # set_error BEFORE raising -- lumibot's contract. Wrapped so callers catching BrokerError (the Rebalancer)
             # don't abort half way; the message stays Alpaca's own body, which parse_insufficient_buying_power reads.
-            raise BrokerError(str(exc)) from exc
+            raise (BrokerRefusedError if refused else BrokerError)(str(exc)) from exc
         order.set_identifier(response.id)
         order.status = orders.map_status(response.status)
         order.update_raw(response)
