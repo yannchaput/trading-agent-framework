@@ -12,8 +12,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from tests.fundamentals.sec_pages import CIK, LIST, MONTH, PAGE_1, PAGE_2, SecPages, listing, moved, table
 
-from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client, read_earnings_events
+from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, default_client, read_earnings_events, read_filings, submission_pages
 from trading_agent_framework.utils.errors import ConfigurationError, FundamentalsError, FundamentalsNotFoundError
 
 _TICKERS = {"0": {"cik_str": 320193, "ticker": "AAPL"}}
@@ -426,39 +427,99 @@ def test_default_client_caches_under_the_project_root(monkeypatch: pytest.Monkey
         assert client.user_agent == "TestApp test@example.com"
 
 
-def test_an_older_page_the_sec_added_filings_to_is_fetched_again_once(tmp_path: Path) -> None:
-    """The recent list says how many filings the page holds; a page downloaded after the list is never asked for again."""
-    page, listed = "CIK0000320193-submissions-001.json", 2
-    fetched: list[str] = []
+def test_a_filing_that_moved_past_the_last_page_of_an_old_list_is_found(tmp_path: Path) -> None:
+    sec = moved(tmp_path)
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        name = request.url.path.rsplit("/", 1)[-1]
-        fetched.append(name)
-        if name == page:
-            return httpx.Response(200, json={"accessionNumber": ["b", "a"]})
-        return httpx.Response(200, json={"filings": {"recent": {}, "files": [{"name": page, "filingCount": listed}]}})
+    assert "2023-04-14" in sec.days()
+    assert sec.read(LIST) == sec.answers[LIST]
 
-    client = _client(tmp_path, handler)
-    client.get_submissions_payload("0000320193")
-    cached = tmp_path / "submissions" / page
-    yesterday = (datetime.now(UTC) - timedelta(days=1)).timestamp()
 
-    cached.write_text(json.dumps({"accessionNumber": ["b", "a"]}))
-    os.utime(cached, (yesterday, yesterday))
-    client.get_submissions_page(page)
-    assert page not in fetched  # an old copy with the right number of filings is kept
+def test_a_list_and_pages_that_agree_cost_no_request(tmp_path: Path) -> None:
+    sec = SecPages(tmp_path, {})
+    sec.save(LIST, listing(table("2023-06-01"), (1, 2, "2023-05-10")), minutes_ago=MONTH)
+    sec.save(PAGE_1, table("2023-05-10", "2023-04-14"), minutes_ago=60)
 
-    cached.write_text(json.dumps({"accessionNumber": ["a"]}))
-    os.utime(cached, (yesterday, yesterday))
-    assert client.get_submissions_page(page)["accessionNumber"] == ["b", "a"]
-    assert fetched.count(page) == 1
+    assert sec.days() == ["2023-06-01", "2023-05-10", "2023-04-14"]
+    assert sec.asked == []
 
-    listed = 3  # the SEC's count can be wrong: the page just downloaded is not fetched at every call
-    later = (datetime.now(UTC) - timedelta(hours=1)).timestamp()
-    (tmp_path / "submissions" / "CIK0000320193.json").write_text(json.dumps({"filings": {"files": [{"name": page, "filingCount": listed}]}}))
-    os.utime(tmp_path / "submissions" / "CIK0000320193.json", (later, later))
-    client.get_submissions_page(page)
-    assert fetched.count(page) == 1
+
+def test_a_page_older_than_its_list_is_fetched_again_once(tmp_path: Path) -> None:
+    """The SEC moved 2023-05-10 from the recent list to the page: it is on neither saved file."""
+    sec = SecPages(tmp_path, {LIST: listing(table("2023-06-01"), (1, 2, "2023-05-10")), PAGE_1: table("2023-05-10", "2023-04-14")})
+    sec.save(LIST, sec.answers[LIST], minutes_ago=60)
+    sec.save(PAGE_1, sec.answers[PAGE_1], minutes_ago=MONTH)
+    sec.days()
+    assert sec.asked == []  # an old copy with the right number of filings is kept
+
+    sec.save(PAGE_1, table("2023-04-14"), minutes_ago=MONTH)
+    assert "2023-05-10" in sec.days()
+    assert sec.asked.count(PAGE_1) == 1
+
+    sec.days()
+    assert sec.asked.count(PAGE_1) == 1
+
+
+def test_a_wrong_count_of_the_sec_costs_one_refresh(tmp_path: Path) -> None:
+    sec = SecPages(tmp_path, {LIST: listing(table("2023-06-01"), (1, 3, "2023-05-10")), PAGE_1: table("2023-05-10", "2023-04-14")})
+    sec.save(LIST, sec.answers[LIST], minutes_ago=120)
+    sec.save(PAGE_1, sec.answers[PAGE_1], minutes_ago=60)
+
+    for _ in range(2):
+        assert sec.days()[-2:] == ["2023-05-10", "2023-04-14"]
+        assert sec.asked == [LIST, PAGE_1]
+
+
+@pytest.mark.parametrize("failing", [LIST, PAGE_2])
+def test_a_refresh_that_fails_halfway_keeps_the_saved_files(tmp_path: Path, caplog: pytest.LogCaptureFixture, failing: str) -> None:
+    sec = moved(tmp_path)
+    sec.answers[failing] = 503
+    before = {path.name: (path.read_bytes(), path.stat().st_mtime) for path in sec.saved.iterdir()}
+
+    with caplog.at_level(logging.WARNING):
+        days = sec.days("2023-03-01")  # both pages
+
+    assert sec.asked[-1] == failing
+    assert {path.name: (path.read_bytes(), path.stat().st_mtime) for path in sec.saved.iterdir()} == before
+    assert days == ["2023-06-01", "2023-05-20", "2023-06-01", "2023-05-20", "2023-05-10", "2023-04-14", "2023-04-01"]
+    assert len([record for record in caplog.records if CIK in record.getMessage()]) == 1
+
+
+def test_a_page_the_new_list_adds_is_refreshed_too(tmp_path: Path) -> None:
+    sec = moved(tmp_path)
+    sec.save(PAGE_2, table("2023-04-01"), minutes_ago=2 * MONTH)
+
+    assert "2023-04-14" in sec.days()
+    assert sec.asked == [LIST, PAGE_1, LIST, PAGE_1, PAGE_2]
+
+
+def test_older_pages_are_read_only_when_asked_for(tmp_path: Path) -> None:
+    sec = SecPages(tmp_path, {})
+    recent = listing(table("2023-06-01"), (1, 2, "2023-05-10"))
+
+    assert next(submission_pages(sec.client, CIK, recent, date(2023, 4, 10))) == recent
+    assert sec.asked == []
+
+
+@pytest.mark.parametrize(("count", "page"), [(None, table("2023-05-10")), (2, {"filingDate": ["2023-05-10"]})])
+def test_a_page_without_a_count_is_read_as_it_is(tmp_path: Path, count: int | None, page: dict[str, list[str]]) -> None:
+    sec = SecPages(tmp_path, {})
+    sec.save(LIST, listing(table("2023-06-01"), (1, count, "2023-05-10")), minutes_ago=MONTH)
+    sec.save(PAGE_1, page, minutes_ago=60)
+
+    assert sec.days() == ["2023-06-01", "2023-05-10"]
+    assert sec.asked == []
+
+
+def test_read_filings_gives_each_filing_once_after_a_refresh(tmp_path: Path) -> None:
+    rows = [row["accession_number"] for row in read_filings(moved(tmp_path).client, CIK, as_of=datetime(2023, 6, 5, tzinfo=UTC), since=date(2023, 4, 10))]
+
+    assert rows == ["2023-06-01", "2023-05-20", "2023-05-10", "2023-04-14", "2023-04-01"]
+
+
+def test_read_earnings_events_finds_the_moved_release(tmp_path: Path) -> None:
+    events = read_earnings_events(moved(tmp_path).client, "AAPL", CIK, as_of=datetime(2023, 4, 14, 13, tzinfo=UTC), since=date(2023, 4, 10))
+
+    assert "2023-04-14" in [event.accession_number for event in events]
 
 
 def test_get_submissions_page_hits_the_older_page_url_and_is_cached(tmp_path: Path) -> None:

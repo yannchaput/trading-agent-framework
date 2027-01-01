@@ -16,9 +16,8 @@ import sys
 import threading
 import time
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, date, datetime
-from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +36,7 @@ SEC_COMPANY_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SEC_FILERS_URL = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/{year}q{quarter}.zip"
 SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/{day:%Y}/QTR{quarter}/form.{day:%Y%m%d}.idx"
 REQUEST_TIMEOUT_SECONDS = 30.0
+SAVED_TOGETHER_SECONDS = 60.0  # `refresh_submissions` writes its files one right after the other
 LARGE_FILE_TIMEOUT_SECONDS = 120.0  # a filers zip is about 110 MB, a complete submission about 8 MB
 
 _SAFE_CHARS = re.compile(r"[^A-Za-z0-9_.=-]+")
@@ -283,25 +283,34 @@ class SecEdgarClient:
         return self.get_json(_submissions_url(cik), ("submissions", f"CIK{cik}.json"), as_of=as_of, max_age_days=max_age_days, fresh_only=fresh_only)
 
     def get_submissions_page(self, name: str) -> dict[str, Any]:
-        """An older submissions page (`filings.files[].name`), cached until the SEC adds filings to it.
+        """The saved copy of an older submissions page (`filings.files[].name`); read it through `submission_pages`, which sees an old copy."""
+        return self.get_json(f"{SEC_DATA_BASE_URL}/submissions/{name}", ("submissions", name))
 
-        The SEC moves filings from the recent list to the older pages as new ones come in. Without the new copy, those
-        filings are on neither.
-        """
-        url, cache_key = f"{SEC_DATA_BASE_URL}/submissions/{name}", ("submissions", name)
-        if self._page_has_changed(name):
-            return self.get_json(url, cache_key, as_of=datetime.now(UTC), max_age_days=0)  # fetched again, whatever its age
-        return self.get_json(url, cache_key)
-
-    def _page_has_changed(self, name: str) -> bool:
-        """Whether the company's recent list, downloaded after the cached page, gives the page another number of filings."""
-        page_path = self._cache_path("submissions", name)
-        list_path = self._cache_path("submissions", f"{name.split('-')[0]}.json")
-        if not page_path.exists() or not list_path.exists() or page_path.stat().st_mtime >= list_path.stat().st_mtime:
+    def saved_together(self, cik: str, page_name: str) -> bool:
+        """Whether a company's recent list and this older page were saved at the same time, so that they describe the same state."""
+        paths = self._cache_path("submissions", f"CIK{cik}.json"), self._cache_path("submissions", page_name)
+        if not all(path.exists() for path in paths):
             return False
-        page, listed = self._read_cached_json(page_path) or {}, self._read_cached_json(list_path) or {}
-        counts = {entry["name"]: entry.get("filingCount") for entry in listed.get("filings", {}).get("files", [])}
-        return counts.get(name) not in (None, len(page.get("accessionNumber", [])))
+        first, second = (path.stat().st_mtime for path in paths)
+        return abs(first - second) < SAVED_TOGETHER_SECONDS
+
+    def refresh_submissions(self, cik: str, page_names: Sequence[str]) -> dict[str, Any] | None:
+        """Download a company's recent list and these older pages again, and save them together.
+
+        Returns:
+            The new list, or None when a download failed: the saved files are then left as they were, with a warning.
+        """
+        list_name = f"CIK{cik}.json"
+        try:
+            payloads = {name: self.fetch_json(f"{SEC_DATA_BASE_URL}/submissions/{name}") for name in (list_name, *page_names)}
+        except FundamentalsError as exc:
+            logger.log_warning(f"the SEC filings of CIK {cik} could not be refreshed, some can be missing from the saved copies: {exc}")
+            return None
+        for name, payload in payloads.items():
+            path = self._cache_path("submissions", name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        return payloads[list_name]
 
     def fetch_submissions_payload(self, cik: str) -> dict[str, Any]:
         """Uncached, for a caller that needs one field of it."""
@@ -313,6 +322,34 @@ class SecEdgarClient:
         return self.get_text(url, ("filings", cik, accession_number, primary_document))
 
 
+def submission_pages(client: SecEdgarClient, cik: str, recent: dict[str, Any], since: date) -> Iterator[dict[str, Any]]:
+    """A company's recent list, then its older pages back to `since`, each read only when the caller asks for it.
+
+    New filings push older ones to the next page, while the list and the pages are saved at different times: a filing can
+    then be on neither, or on a page after the last one the list gives. A page that does not hold the number of filings
+    its list gives shows it: both are downloaded again, and the reading starts over.
+
+    Args:
+        client: The SEC client.
+        cik: The company.
+        recent: Its recent list, from `get_submissions_payload`.
+        since: The day the caller needs filings from.
+
+    Yields:
+        `recent`, then each older page, whose table is at the top level. A filing can come twice.
+    """
+    yield recent
+    counts = {entry["name"]: entry.get("filingCount") for entry in recent.get("filings", {}).get("files", []) if "name" in entry}
+    names = sec.older_pages(recent, since)
+    for name in names:
+        page = client.get_submissions_page(name)
+        moved = "accessionNumber" in page and counts[name] not in (None, len(page["accessionNumber"]))
+        if moved and not client.saved_together(cik, name) and (renewed := client.refresh_submissions(cik, names)) is not None:
+            yield from submission_pages(client, cik, renewed, since)
+            return
+        yield page
+
+
 def read_filings(client: SecEdgarClient, cik: str, *, as_of: datetime, since: date, form: str | None = None) -> Iterator[dict[str, Any]]:
     """A company's filings public at `as_of`, newest first (see `sec.parse_filings`), optionally of one `form`.
 
@@ -320,9 +357,9 @@ def read_filings(client: SecEdgarClient, cik: str, *, as_of: datetime, since: da
     are read back to `since`, each only when the caller asks for more rows. A row older than `since` can be returned.
     """
     recent = client.get_submissions_payload(cik, as_of=as_of)
-    older = ({"filings": {"recent": client.get_submissions_page(name)}} for name in sec.older_pages(recent, since))
     seen: set[str] = set()  # a filing can be on two pages
-    for payload in chain([recent], older):
+    for page in submission_pages(client, cik, recent, since):
+        payload = page if "filings" in page else {"filings": {"recent": page}}
         for row in sec.parse_filings(payload, cik=cik, as_of=as_of, form=form, limit=sys.maxsize):
             if row["accession_number"] not in seen:
                 seen.add(row["accession_number"])
@@ -337,8 +374,7 @@ def read_earnings_events(client: SecEdgarClient, symbol: str, cik: str, *, as_of
     of being read from an old copy.
     """
     recent = client.get_submissions_payload(cik, as_of=as_of, max_age_days=0, fresh_only=fresh_only)
-    pages = [client.get_submissions_page(name) for name in sec.older_pages(recent, since)]
-    return sec.earnings_events(symbol, [recent, *pages])
+    return sec.earnings_events(symbol, submission_pages(client, cik, recent, since))
 
 
 def default_client(project_root: Path, *, timeout: float = REQUEST_TIMEOUT_SECONDS) -> SecEdgarClient:
