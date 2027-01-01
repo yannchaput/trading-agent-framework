@@ -17,6 +17,7 @@ from trading_agent_strategies.orb.signals import position_size, select
 
 PARAMS = OrbParameters()
 PORTFOLIO = Decimal("10000")
+_UNREAD = {"volume": 1000.0, "previous_close": 10.0, "fall_before": 0.0}  # figures ORB does not read
 
 
 def _daily(rows: list[tuple[float, float, float]]) -> pd.DataFrame:
@@ -24,7 +25,7 @@ def _daily(rows: list[tuple[float, float, float]]) -> pd.DataFrame:
 
 
 def _long(volume: float = 2.0, atr: float = 2.0) -> Candidate:
-    return Candidate(open=10.0, high=11.5, low=9.8, close=11.0, relative_volume=volume, atr=atr)
+    return Candidate(open=10.0, high=11.5, low=9.8, close=11.0, relative_volume=volume, atr=atr, **_UNREAD)
 
 
 def test_atr_of_equal_ranges_needs_period_plus_one_bars() -> None:
@@ -59,7 +60,7 @@ def test_position_size(entry: str, distance: str, expected: str) -> None:
 
 
 def test_long_enters_at_the_high_and_short_at_the_low() -> None:
-    short = Candidate(open=11.0, high=11.2, low=9.5, close=10.0, relative_volume=1.5, atr=2.0)
+    short = Candidate(open=11.0, high=11.2, low=9.5, close=10.0, relative_volume=1.5, atr=2.0, **_UNREAD)
 
     picks = select({"UP": _long(), "DOWN": short}, PORTFOLIO, PARAMS)
 
@@ -70,7 +71,7 @@ def test_long_enters_at_the_high_and_short_at_the_low() -> None:
 
 
 def test_prices_are_rounded_to_the_cent_and_the_stop_is_measured_from_the_rounded_entry() -> None:
-    candidate = Candidate(open=10.0, high=11.504, low=9.8, close=11.0, relative_volume=2.0, atr=1.26)
+    candidate = Candidate(open=10.0, high=11.504, low=9.8, close=11.0, relative_volume=2.0, atr=1.26, **_UNREAD)
 
     pick = select({"UP": candidate}, PORTFOLIO, PARAMS)[0]
 
@@ -97,8 +98,8 @@ def test_the_highest_relative_volumes_are_kept_ties_by_symbol() -> None:
 @pytest.mark.parametrize(
     "unusable",
     [
-        Candidate(open=10.0, high=11.0, low=9.0, close=10.0, relative_volume=99.0, atr=2.0),  # no direction
-        Candidate(open=499.0, high=500.0, low=498.0, close=499.5, relative_volume=99.0, atr=2.0),  # size 0
+        Candidate(open=10.0, high=11.0, low=9.0, close=10.0, relative_volume=99.0, atr=2.0, **_UNREAD),  # no direction
+        Candidate(open=499.0, high=500.0, low=498.0, close=499.5, relative_volume=99.0, atr=2.0, **_UNREAD),  # size 0
     ],
 )
 def test_an_unusable_candidate_takes_a_place_that_nobody_else_gets(unusable: Candidate) -> None:
@@ -109,7 +110,7 @@ def test_an_unusable_candidate_takes_a_place_that_nobody_else_gets(unusable: Can
     assert symbols == [f"S{i:02d}" for i in range(19)]
 
 
-@pytest.mark.parametrize("base", [_long(), Candidate(open=11.0, high=11.2, low=9.5, close=10.0, relative_volume=2.0, atr=2.0)], ids=["long", "short"])
+@pytest.mark.parametrize("base", [_long(), Candidate(open=11.0, high=11.2, low=9.5, close=10.0, relative_volume=2.0, atr=2.0, **_UNREAD)], ids=["long", "short"])
 @pytest.mark.parametrize("field", ["open", "high", "low", "close", "relative_volume", "atr"])
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0.0, -1.0])
 def test_bad_data_gives_no_pick(base: Candidate, field: str, bad: float) -> None:

@@ -30,7 +30,11 @@ _COUNT_COLUMNS = ("volume", "trade_count")
 
 @dataclass(frozen=True, slots=True)
 class Candidate:
-    """What the selection reads about one stock: today's opening bar, its relative volume and its ATR in dollars."""
+    """What the selection reads about one stock: today's opening bar, its relative volume, its ATR in dollars and yesterday.
+
+    `volume` is the opening bar's. `previous_close` is yesterday's close as traded, in today's shares. `fall_before` is
+    yesterday's low against the close before it (adjusted bars), 0.0 when unknown.
+    """
 
     open: float
     high: float
@@ -38,6 +42,9 @@ class Candidate:
     close: float
     relative_volume: float
     atr: float
+    volume: float
+    previous_close: float
+    fall_before: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,13 +182,19 @@ def _candidate(first: Mapping[str, float], daily: pd.DataFrame, volumes: Mapping
     atr = wilder_atr(cast(pd.DataFrame, daily[["high", "low", "close"]]).mul(dollars, axis=0), params.atr_period)
     if atr is None:
         return None
-    return Candidate(first["open"], first["high"], first["low"], first["close"], volume, atr)
+    previous_close = float(daily["traded_close"].iloc[-1] / split)
+    fall = float((daily["low"] / daily["close"].shift()).iloc[-1]) - 1
+    return Candidate(first["open"], first["high"], first["low"], first["close"], volume, atr, first["volume"], previous_close, fall if isfinite(fall) else 0.0)
 
 
 def is_sound(candidate: Candidate) -> bool:
-    """Whether every figure is finite and every price above 0; anything else is bad data."""
+    """Whether every figure is finite and every price above 0; anything else is bad data.
+
+    `previous_close` is left to the strategy that reads it: ORB trades a stock whatever it is.
+    """
     prices = (candidate.open, candidate.high, candidate.low, candidate.close)
-    return all(isfinite(value) for value in (*prices, candidate.relative_volume, candidate.atr)) and min(prices) > 0
+    figures = (candidate.relative_volume, candidate.atr, candidate.volume, candidate.fall_before)
+    return all(isfinite(value) for value in (*prices, *figures)) and min(prices) > 0
 
 
 def cents(price: Decimal) -> Decimal:

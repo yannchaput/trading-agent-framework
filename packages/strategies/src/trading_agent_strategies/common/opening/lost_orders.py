@@ -89,8 +89,9 @@ class UnansweredOrders:
 
         Those it still ignores 20 seconds after they were sent are forgotten, a market or limit entry after 10
         minutes. During these 20 seconds a stop blocks its stock: it may have filled unseen, and another order would
-        reverse the position. A close does not, as the session is ending: it can show after another was sent. A broker that judges its lost orders itself (Tastytrade) counts them as open until
-        then: they are kept, and block their stock, as long as it does.
+        reverse the position. A close does not, as the session is ending: it can show after another was sent. A broker that
+        judges its lost orders itself (Tastytrade) counts them as open until then: they are kept, and block their stock, as long
+        as it does.
 
         Raises:
             BrokerError: The broker could not answer; it is not asked again in this pass.
