@@ -50,11 +50,13 @@ NOT part of the automated test suite. Run it by hand during US market hours, not
     uv run python scripts/tests/smoke_alpaca_short.py
 
 Same env/.env.alpaca.integration-tests as smoke_alpaca_orders.py; refuses a live account. The paper account needs at
-least $2,000 and nothing on F (no position, no order). The script switches short selling on, shorts 10 shares of F,
+least $2,000 and nothing on F (no position, no order). The script switches short selling on. It first sends a short sale
+of 10 F by limit 20% above the price, which cannot fill: this proves that Alpaca accepts such an order (`earnings_open`
+sends one just above the bid), shows it as working with its limit price, and cancels it. Then it shorts 10 shares of F,
 protects them with a stop, then cancels the stop and covers at once. It does the same with a long. At the end it cleans
 up F and switches short selling off again, so do not run it on an account where `orb` is running.
 
-It answers three questions, each with PASS, FAIL or NOT SEEN:
+Besides that first PASS or FAIL, it answers three questions, each with PASS, FAIL or NOT SEEN:
 
   1. Does Alpaca refuse to cover the short while the stop is still being cancelled?
   2. Does Alpaca refuse to sell the long while the stop is still being cancelled?
@@ -64,7 +66,7 @@ If Alpaca accepts the close in 1 or 2, the stop and the close can both fill and 
 
 Exit codes:
 
-  - 0: the three answers are PASS.
+  - 0: every answer is PASS.
   - 3: at least one is NOT SEEN and none failed. The cancel ended too early, or no order filled in several parts. Run it
     again, a few times if needed. `run_smoke_tests.sh` counts it as a failure.
   - 1: an answer is FAIL, the cleanup failed, or the script could not run (market closed, F already held...).
@@ -89,7 +91,9 @@ share back. Then it does the same with a share it buys. Each answer is PASS, FAI
 
   1. Is a closing order rejected when there is no position? Nothing is placed for this one. Without a clear yes the
      script stops here.
-  2. Is a short sale stop far below the price accepted, and can it be cancelled?
+  2. Is a short sale stop far below the price accepted, and can it be cancelled? The same for a short sale by limit 20%
+     above the price, as `earnings_open` sends just above the bid: it must show as working with its limit price, and
+     leave no position.
   3. Is a second closing order refused while the stop works? Nothing is placed for this one either.
   4. Is the share closed once Tastytrade has confirmed the cancel of the stop?
   5. Does the position show on the right side with 1 share, and does each fill count once?

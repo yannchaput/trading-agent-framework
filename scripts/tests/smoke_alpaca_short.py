@@ -6,12 +6,15 @@ env/.env.alpaca.integration-tests:
 
     uv run python scripts/tests/smoke_alpaca_short.py
 
-It switches shorting on with a margin multiplier of 1, shorts 10 shares of F at
+It switches shorting on with a margin multiplier of 1. First it sends a short sale
+of 10 F by limit 20% above the price, as earnings_open does just above the bid: PASS
+when Alpaca accepts it, shows it as working with its limit price and cancels it,
+without a position. A refusal by Alpaca stops the run. Then it shorts 10 shares of F at
 market, rests a protective buy stop 5% above the fill, cancels it and covers
 without waiting for the end of the cancel, as ORB's exit does. Then the same
 with a long: buy, sell stop 5% below, cancel, sell.
 
-Three answers decide whether ORB may run on paper; each is PASS, FAIL or NOT SEEN:
+Three more answers decide whether ORB may run on paper; each is PASS, FAIL or NOT SEEN:
 
 1. and 2. Does Alpaca refuse the cover of the short, and the sale of the long,
    while the stop is still being cancelled? If it accepts one, both orders can
@@ -20,7 +23,9 @@ Three answers decide whether ORB may run on paper; each is PASS, FAIL or NOT SEE
 3. Do the stream's messages give `filled_qty` as the total filled so far? Only
    an order that fills in several parts can tell.
 
-Exit code: 0 when all three are PASS, 3 when one is NOT SEEN and none failed
+earnings_open, too, may run on paper only after an exit code of 0.
+
+Exit code: 0 when all four are PASS, 3 when one is NOT SEEN and none failed
 (run it again), 1 on any failure.
 
 It also prints whether multiplier 1 is enough, how the short position is
@@ -66,6 +71,7 @@ SYMBOL = "F"
 QUANTITY = Decimal(10)
 ATTEMPTS = 3  # closes sent during a cancel, on each side, before the answer is NOT SEEN
 STOP_DISTANCE = Decimal("0.05")  # of the fill price
+LIMIT_ABOVE = Decimal("1.2")  # times the last price: F does not get there in seconds, and Alpaca is not known to refuse a sell limit that far
 LAST_START = timedelta(minutes=10)  # before the close: a run takes a few minutes, and a close sent too late waits for the next open
 NOT_SEEN_EXIT_CODE = 3
 WAIT_TIMEOUT_SECONDS = 30.0
@@ -196,10 +202,10 @@ def _switch_shorting_off(broker: AlpacaBroker) -> bool:
 
 
 def _trade(broker: AlpacaBroker, client: orders.AlpacaTradingClient) -> list[str]:
-    """Check that F is free, then open, protect, cancel and close it, short first, then long.
+    """Check that F is free, rest a short by limit, then open, protect, cancel and close F, short first, then long.
 
     Returns:
-        The answers about the short's cover and the long's sale, and one more FAIL when the cleanup left something on F.
+        The answers about the short entry by limit, the short's cover and the long's sale, and one more FAIL when the cleanup left something on F.
     """
     if _is_held(broker) or _open_orders(broker):
         raise SmokeTestFailure(f"The account already holds or has an order on {SYMBOL}; close it first, this script closes {SYMBOL} when it ends.")
@@ -211,6 +217,7 @@ def _trade(broker: AlpacaBroker, client: orders.AlpacaTradingClient) -> list[str
     clean = False
     try:
         verdicts = [
+            _check_short_by_limit(broker),  # first: it opens no position
             _try_to_see(broker, client, OrderSide.SELL, "the cover of a short sent while its stop is being cancelled is refused"),
             _try_to_see(broker, client, OrderSide.BUY, "the sale of a long sent while its stop is being cancelled is refused"),
         ]
@@ -235,6 +242,22 @@ def _try_to_see(broker: AlpacaBroker, client: orders.AlpacaTradingClient, entry_
         if verdict != "NOT SEEN":
             break
     _print_verdict(what, verdict)
+    return verdict
+
+
+def _check_short_by_limit(broker: AlpacaBroker) -> str:
+    """Rest a short sale by limit far above the price and cancel it; prints and returns the answer."""
+    price = broker.get_last_price(Asset(SYMBOL))
+    if price is None:
+        raise SmokeTestFailure(f"{SYMBOL} has no last price.")
+    limit = (price * LIMIT_ABOVE).quantize(Decimal("0.01"))
+    entry = broker.submit_order(Order(STRATEGY_NAME, Asset(SYMBOL), OrderSide.SELL, order_type=OrderType.LIMIT, quantity=QUANTITY, limit_price=limit, intent=OrderIntent.OPEN))
+    shown = _wait_for_status(broker, entry, "new")
+    print(f"Short sale by limit at {limit} works; Alpaca shows the limit price {shown.limit_price}.")
+    broker.cancel_order(entry)
+    _wait_for_status(broker, entry, "canceled")
+    verdict = "PASS" if shown.limit_price == limit and not _is_held(broker) else "FAIL"
+    _print_verdict("a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position", verdict)
     return verdict
 
 

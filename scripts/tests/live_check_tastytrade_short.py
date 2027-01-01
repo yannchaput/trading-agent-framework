@@ -5,13 +5,14 @@ Run it by hand, during market hours, while ORB is stopped:
 
     uv run python scripts/tests/live_check_tastytrade_short.py
 
-ORB must not run live on Tastytrade before it has exited with 0. It reads env/.env.orb.live and sends every order through
+Neither ORB nor earnings_open may run live on Tastytrade before it has exited with 0. It reads env/.env.orb.live and sends every order through
 `TastytradeBroker`, as ORB does. Its name must never start with `smoke_`: `run_smoke_tests.sh` runs all of those.
 
 It sends nothing before you type `yes`. It then checks, each with PASS, FAIL, NOT SEEN or LATE:
 
 1. A closing order without a position is rejected (dry runs, nothing is placed). If not, it stops here.
-2. A short sale stop far below the price is accepted, and can be cancelled.
+2. A short sale stop far below the price is accepted, and can be cancelled. So is a short sale by limit 20% above the
+   price, as earnings_open sends just above the bid: it shows as working with its limit price, and leaves no position.
 3. It shorts one share at market and sends a buy stop 5% above at once. While that stop works, is a second closing order
    refused (dry run)?
 4. The stop is cancelled, Tastytrade confirms it, the share is bought back and the account is flat.
@@ -60,6 +61,7 @@ from trading_agent_framework.utils.errors import BrokerError, ConfigurationError
 ENV_FILE = Path(__file__).resolve().parents[2] / "env" / ".env.orb.live"
 F = Asset("F")
 STOP_DISTANCE = Decimal("0.05")  # of the fill price
+LIMIT_ABOVE = Decimal("1.2")  # times the last price: F does not get there in seconds, and Tastytrade is not known to refuse a sell limit that far
 LAST_START = timedelta(minutes=10)  # before the close: a close sent too late waits for the next open
 WAIT_SECONDS = 30.0
 POLL_SECONDS = 0.25
@@ -150,9 +152,10 @@ def _position(broker: TastytradeBroker) -> Position | None:
     return next((position for position in broker.pull_positions() if position.asset == F), None)
 
 
-def _order(broker: TastytradeBroker, side: OrderSide, intent: OrderIntent, stop_price: Decimal | None = None) -> Order:
-    """One share of F: at market, or a stop."""
-    return Order(broker.strategy_name, F, side, OrderType.MARKET if stop_price is None else OrderType.STOP, quantity=Decimal(1), stop_price=stop_price, intent=intent)
+def _order(broker: TastytradeBroker, side: OrderSide, intent: OrderIntent, stop_price: Decimal | None = None, limit_price: Decimal | None = None) -> Order:
+    """One share of F: at market, a stop, or a limit."""
+    order_type = OrderType.STOP if stop_price is not None else OrderType.LIMIT if limit_price is not None else OrderType.MARKET
+    return Order(broker.strategy_name, F, side, order_type, quantity=Decimal(1), stop_price=stop_price, limit_price=limit_price, intent=intent)
 
 
 def _submit(broker: TastytradeBroker, sent: list[Order], order: Order) -> None:
@@ -209,12 +212,28 @@ def _check_resting_entry(broker: TastytradeBroker, sent: list[Order]) -> str:
     return _verdict("a short sale stop far below the price is accepted and can be cancelled", "PASS")
 
 
+def _check_short_by_limit(broker: TastytradeBroker, sent: list[Order]) -> str:
+    """The rest of check 2: rest a short sale by limit far above the price, and cancel it."""
+    price = broker.get_last_price(F)
+    if price is None:
+        raise LiveCheckFailure("F has no last price.")
+    entry = _order(broker, OrderSide.SELL, OrderIntent.OPEN, limit_price=(price * LIMIT_ABOVE).quantize(Decimal("0.01")))
+    _submit(broker, sent, entry)
+    _wait_for_status(broker, entry, "Live")
+    shown = broker.pull_order(entry.identifier)
+    limit = None if shown is None else shown.limit_price
+    print(f"  short sale by limit at {entry.limit_price} works; Tastytrade shows the limit price {limit}")
+    _cancel(broker, entry)
+    right = limit == entry.limit_price and _position(broker) is None
+    return _verdict("a short sale by limit far above the price is accepted, shows with its limit price and is cancelled without a position", "PASS" if right else "FAIL")
+
+
 def _cancel(broker: TastytradeBroker, order: Order) -> None:
     """Cancel `order` and wait until the exchange has confirmed it."""
     started = time.monotonic()
     broker.cancel_order(order)
     _wait_for_status(broker, order, "Cancelled")
-    print(f"  cancel of the stop confirmed after {time.monotonic() - started:.1f} s")
+    print(f"  cancel of the {order.order_type} order confirmed after {time.monotonic() - started:.1f} s")
 
 
 def _check_round_trip(broker: TastytradeBroker, sent: list[Order], side: OrderSide) -> list[str]:
@@ -448,6 +467,7 @@ def _trade(broker: TastytradeBroker) -> list[str]:
     sent: list[Order] = []  # every order of this run
     try:
         verdicts.append(_check_resting_entry(broker, sent))
+        verdicts.append(_check_short_by_limit(broker, sent))  # before any position exists
         verdicts += _check_round_trip(broker, sent, OrderSide.SELL)
         verdicts += _check_round_trip(broker, sent, OrderSide.BUY)
     except TradingFrameworkError as exc:

@@ -211,7 +211,7 @@ class TastytradeVenue(FakeTastytradeSession):
         elif held * (1 if action.startswith("Buy") else -1) < 0:
             self.reversed.append(f"{action} {symbol} against {held}")
         number = 1001 + len(self.orders)
-        extra = {key: body[key] for key in ("order-type", "stop-trigger") if key in body}
+        extra = {key: body[key] for key in ("order-type", "stop-trigger", "price", "price-effect") if key in body}
         order = make_tt_order(order_id=number, status=ARRIVING, action=action, symbol=symbol, quantity=leg["quantity"], external=body["external-identifier"], **extra)
         self.orders[number] = order
         self._listed_at[number] = self.clock.now() + timedelta(seconds=self.listing)
