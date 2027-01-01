@@ -124,7 +124,7 @@ does not hold back every entry, the SEC is asked about several stocks at once, w
   0.10% worse than they are. Accepted, as exempting limits would change other strategies' backtests.
 - **Paper needs Alpaca's paid SIP feed to say anything about returns.** On the free IEX feed the volumes cover a small part of the market,
   so the picks differ: such a run only tests the orders. The cost rule is off on IEX, with a warning: it needs the real dollar volume and would
-  refuse nearly every stock.
+  refuse nearly every stock. **Live refuses IEX**: it does not start, or, with trades of an earlier run still open, only closes them.
 - **Before paper**, `smoke_alpaca_short.py` must exit with 0; before Tastytrade live, `live_check_tastytrade_short.py` too. Both gain a check
   of a short entry by limit. The user runs them.
 

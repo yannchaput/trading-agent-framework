@@ -15,9 +15,9 @@ from typing import TYPE_CHECKING, Any
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import TradingMode
 from trading_agent_framework.fundamentals.edgar_client import default_client
-from trading_agent_framework.utils.errors import BrokerError, FundamentalsError, FundamentalsNotFoundError
+from trading_agent_framework.utils.errors import BrokerError, ConfigurationError, FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.common.opening.bars import Candidate, Pick
-from trading_agent_strategies.common.opening.live_data import Morning
+from trading_agent_strategies.common.opening.live_data import Morning, alpaca_data_feed
 from trading_agent_strategies.common.opening.strategy import OpeningStrategy
 from trading_agent_strategies.common.universe_history import market_day
 from trading_agent_strategies.earnings_open.earnings import reported
@@ -26,6 +26,8 @@ from trading_agent_strategies.earnings_open.signals import cent_above, is_blocke
 
 if TYPE_CHECKING:
     from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
+
+NEEDS_SIP = "with real money earnings_open needs ALPACA_DATA_FEED=sip: on iex it cannot check the spread"
 
 
 class EarningsOpenStrategy(OpeningStrategy):
@@ -55,7 +57,13 @@ class EarningsOpenStrategy(OpeningStrategy):
         super().initialize()
 
     def _start_paper_or_live(self) -> None:
-        """Create the SEC client, then start; here, so that a failure names the trades still open."""
+        """Create the SEC client, then start; here, so that a failure names the trades still open.
+
+        Raises:
+            ConfigurationError: Real money on the IEX feed, and no trade or order of an earlier process to close.
+        """
+        if self._real_money_on_iex() and not (self._state.trades or self._state.sent):
+            raise ConfigurationError(NEEDS_SIP)
         self._sec = default_client(self.project_root, timeout=self._params.sec_timeout_seconds)
         super()._start_paper_or_live()
 
@@ -77,11 +85,14 @@ class EarningsOpenStrategy(OpeningStrategy):
             self.log_error(f"the SEC's list of tickers could not be read, and there is no old copy; to be asked for again when stocks are chosen: {exc}")
 
     def choose(self, candidates: Mapping[str, Candidate], previous_day: date) -> list[Pick]:
-        """The trades of these candidates, highest relative volume first, each logged.
+        """The trades of these candidates, highest relative volume first, each logged; none with real money on the IEX feed.
 
         Raises:
             FundamentalsError: The SEC answered for no stock; in a backtest, it did not answer for one of them.
         """
+        if self._real_money_on_iex():  # started only to close the trades of an earlier process
+            self.log_error(f"no entry today: {NEEDS_SIP}")
+            return []
         on_iex = self._on_iex()
         if on_iex:
             self._warn_about_iex()
@@ -175,6 +186,10 @@ class EarningsOpenStrategy(OpeningStrategy):
     def _on_iex(self) -> bool:
         """Whether the opening bars and bids come from IEX, one small exchange."""
         return self._live is not None and self._live.feed == "iex"
+
+    def _real_money_on_iex(self) -> bool:
+        """Whether this run must not enter anything."""
+        return self.trading_mode is TradingMode.LIVE and alpaca_data_feed() == "iex"
 
     def _warn_about_iex(self) -> None:
         """Say once a day what the IEX feed changes."""

@@ -22,6 +22,7 @@ Design: `docs/superpowers/specs/2027-01-01-earnings-open-design.md`. Orders, dat
 - **The strategy judges by itself which shorts may not be sold at the bid**, and sends those one cent above it: the backtest broker does not know the rule.
 - **The bid must be the national one**, read on the strategy's own feed: `Strategy.get_quote` always reads IEX, a single exchange whose bid can be lower: the order could then be at the national bid, which the rule forbids.
 - **On the IEX feed these shorts and the cost rule are skipped**: there is no national bid, and the cost needs the dollar volume of the whole market; with IEX's it would refuse nearly every stock.
+- **With real money the IEX feed is refused**, as nothing there stops a trade that costs more than it earns. When trades are open the strategy still starts, but only closes them: positions nobody watches are worse.
 - **A bid that cannot be read costs the blocked shorts only**, never the other trades of the day.
 
 ## SEC

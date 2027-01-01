@@ -277,6 +277,7 @@ class PaperDay(LiveDay):
         super().__init__(folder, monkeypatch)
         self.market = QuotedMarket()
         self.sec = sec
+        self.mode = TradingMode.PAPER
         monkeypatch.setenv("ALPACA_DATA_FEED", "sip")
 
     def trade(self, bars: Mapping[str, Bar]) -> None:
@@ -290,7 +291,7 @@ class PaperDay(LiveDay):
         self.sec.answers |= {f"CIK{number:010d}.json": answer for number, answer in enumerate(answers, start=1)}
 
     def launch(self, broker: Broker) -> EarningsOpenStrategy:
-        strategy = EarningsOpenStrategy(broker, mode=TradingMode.PAPER, project_root=self.folder)
+        strategy = EarningsOpenStrategy(broker, mode=self.mode, project_root=self.folder)
         strategy.run_id = "run"
         self.strategy = strategy
         _processes.append(strategy)
@@ -425,6 +426,36 @@ def test_iex_warns_once_a_day_although_the_choice_is_tried_again(day: PaperDay, 
 
     warnings = [record for record in caplog.records if "spread" in record.getMessage() and "blocked" in record.getMessage()]
     assert len(warnings) == 2
+
+
+def test_real_money_does_not_start_on_iex(day: PaperDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ALPACA_DATA_FEED", "iex")
+    day.mode = TradingMode.LIVE
+    day.trade({"AAA": _long(6)})
+    day.answer(RELEASE)
+
+    with pytest.raises(ConfigurationError, match="ALPACA_DATA_FEED=sip"):
+        day.run(MORNING)
+
+    assert day.sent == []
+
+
+@pytest.mark.parametrize(("feed", "entries"), [("iex", 1), ("sip", 2)])
+def test_real_money_on_iex_only_closes_what_is_open(day: PaperDay, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, feed: str, entries: int) -> None:
+    """A trade entered on SIP, a restart at noon on this feed, then a second day with a good opening."""
+    tomorrow = DAY + timedelta(days=1)
+    day.mode, day.last_day = TradingMode.LIVE, tomorrow
+    day.trade({"AAA": _long(6)})
+    day.market.opening["AAA", tomorrow] = _long(12)
+    day.answer(_recent(_at(DAY, "08:00"), _at(tomorrow, "08:00")))
+    day.run_until_killed(MORNING, _at(DAY, "12:00"))
+    monkeypatch.setenv("ALPACA_DATA_FEED", feed)
+
+    day.run(_at(DAY, "12:05"))
+
+    assert len(day.opened()) == entries
+    assert day.broker.positions == []
+    assert len([message for message in _logged(caplog) if "ALPACA_DATA_FEED=sip" in message]) == (feed == "iex")
 
 
 def test_a_stock_without_a_company_is_skipped_on_paper(day: PaperDay, sec: _Sec, caplog: pytest.LogCaptureFixture) -> None:
