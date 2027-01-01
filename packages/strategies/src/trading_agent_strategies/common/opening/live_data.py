@@ -1,7 +1,7 @@
 """The data of the opening on paper and live: the month's list, the daily bars and the opening bars, read from Alpaca each morning.
 
 The daily bars are always SIP, as in a backtest: a free account may read them once they are 15 minutes old. The opening
-bars, today's and the past ones they are compared with, come from one feed: `ALPACA_DATA_FEED`.
+bars, today's and the past ones they are compared with, and the bids come from one feed: `ALPACA_DATA_FEED`.
 """
 
 from __future__ import annotations
@@ -12,18 +12,20 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from alpaca.data.enums import DataFeed
 
 from trading_agent_framework.backtesting.data.alpaca import AlpacaBacktestData
 from trading_agent_framework.backtesting.data.day_cache import DayCache
-from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, chunk_assets
+from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataClient, build_latest_quote_request, chunk_assets, parse_quote
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
-from trading_agent_framework.utils.errors import BacktestDataError, ConfigurationError
+from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError
 from trading_agent_strategies.common.all_stocks.bars import download_bars
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
 from trading_agent_strategies.common.opening.bars import enough_bars, split_ratios
@@ -50,7 +52,7 @@ _DATA_FEEDS = ("iex", "sip")
 
 
 def alpaca_data_feed(env: Mapping[str, str] | None = None) -> str:
-    """The feed of the opening bars (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan.
+    """The feed of the opening bars and bids (`ALPACA_DATA_FEED`): `iex` (default) or `sip`, which needs a paid plan.
 
     Nothing else reads it: the other market data requests name their feed themselves.
     """
@@ -82,6 +84,7 @@ class LiveData:
     """Reads what the selection needs. Every method downloads; past opening bars are kept on disk.
 
     Attributes:
+        feed: Feed of the opening bars and bids, `iex` or `sip`.
         max_missing: Share of the list without an opening bar above which the day is not traded, for this feed.
     """
 
@@ -90,12 +93,13 @@ class LiveData:
 
         Args:
             client: Alpaca market-data client.
-            feed: Feed of the opening bars, `iex` or `sip`.
+            feed: Feed of the opening bars and bids, `iex` or `sip`.
             cache_dir: The project's `cache` folder; the opening bars go to `intraday/live/<feed>/` in it.
             list_file: The stocks saved by `uv run batch-universe --all-stocks`.
             params: Strategy values.
         """
         self._client, self._list_file, self._params = client, list_file, params
+        self.feed = feed
         self.max_missing = params.max_missing_iex if feed == "iex" else params.max_missing_sip
         self._today: date | None = None
         self._fetch = intraday_fetch(client, feed=feed, minutes=5, start=OPEN, end=OPENING_END)
@@ -146,6 +150,24 @@ class LiveData:
         each = ", ".join(map(str, changes))
         strategy.log_info(f"opening bars read for {took:.0f} s: {len(opening)} of {listed} stocks, {last} stocks still changed at the last reading; changed at each reading: {each}")
         return opening
+
+    def bids(self, symbols: Sequence[str]) -> dict[str, Decimal]:
+        """The latest bid of each stock on `feed`, by the symbol as given; a stock without a bid is absent.
+
+        On `sip` it is the national best bid, which `Strategy.get_quote` (always IEX) can be below.
+
+        Raises:
+            BrokerError: The request failed. It is not tried again here: the caller decides.
+        """
+        if not symbols:
+            return {}
+        request = build_latest_quote_request([Asset(symbol) for symbol in symbols], DataFeed(self.feed))
+        try:
+            response = self._client.get_stock_latest_quote(request)
+        except Exception as exc:
+            raise BrokerError(f"Failed to fetch the latest bids ({len(symbols)} symbols): {exc}") from exc
+        quotes = {symbol: parse_quote(response, Asset(symbol)) for symbol in symbols}
+        return {symbol: quote.bid for symbol, quote in quotes.items() if quote is not None and quote.bid is not None}
 
     def log_late_changes(self, day: date, used: Mapping[Asset, pd.DataFrame], strategy: Strategy) -> None:
         """After the close, read the picks' opening bars once more and log which ones changed since the entries. It only informs."""

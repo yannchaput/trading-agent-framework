@@ -195,9 +195,9 @@ def build_latest_trade_request(assets: Sequence[Asset]) -> StockLatestTradeReque
     return StockLatestTradeRequest(symbol_or_symbols=_symbols(assets), feed=FEED)
 
 
-def build_latest_quote_request(assets: Sequence[Asset]) -> StockLatestQuoteRequest:
-    """Latest-quote request for the assets on the configured feed."""
-    return StockLatestQuoteRequest(symbol_or_symbols=_symbols(assets), feed=FEED)
+def build_latest_quote_request(assets: Sequence[Asset], feed: DataFeed = FEED) -> StockLatestQuoteRequest:
+    """Latest-quote request for the assets on `feed`."""
+    return StockLatestQuoteRequest(symbol_or_symbols=_symbols(assets), feed=feed)
 
 
 def build_news_request(
