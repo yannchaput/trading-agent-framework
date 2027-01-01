@@ -54,8 +54,6 @@ def reported(client: SecEdgarClient, companies: Mapping[str, str], *, previous_d
 
     found: set[str] = set()
     errors: dict[str, str] = {}
-    if not symbols_by_cik:
-        return found, errors
     with ThreadPoolExecutor(max_workers=THREADS) as pool:
         for symbols, (released, error) in zip(symbols_by_cik.values(), pool.map(read, symbols_by_cik), strict=True):
             if released:

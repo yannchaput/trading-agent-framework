@@ -79,11 +79,24 @@ def test_a_filing_accepted_after_now_is_not_seen(tmp_path: Path) -> None:
     assert reported(sec.client, {"AAPL": AAPL}, previous_day=FRIDAY, now=et(2026, 6, 8, 9, 19, 59)) == (set(), {})
 
 
+def test_a_filing_accepted_exactly_now_counts(tmp_path: Path) -> None:
+    sec = _Sec(tmp_path, {_file(AAPL): _recent(et(2026, 6, 8, 9, 20))})
+
+    assert reported(sec.client, {"AAPL": AAPL}, previous_day=FRIDAY, now=et(2026, 6, 8, 9, 20)) == ({"AAPL"}, {})
+
+
+@pytest.mark.parametrize(("accepted", "expected"), [(et(2026, 12, 31, 15, 59, 59), set()), (et(2026, 12, 31, 16), {"AAPL"})])
+def test_the_window_holds_in_winter_across_the_year_end(tmp_path: Path, accepted: datetime, expected: set[str]) -> None:
+    sec = _Sec(tmp_path, {_file(AAPL): _recent(accepted)})
+
+    assert reported(sec.client, {"AAPL": AAPL}, previous_day=date(2026, 12, 31), now=et(2027, 1, 4, 9, 35)) == (expected, {})
+
+
 def test_today_is_the_new_york_day_of_now(tmp_path: Path) -> None:
-    sec = _Sec(tmp_path, {_file(AAPL): _recent(et(2026, 6, 8, 8))})
+    sec = _Sec(tmp_path, {_file(AAPL): _recent(et(2026, 6, 8, 12))})  # after today's open, before a "9 June" open
     utc_now = et(2026, 6, 8, 21).astimezone(ZoneInfo("UTC"))  # already the 9th in UTC
 
-    assert reported(sec.client, {"AAPL": AAPL}, previous_day=FRIDAY, now=utc_now) == ({"AAPL"}, {})
+    assert reported(sec.client, {"AAPL": AAPL}, previous_day=FRIDAY, now=utc_now) == (set(), {})
 
 
 def test_a_friday_evening_release_counts_on_a_tuesday_after_a_holiday(tmp_path: Path) -> None:
