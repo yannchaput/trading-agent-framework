@@ -44,7 +44,7 @@ def listing(recent: dict[str, list[str]], *pages: tuple[int, int | None, str]) -
 
 
 class SecPages:
-    """The SEC's answers by file name (an int is an HTTP status), the requests it got, and a client with saved files."""
+    """The SEC's answers by file name (an int is an HTTP status, a str a text), the requests it got, and a client with saved files."""
 
     def __init__(self, folder: Path, answers: dict[str, Any]) -> None:
         self.answers = answers
@@ -57,7 +57,9 @@ class SecPages:
         name = request.url.path.rsplit("/", 1)[-1]
         self.asked.append(name)
         answer = self.answers.get(name, 404)
-        return httpx.Response(answer) if isinstance(answer, int) else httpx.Response(200, json=answer)
+        if isinstance(answer, int):
+            return httpx.Response(answer)
+        return httpx.Response(200, text=answer) if isinstance(answer, str) else httpx.Response(200, json=answer)
 
     def save(self, name: str, content: dict[str, Any], *, minutes_ago: float) -> None:
         """A file the client downloaded some time ago."""

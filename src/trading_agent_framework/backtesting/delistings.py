@@ -131,7 +131,7 @@ class EndingLookup:
     def _sec_evidence(self, symbol: str, last_session: date, cik: str | None) -> tuple[list[date], list[date]]:
         """Dates the company reported a bankruptcy, and a buyout, to the SEC; none for a company the SEC does not know."""
         from trading_agent_framework.fundamentals import sec
-        from trading_agent_framework.fundamentals.edgar_client import default_client
+        from trading_agent_framework.fundamentals.edgar_client import default_client, submission_pages
 
         if self._edgar is None:
             self._edgar = default_client(self._project_root)
@@ -141,5 +141,5 @@ class EndingLookup:
             payload = self._edgar.get_submissions_payload(company, as_of=as_of)
         except FundamentalsNotFoundError:
             return [], []
-        pages = [payload, *(self._edgar.get_submissions_page(name) for name in sec.older_pages(payload, last_session - EVIDENCE_BEFORE))]
+        pages = list(submission_pages(self._edgar, company, payload, last_session - EVIDENCE_BEFORE))
         return [day for page in pages for day in sec.bankruptcy_dates(page)], [day for page in pages for day in sec.buyout_dates(page)]
