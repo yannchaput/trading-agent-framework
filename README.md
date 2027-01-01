@@ -872,7 +872,7 @@ uv run agent --start 2017-01-03 --end 2024-08-30 earnings_open backtesting     #
 
 Follow the steps of `orb` [before paper](#before-you-run-it-on-paper), [while it runs](#running-it-on-paper-or-live) and [on Tastytrade](#orb-live-on-tastytrade), with `earnings_open` in the place of `orb` in the commands and the names of the env files and the state file. What is different:
 
-- **The account**: a margin account with at least $2,000 that may sell short, as for `orb`. Do not give both strategies the same account, unless they run under Janus: they pick the same stocks.
+- **The account**: a margin account with at least $2,000 that may sell short, as for `orb`. Do not run both strategies on the same account, under Janus either: they often pick the same stocks. Without Janus their positions mix; with Janus the first one in a stock keeps the other out, and that is normally `orb`.
 - **`SEC_EDGAR_USER_AGENT` is needed in paper and live too.** Without it the strategy does not start.
 - **`ALPACA_DATA_FEED=sip`** (Alpaca's paid plan) is needed **for live**, and for a paper run that says something about returns. The free `iex` sees a small part of the market: the picks differ, the spread is **not checked** and blocked shorts are skipped. The strategy still starts and trades: use `iex` only on paper, to test the orders.
 - **Run `scripts/tests/smoke_alpaca_short.py` before paper**, and `scripts/tests/live_check_tastytrade_short.py` before Tastytrade live (real money; it reads `env/.env.orb.live`, so that file must hold the keys of the account `earnings_open` will use). Each must exit with 0. `orb` may ignore a failure of the short sale by limit, `earnings_open` may not.

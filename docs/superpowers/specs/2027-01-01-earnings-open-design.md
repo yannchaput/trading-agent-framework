@@ -118,7 +118,7 @@ does not hold back every entry, the SEC is asked about several stocks at once, w
 
 - Name `earnings_open`, settings in `env/.env.earnings_open.<mode>`, the same variables as ORB. SEC access (`SEC_EDGAR_USER_AGENT`) is now
   needed in paper and live too. Short selling must be allowed, on a margin account with at least $2,000.
-- Janus: needs `allow_short`, as ORB. ORB and this strategy must not share an account outside Janus: they pick the same stocks.
+- Janus: needs `allow_short`, as ORB. ORB and this strategy must not share an account, under Janus either: they pick the same stocks, and Janus refuses the second one in a stock.
 - **Backtest:** default two years, $10,000, SIP minute bars, the broker's fees, and **10 bps of slippage a side [call]**: 13 measured at the
   entry and 5 at the exit, rounded up. It also applies to the limit entries, which pay no spread in reality: blocked shorts look about
   0.10% worse than they are. Accepted, as exempting limits would change other strategies' backtests.

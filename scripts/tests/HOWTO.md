@@ -54,7 +54,7 @@ least $2,000 and nothing on F (no position, no order). The script switches short
 of 10 F by limit 20% above the price, which cannot fill: this proves that Alpaca accepts such an order (`earnings_open`
 sends one just above the bid), shows it as working with its limit price, and cancels it. Then it shorts 10 shares of F,
 protects them with a stop, then cancels the stop and covers at once. It does the same with a long. At the end it cleans
-up F and switches short selling off again, so do not run it on an account where `orb` is running.
+up F and switches short selling off again, so do not run it on an account where `orb` or `earnings_open` is running.
 
 Besides that first PASS or FAIL, it answers three questions, each with PASS, FAIL or NOT SEEN:
 
@@ -83,7 +83,7 @@ position can show late.
 **This script trades REAL MONEY.** `orb` and `earnings_open` must not run live on Tastytrade before it has exited with 0.
 
 NOT part of the automated test suite, and `run_smoke_tests.sh` never runs it: its name must not start with `smoke_`.
-Run it by hand in a terminal, during US market hours, not in the last 10 minutes of the session, while `orb` is stopped:
+Run it by hand in a terminal, during US market hours, not in the last 10 minutes of the session, while `orb` and `earnings_open` are stopped:
 
     uv run python scripts/tests/live_check_tastytrade_short.py
 

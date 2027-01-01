@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Manual check of short selling on the LIVE Tastytrade account of ORB: REAL MONEY, one share of F at a time.
 
-Run it by hand, during market hours, while ORB is stopped:
+Run it by hand, during market hours, while ORB and earnings_open are stopped:
 
     uv run python scripts/tests/live_check_tastytrade_short.py
 
@@ -570,7 +570,7 @@ def main() -> int:
         with redirect_stdout(terminal), redirect_stderr(terminal):
             print(f"This uses REAL MONEY: the live Tastytrade account ...{number[-4:]}.")
             print("It first rests a short sale stop at half the price and a short sale by limit 20% above it, and cancels both.")
-            print("Then it shorts one share of F and buys it back, then buys one share and sells it. ORB must be stopped.")
+            print("Then it shorts one share of F and buys it back, then buys one share and sells it. ORB and earnings_open must be stopped.")
             print("It takes a few minutes. Ctrl-C once closes everything.")
             print("Type yes to start: ", end="", flush=True)
             if sys.stdin.readline().strip() != "yes":

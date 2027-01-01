@@ -5,6 +5,7 @@ Design: `docs/superpowers/specs/2027-01-01-earnings-open-design.md`. Orders, dat
 ## The rules are frozen
 
 - **A strategy of its own, neither a switch in orb nor a subclass of it**: orb stays true to its article, and a change of its rules must not change this one unseen.
+- **Never on one account with orb, under Janus either**: they pick the same stocks, and where one of two strategies may short, Janus gives a stock to the first one only, normally orb.
 - **No tuning on 2016 to 2026**: these years found the rules or tested them, so a better result on them proves nothing. Only new days can, paper trading first.
 - **The rules must stay those of `scripts/orb/earnings_quality.py`**, the script that tested them. Wanted differences: volumes adjusted for splits, orb's smoothed ATR, and a release of a weekend counts at any hour.
 - **The cost model's coefficients and price bases go together**: they were fitted as a whole, so a new figure in one place makes the estimate wrong, without an error.
