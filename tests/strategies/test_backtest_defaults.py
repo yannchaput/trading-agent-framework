@@ -63,7 +63,7 @@ def _build(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Strate
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
         monkeypatch.setattr("trading_agent_framework.backtesting.data.alpaca.AlpacaBacktestData.sessions", lambda self, start, end: [])
-        monkeypatch.setattr(agent_orb, "orb_stocks", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
+        monkeypatch.setattr(agent_orb, "opening_stocks", lambda start, end: AllStocks(HISTORY, [], tmp_path, {}))
         monkeypatch.setattr(agent_orb, "backtest_lists", lambda *args: {})
     builders: dict[str, Callable[[], Strategy]] = {
         "bill_ackman": lambda: BillAckmanStrategy(_broker(name), mode=mode, universe=["AAA"], project_root=tmp_path, screen=object()),

@@ -11,8 +11,9 @@ import pytest
 
 from trading_agent_framework.entities.enums import PositionSide
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
+from trading_agent_strategies.common.opening.bars import Candidate, Pick, add_flat_bars, relative_volume, wilder_atr
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Candidate, Pick, add_flat_bars, position_size, relative_volume, select, wilder_atr
+from trading_agent_strategies.orb.signals import position_size, select
 
 PARAMS = OrbParameters()
 PORTFOLIO = Decimal("10000")

@@ -36,13 +36,13 @@ from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, BrokerError, ConfigurationError, FatalStrategyError
 from trading_agent_strategies.common.json_state import atomic_write_json
+from trading_agent_strategies.common.opening.bars import Pick
+from trading_agent_strategies.common.opening.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
+from trading_agent_strategies.common.opening.lost_orders import SentOrder
+from trading_agent_strategies.common.opening.state import OpeningState, encode_state, load_state, lock_state
+from trading_agent_strategies.common.opening.trades import OpeningTrade
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.live_data import alpaca_data_feed, daily_frames, live_list, still_changing
-from trading_agent_strategies.orb.lost_orders import SentOrder
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
-from trading_agent_strategies.orb.trades import OrbTrade
 
 NEXT_DAY = date(2016, 3, 16)
 OPEN, CLOSED = OrderIntent.OPEN, OrderIntent.CLOSE
@@ -758,9 +758,9 @@ def test_a_failed_selection_is_tried_again_until_the_deadline(day: LiveDay) -> N
 # --- the state file --------------------------------------------------------------------
 
 
-def _full_state() -> OrbState:
+def _full_state() -> OpeningState:
     now = _at(DAY, "09:35")
-    trade = OrbTrade(
+    trade = OpeningTrade(
         symbol="AAA",
         side=PositionSide.LONG,
         entry_level=D("101"),
@@ -776,11 +776,11 @@ def _full_state() -> OrbState:
         skip_passes=1,
         day=DAY,
     )
-    waiting = OrbTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", day=DAY)
+    waiting = OpeningTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", day=DAY)
     entry = Order("orb", Asset("BBB"), OrderSide.SELL, order_type=OrderType.STOP, quantity=D(24), stop_price=D(49), intent=OPEN, client_order_id="orb:b1", identifier="b1")
     close = Order("orb", Asset("DDD"), OrderSide.SELL, quantity=D(2), intent=CLOSED, client_order_id="orb:d1", identifier="d1")
     pick = Pick("BBB", PositionSide.SHORT, D(49), D("49.80"), D(24), 2.5, 8.0)
-    return OrbState(
+    return OpeningState(
         day=DAY, month="2016-03", month_list=["BBB", "AAA"], trades={"AAA": trade, "CCC": waiting}, sent=[SentOrder(entry, now, pick), SentOrder(close, now, None)], cancelled_at={"s1": now}
     )
 
@@ -789,7 +789,7 @@ def test_the_state_survives_the_file(day: LiveDay) -> None:
     day.start(_at(DAY, "08:00"))
     state = _full_state()
     assert atomic_write_json(day.state, encode_state(state), log=day.strategy._log)
-    loaded = load_state(day.state)
+    loaded = load_state(day.state, "orb")
     assert dataclasses.replace(loaded, sent=[]) == dataclasses.replace(state, sent=[])
     assert [dataclasses.asdict(sent.order) for sent in loaded.sent] == [dataclasses.asdict(sent.order) for sent in state.sent]
     assert [(sent.at, sent.pick) for sent in loaded.sent] == [(sent.at, sent.pick) for sent in state.sent]
@@ -850,7 +850,7 @@ def test_a_start_that_fails_names_the_trades_still_open(day: LiveDay, monkeypatc
         monkeypatch.setattr(day.strategy, "get_positions", _interrupt)
         day.strategy.executor.run()
     assert any("AAA" in message and "12 shares long" in message and "did not start" in message for message in _logged(caplog))
-    lock_state(day.state).close()  # free again
+    lock_state(day.state, "orb").close()  # free again
 
 
 def _cannot_short(day: LiveDay, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
@@ -939,7 +939,7 @@ def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> N
     first = day.start(_at(DAY, "08:00"))
     first.initialize()
     second = OrbStrategy(day.broker, mode=TradingMode.PAPER, project_root=day.folder, settings=day.settings)
-    with pytest.raises(FatalStrategyError, match="another ORB process"):
+    with pytest.raises(FatalStrategyError, match="another orb process"):
         second.initialize()
     end_processes()
     second.initialize()
@@ -949,13 +949,13 @@ def test_a_second_process_is_refused_until_the_first_one_dies(day: LiveDay) -> N
 
 def test_the_lock_goes_with_a_process_that_is_killed(tmp_path: Path) -> None:
     path = tmp_path / "orb_state_paper.json"
-    code = f"from pathlib import Path; from trading_agent_strategies.orb.state import lock_state; lock = lock_state(Path({str(path)!r})); print('locked', flush=True); input()"
+    code = f"from pathlib import Path; from trading_agent_strategies.common.opening.state import lock_state; lock = lock_state(Path({str(path)!r}), 'orb'); print('locked', flush=True); input()"
     with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
         assert other.stdout is not None and other.stdout.readline() == "locked\n"
-        with pytest.raises(FatalStrategyError, match="another ORB process"):
-            lock_state(path)
+        with pytest.raises(FatalStrategyError, match="another orb process"):
+            lock_state(path, "orb")
         other.kill()
-    lock_state(path).close()
+    lock_state(path, "orb").close()
 
 
 def test_a_backtest_beside_a_paper_run_needs_no_lock(day: LiveDay) -> None:

@@ -1,4 +1,4 @@
-"""ORB's data on paper and live: the month's list, the daily bars and the opening bars, read from Alpaca each morning.
+"""The data of the opening on paper and live: the month's list, the daily bars and the opening bars, read from Alpaca each morning.
 
 The daily bars are always SIP, as in a backtest: a free account may read them once they are 15 minutes old. The opening
 bars, today's and the past ones they are compared with, come from one feed: `ALPACA_DATA_FEED`.
@@ -26,11 +26,11 @@ from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_framework.utils.errors import BacktestDataError, ConfigurationError
 from trading_agent_strategies.common.all_stocks.bars import download_bars
 from trading_agent_strategies.common.all_stocks.intraday import intraday_fetch, patiently
+from trading_agent_strategies.common.opening.bars import enough_bars, split_ratios
+from trading_agent_strategies.common.opening.data import ATR_BARS, OPEN, OPENING_END
+from trading_agent_strategies.common.opening.parameters import OpeningParameters
+from trading_agent_strategies.common.opening.universe import rank_months
 from trading_agent_strategies.common.universe_history import market_day
-from trading_agent_strategies.orb.data import ATR_BARS, OPEN, OPENING_END
-from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import enough_bars, split_ratios
-from trading_agent_strategies.orb.universe import rank_months
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy
@@ -85,7 +85,7 @@ class LiveData:
         max_missing: Share of the list without an opening bar above which the day is not traded, for this feed.
     """
 
-    def __init__(self, client: AlpacaStockDataClient, *, feed: str, cache_dir: Path, list_file: Path, params: OrbParameters) -> None:
+    def __init__(self, client: AlpacaStockDataClient, *, feed: str, cache_dir: Path, list_file: Path, params: OpeningParameters) -> None:
         """Create the reader.
 
         Args:
@@ -180,7 +180,7 @@ def still_changing(before: Mapping[Asset, pd.DataFrame], now: Mapping[Asset, pd.
     return sum(asset not in before or asset not in now or not before[asset][_FIGURES].equals(now[asset][_FIGURES]) for asset in before.keys() | now.keys())
 
 
-def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: date, client: AlpacaStockDataClient, params: OrbParameters) -> list[str]:
+def live_list(tickers: Sequence[str], sessions: Sequence[MarketSession], today: date, client: AlpacaStockDataClient, params: OpeningParameters) -> list[str]:
     """The stocks of `today`'s month, by dollar volume of the last session before it, highest first: a backtest's list.
 
     Args:

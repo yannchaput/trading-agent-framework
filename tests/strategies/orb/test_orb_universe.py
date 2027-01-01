@@ -11,9 +11,9 @@ from tests.strategies.common.all_stocks.all_stocks_helpers import daily_bars, st
 from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing
-from trading_agent_strategies.orb import universe
+from trading_agent_strategies.common.opening import universe
+from trading_agent_strategies.common.opening.universe import backtest_lists, opening_stocks
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.universe import backtest_lists, orb_stocks
 
 DAYS = weekdays(date(2016, 1, 4), date(2016, 3, 31))
 EVE = date(2016, 2, 29)  # last session before March
@@ -84,5 +84,5 @@ def test_the_universe_is_never_asked_for_months_it_cannot_build(monkeypatch: pyt
 
     monkeypatch.setattr(universe, "ensure_all_stocks", ensure)
 
-    assert orb_stocks(start, end) is built
+    assert opening_stocks(start, end) is built
     assert calls == [asked]

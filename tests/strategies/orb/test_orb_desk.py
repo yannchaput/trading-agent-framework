@@ -27,10 +27,10 @@ from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MarketClock
 from trading_agent_framework.utils.errors import BacktestError, BrokerError, BrokerRefusedError, JanusRefusedError, OrderValidationError
-from trading_agent_strategies.orb.desk import Desk
+from trading_agent_strategies.common.opening.bars import Pick
+from trading_agent_strategies.common.opening.desk import Desk
+from trading_agent_strategies.common.opening.trades import OpeningTrade
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Pick
-from trading_agent_strategies.orb.trades import OrbTrade
 
 DAY = date(2026, 9, 1)
 CLOSE = et(2026, 9, 1, 16, 0)
@@ -72,7 +72,7 @@ class Rig:
     def rows(self) -> list[dict[str, str]]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def trade(self, symbol: str) -> OrbTrade:
+    def trade(self, symbol: str) -> OpeningTrade:
         return self.desk.trades[symbol]
 
 
@@ -224,7 +224,7 @@ class LiveRig(Rig):
         assert order is not None
         return order
 
-    def open(self, pick: Pick) -> OrbTrade:
+    def open(self, pick: Pick) -> OpeningTrade:
         """Enter one stock, fill it at its level and let the desk protect it."""
         self.desk.enter([pick])
         self.broker.fill(self.order(self.trade(pick.symbol).entry_order_id), pick.entry)
@@ -689,7 +689,7 @@ def _fill_right_after_settle(rig: LiveRig, order: Order, price: D, *, moves_posi
     """The stream thread fills `order` just after `_settle` read it for the first time."""
     settle, done = rig.desk._settle, []
 
-    def settle_then_fill(trade: OrbTrade) -> None:
+    def settle_then_fill(trade: OpeningTrade) -> None:
         settle(trade)
         if not done:
             done.append(True)

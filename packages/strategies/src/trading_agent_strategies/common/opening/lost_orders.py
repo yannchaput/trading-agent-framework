@@ -1,4 +1,4 @@
-"""ORB's orders without an answer: every order is remembered while it is sent, and looked for at the broker when its submit failed."""
+"""The orders without an answer: every order is remembered while it is sent, and looked for at the broker when its submit failed."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from trading_agent_framework.entities.enums import OrderIntent, OrderStatus, OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.utils.errors import BrokerRefusedError, OrderValidationError
-from trading_agent_strategies.orb.signals import Pick
+from trading_agent_strategies.common.opening.bars import Pick
 
 if TYPE_CHECKING:
     from trading_agent_framework.core.strategy import Strategy

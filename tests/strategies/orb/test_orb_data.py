@@ -14,8 +14,8 @@ from tests.strategies.common.all_stocks.all_stocks_helpers import FakeIntradayCl
 
 from trading_agent_framework.entities.asset import Asset
 from trading_agent_strategies.common.all_stocks.listings import Listing
-from trading_agent_strategies.orb.data import OrbData, orb_data, split_today
-from trading_agent_strategies.orb.signals import split_ratios
+from trading_agent_strategies.common.opening.bars import split_ratios
+from trading_agent_strategies.common.opening.data import OpeningData, opening_data, split_today
 
 AAPL = Asset("AAPL")
 DAYS = weekdays(date(2020, 8, 3), date(2020, 9, 4))
@@ -33,7 +33,7 @@ def client() -> FakeIntradayClient:
 
 
 @pytest.fixture
-def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeIntradayClient) -> OrbData:
+def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeIntradayClient) -> OpeningData:
     trading = FakeTradingClient()
     trading.calendar_response = [make_alpaca_calendar(day.isoformat()) for day in DAYS]
     monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: trading)
@@ -41,16 +41,16 @@ def data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: FakeIntradayCl
     monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
     monkeypatch.setenv("ALPACA_DATA_FEED", "iex")  # paper and live only
     stocks = stocks_with_bars(tmp_path / "universe", {LISTING: daily_bars(DAYS, 100.0)})
-    return orb_data(_at(0, 0, DAYS[0]), _at(0, 0, DAYS[-1]), stocks=stocks, client=client, cache_dir=tmp_path / "cache", exit_minutes=5)
+    return opening_data(_at(0, 0, DAYS[0]), _at(0, 0, DAYS[-1]), stocks=stocks, client=client, cache_dir=tmp_path / "cache", exit_minutes=5)
 
 
-def test_the_opening_bar_is_unknown_before_it_closes(data: OrbData) -> None:
+def test_the_opening_bar_is_unknown_before_it_closes(data: OpeningData) -> None:
     assert data.opening.day_bars(SPLIT_DAY, [AAPL], _at(9, 34)) == {}
 
     assert list(data.opening.day_bars(SPLIT_DAY, [AAPL], _at(9, 35))[AAPL].index) == [_at(9, 35)]
 
 
-def test_both_use_sip_and_folders_any_strategy_can_share(data: OrbData, client: FakeIntradayClient, tmp_path: Path) -> None:
+def test_both_use_sip_and_folders_any_strategy_can_share(data: OpeningData, client: FakeIntradayClient, tmp_path: Path) -> None:
     data.opening.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))
     data.prices.day_bars(SPLIT_DAY, [AAPL], _at(16, 0))
 
@@ -59,13 +59,13 @@ def test_both_use_sip_and_folders_any_strategy_can_share(data: OrbData, client: 
     assert files == ["intraday/sip/1min_0930-1600/2020-08-31.parquet", "intraday/sip/5min_0930-0935/2020-08-31.parquet"]
 
 
-def test_prices_hold_the_whole_session_of_one_day(data: OrbData) -> None:
+def test_prices_hold_the_whole_session_of_one_day(data: OpeningData) -> None:
     bars = data.prices.bars(AAPL, _at(10, 0), 1000, "minute")
 
     assert bars is not None and (bars.df.index[0], bars.df.index[-1], len(bars.df)) == (_at(9, 31), _at(10, 0), 30)
 
 
-def test_prices_add_the_flat_bars(data: OrbData, client: FakeIntradayClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_prices_add_the_flat_bars(data: OpeningData, client: FakeIntradayClient, monkeypatch: pytest.MonkeyPatch) -> None:
     whole_day = client.get_stock_bars
 
     def first_two_minutes(request):  # the last trade is at 09:32
@@ -79,7 +79,7 @@ def test_prices_add_the_flat_bars(data: OrbData, client: FakeIntradayClient, mon
     assert list(index) == [_at(9, 31), _at(9, 32), _at(9, 35), *(_at(15, minute) for minute in range(55, 60)), _at(16, 0)]
 
 
-def test_days_kept_in_memory(data: OrbData) -> None:
+def test_days_kept_in_memory(data: OpeningData) -> None:
     for day in DAYS[:16]:
         data.opening.day_bars(day, [AAPL], _at(16, 0, day))
         data.prices.day_bars(day, [AAPL], _at(16, 0, day))
@@ -87,7 +87,7 @@ def test_days_kept_in_memory(data: OrbData) -> None:
     assert (sorted(data.opening._pages), list(data.prices._pages)) == (DAYS[1:16], [DAYS[15]])
 
 
-def test_daily_bars_come_from_the_universe(data: OrbData, client: FakeIntradayClient) -> None:
+def test_daily_bars_come_from_the_universe(data: OpeningData, client: FakeIntradayClient) -> None:
     bars = data.prices.bars(AAPL, _at(16, 0), 1, "day")
 
     assert bars is not None and bars.df["traded_close"].tolist() == [100.0]

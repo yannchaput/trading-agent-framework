@@ -1,4 +1,4 @@
-"""One ORB trade: what the desk knows about a stock, from its entry order to its last closed share."""
+"""One opening trade: what the desk knows about a stock, from its entry order to its last closed share."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from trading_agent_framework.entities.enums import OrderSide, PositionSide
 
 
 @dataclass(kw_only=True)
-class OrbTrade:
+class OpeningTrade:
     """One stock's trade of the day, updated in place.
 
     `entry_price` is set once the entry's fills are booked. `stop_order_id` and `exit_order_id` are the closing order at
@@ -44,12 +44,12 @@ class OrbTrade:
         return self.entered - self.exited
 
 
-def too_many_closed(trade: OrbTrade) -> str:
+def too_many_closed(trade: OpeningTrade, name: str) -> str:
     """What to do about a trade closed twice. Not closed by the desk: at the broker its shares look like anybody's in this account."""
     side = "short" if trade.side is PositionSide.LONG else "long"
-    return f"[orb] {trade.symbol}: {-trade.held} shares too many were closed. The account is now {side} {-trade.held} shares of {trade.symbol} and nothing closes them: close them by hand"
+    return f"[{name}] {trade.symbol}: {-trade.held} shares too many were closed. The account is now {side} {-trade.held} shares of {trade.symbol} and nothing closes them: close them by hand"
 
 
-def closing_side(trade: OrbTrade) -> OrderSide:
+def closing_side(trade: OpeningTrade) -> OrderSide:
     """The side of the orders that close the trade."""
     return OrderSide.SELL if trade.side is PositionSide.LONG else OrderSide.BUY

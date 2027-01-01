@@ -32,15 +32,16 @@ from trading_agent_framework.utils.errors import BrokerError, FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import LIVE_FILE, AllStocks
 from trading_agent_strategies.common.batch_us_stock_universe import default_output_dir
 from trading_agent_strategies.common.json_state import atomic_write_json
+from trading_agent_strategies.common.opening.bars import Candidate, Pick, build_candidates, enough_bars
+from trading_agent_strategies.common.opening.data import ATR_BARS, FEED, OpeningData, opening_data, split_today
+from trading_agent_strategies.common.opening.desk import Desk
+from trading_agent_strategies.common.opening.live_data import LiveData, Morning, alpaca_data_feed, split_this_morning
+from trading_agent_strategies.common.opening.state import OpeningState, encode_state, load_state, lock_state
+from trading_agent_strategies.common.opening.universe import backtest_lists, opening_stocks
 from trading_agent_strategies.common.order_logging import OrderLoggingStrategy
 from trading_agent_strategies.common.universe_history import market_day
-from trading_agent_strategies.orb.data import ATR_BARS, FEED, OrbData, orb_data, split_today
-from trading_agent_strategies.orb.desk import Desk
-from trading_agent_strategies.orb.live_data import LiveData, Morning, alpaca_data_feed, split_this_morning
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Candidate, Pick, build_candidates, enough_bars, select
-from trading_agent_strategies.orb.state import OrbState, encode_state, load_state, lock_state
-from trading_agent_strategies.orb.universe import backtest_lists, orb_stocks
+from trading_agent_strategies.orb.signals import select
 
 PREPARE_AGAIN_AFTER = timedelta(minutes=1)
 PREPARE_TRIES = 5  # before the open; then again at 09:35
@@ -77,7 +78,7 @@ class OrbStrategy(OrderLoggingStrategy):
         self.settings = settings or OrbParameters()
         self.desk = Desk(self, self.settings, lambda: self.run_file("trades.jsonl"), save=self._save_state, market_is_open=self._market_is_open)
         # Set by `initialize` in paper and live.
-        self._state = OrbState()
+        self._state = OpeningState()
         self._lock: IO[str] | None = None  # held until the process dies
         self._live: LiveData | None = None
         self._morning: Morning | None = None
@@ -87,7 +88,7 @@ class OrbStrategy(OrderLoggingStrategy):
         self._no_shorts_on: date | None = None  # the last day shorting was not possible: no entries that day, asked again on the next
         # Set by `run_backtesting`.
         self._stocks: AllStocks | None = None
-        self._data: OrbData | None = None
+        self._data: OpeningData | None = None
         self._lists: dict[str, tuple[str, ...]] = {}
 
     # --- lifecycle -------------------------------------------------------------------
@@ -99,10 +100,10 @@ class OrbStrategy(OrderLoggingStrategy):
             self._refuse_without_shorts()
             self.sleeptime = "1D"
             return
-        self._lock = lock_state(self.state_file())
+        self._lock = lock_state(self.state_file(), self.name)
         try:
             # First, so that whatever stops the start can name the trades still open.
-            self._state = load_state(self.state_file())
+            self._state = load_state(self.state_file(), self.name)
             self.desk.restore(self._state)
             self._start_paper_or_live()
         except BaseException:  # Ctrl-C included: `on_strategy_end` does not run after it
@@ -359,8 +360,8 @@ class OrbStrategy(OrderLoggingStrategy):
         start, end = self.resolved_window(overrides.get("start"), overrides.get("end"))
         first, last = market_day(start), market_day(end)
         client = cast(AlpacaStockDataClient, build_stock_data_client(AlpacaCredentials.for_data()))
-        self._stocks = orb_stocks(first, last)
-        self._data = orb_data(start, end, stocks=self._stocks, client=client, cache_dir=self.project_root / "cache", exit_minutes=self.settings.exit_minutes_before_close)
+        self._stocks = opening_stocks(first, last)
+        self._data = opening_data(start, end, stocks=self._stocks, client=client, cache_dir=self.project_root / "cache", exit_minutes=self.settings.exit_minutes_before_close)
         # From the month before the first, which is ranked on its last session, to the end of the last.
         calendar = self._data.prices.sessions(start - timedelta(days=first.day + 27), end + timedelta(days=31))
         self._lists = backtest_lists(self._stocks, [market_day(session.open) for session in calendar], first, last, self.settings)

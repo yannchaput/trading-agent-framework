@@ -1,6 +1,6 @@
 # orb/ -- opening range breakout, long and short, code only
 
-Source of the rules: [the QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1), followed by the book. `Desk` is the only order code.
+Source of the rules: [the QuantConnect article](https://www.quantconnect.com/research/18444/opening-range-breakout-for-stocks-in-play/p1), followed by the book. `Desk` (`common/opening/desk.py`) is the only order code.
 
 ## Differences from the article
 

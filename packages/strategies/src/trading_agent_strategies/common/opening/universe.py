@@ -1,4 +1,4 @@
-"""ORB's monthly lists in a backtest: the most traded stocks of the session before each month, dead companies included."""
+"""The monthly lists of the opening in a backtest: the most traded stocks of the session before each month, dead companies included."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ import pandas as pd
 from trading_agent_framework.utils.errors import UniverseHistoryError
 from trading_agent_strategies.common.all_stocks.bars import read_bars
 from trading_agent_strategies.common.all_stocks.build import FIRST_MONTH, AllStocks, ensure_all_stocks
+from trading_agent_strategies.common.opening.parameters import OpeningParameters
 from trading_agent_strategies.common.universe_history import _month_keys, monthly_lists
-from trading_agent_strategies.orb.parameters import OrbParameters
 
 FIRST_START = date(2016, 2, 1)  # Alpaca's prices start in January 2016, and a month is ranked on the session before it
 
 
-def orb_stocks(start: date, end: date) -> AllStocks:
+def opening_stocks(start: date, end: date) -> AllStocks:
     """The all-stocks universe for a window, with prices from January 2016 on.
 
     It refuses to be built for months before `FIRST_MONTH`, a limit of other strategies: `backtest_lists` ranks those itself.
@@ -26,8 +26,8 @@ def orb_stocks(start: date, end: date) -> AllStocks:
     return ensure_all_stocks(max(start, FIRST_MONTH), max(end, FIRST_MONTH))
 
 
-def rank_months(frames: Mapping[str, pd.DataFrame], sessions: Sequence[date], months: Sequence[str], params: OrbParameters) -> dict[str, tuple[str, ...]]:
-    """ORB's ranking rule: a price above the limit, then the highest dollar volume of the last session before the month.
+def rank_months(frames: Mapping[str, pd.DataFrame], sessions: Sequence[date], months: Sequence[str], params: OpeningParameters) -> dict[str, tuple[str, ...]]:
+    """The ranking rule: a price above the limit, then the highest dollar volume of the last session before the month.
 
     Args:
         frames: Daily bars by stock, with `traded_close` and `traded_volume`.
@@ -42,8 +42,8 @@ def rank_months(frames: Mapping[str, pd.DataFrame], sessions: Sequence[date], mo
     return monthly_lists(frames, sessions, months, min_price=above, min_dollar_volume=0, top_n=params.universe_size, lookback=1)
 
 
-def backtest_lists(stocks: AllStocks, sessions: Sequence[date], start: date, end: date, params: OrbParameters) -> dict[str, tuple[str, ...]]:
-    """The tickers ORB trades each month, by dollar volume of the last session before the month, highest first.
+def backtest_lists(stocks: AllStocks, sessions: Sequence[date], start: date, end: date, params: OpeningParameters) -> dict[str, tuple[str, ...]]:
+    """The tickers traded each month, by dollar volume of the last session before the month, highest first.
 
     Args:
         stocks: The universe and its cached daily prices.
@@ -59,7 +59,7 @@ def backtest_lists(stocks: AllStocks, sessions: Sequence[date], start: date, end
         UniverseHistoryError: If `start` is before `FIRST_START`, or `sessions` does not cover the months.
     """
     if start < FIRST_START:
-        raise UniverseHistoryError(f"the first day ORB can start on is {FIRST_START}, not {start}: a month is ranked on the session before it, and Alpaca has no prices before 2016")
+        raise UniverseHistoryError(f"the first day a backtest can start on is {FIRST_START}, not {start}: a month is ranked on the session before it, and Alpaca has no prices before 2016")
     # Only the last session of each month is kept: a stock that did not trade that day is not ranked on an older one.
     ranked_on = pd.DatetimeIndex([before for before, after in pairwise(sorted(sessions)) if before.month != after.month])
     frames: dict[str, pd.DataFrame] = {}

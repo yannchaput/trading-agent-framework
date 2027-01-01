@@ -23,10 +23,10 @@ from trading_agent_framework.entities.enums import OrderSide
 from trading_agent_framework.utils.errors import BacktestError, FatalStrategyError
 from trading_agent_strategies.common.all_stocks.build import AllStocks
 from trading_agent_strategies.common.all_stocks.listings import Listing
+from trading_agent_strategies.common.opening.bars import Candidate
+from trading_agent_strategies.common.opening.desk import Desk
 from trading_agent_strategies.orb import OrbStrategy, agent_orb
-from trading_agent_strategies.orb.desk import Desk
 from trading_agent_strategies.orb.parameters import OrbParameters
-from trading_agent_strategies.orb.signals import Candidate
 
 DAYS = weekdays(date(2016, 1, 4), date(2016, 4, 29))
 DAY = date(2016, 3, 15)
@@ -133,7 +133,7 @@ class Rig:
 
         monkeypatch.setattr("trading_agent_framework.brokers.alpaca.client.build_trading_client", lambda credentials: self._trading)
         monkeypatch.setattr(agent_orb, "build_stock_data_client", lambda credentials: self.market)
-        monkeypatch.setattr(agent_orb, "orb_stocks", lambda start, end: self.stocks)
+        monkeypatch.setattr(agent_orb, "opening_stocks", lambda start, end: self.stocks)
         monkeypatch.setattr(agent_orb, "select", spy)
         monkeypatch.setenv("ALPACA_DATA_API_KEY", "key")
         monkeypatch.setenv("ALPACA_DATA_API_SECRET", "secret")
