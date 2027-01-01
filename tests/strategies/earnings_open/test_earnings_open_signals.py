@@ -151,11 +151,13 @@ def test_a_limit_is_one_cent_above_rounded_up(price: str, limit: str) -> None:
         (12.0, 900_000.0, 0.06, 10.18746828485064),
         (48.5, 150_000.0, 0.035, 20.051356715405614),
         (310.0, 2_500_000.0, 0.02, 4.50040249661765),
+        (72.0, 300_000.0, 0.05, 20.295670526189525),  # 28% below the previous close
+        (119.0, 300_000.0, 0.05, 22.081966735422373),  # 19% above it
     ],
 )
 def test_half_spread_matches_the_research_script(close: float, volume: float, share: float, cost: float) -> None:
-    # `cost` from the formula of `find_trades` in scripts/orb/earnings_quality.py, where the ATR is a share of the price.
-    candidate = replace(LONG, close=close, volume=volume, atr=share * close)
+    # `cost` from the formula of `find_trades` in scripts/orb/earnings_quality.py, where the ATR is a share of the closes before today.
+    candidate = replace(LONG, close=close, volume=volume, atr=share * LONG.previous_close)
 
     assert half_spread_bps(candidate) == pytest.approx(cost, abs=1e-6)
 

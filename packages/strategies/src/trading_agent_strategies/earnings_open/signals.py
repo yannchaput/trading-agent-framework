@@ -13,7 +13,7 @@ from trading_agent_framework.entities.enums import OrderType, PositionSide
 from trading_agent_strategies.common.opening.bars import Candidate, Pick, cents, is_sound
 from trading_agent_strategies.earnings_open.parameters import EarningsOpenParameters
 
-# ln(half spread in bps) from ln(price), ln(opening dollar volume), ln(ATR / price): scripts/orb/earnings_quality.py
+# ln(half spread in bps) from ln(price), ln(opening dollar volume), ln(ATR / previous close): scripts/orb/earnings_quality.py
 COST_MODEL = (10.447214551589198, 0.6525400497171452, -0.4846577452198257, 0.7898486756967619)
 COST_MODEL_HALF_VARIANCE = 0.32367109395605087
 
@@ -22,9 +22,9 @@ _SIZE_STEP = Decimal("0.000001")
 
 
 def half_spread_bps(c: Candidate) -> float:
-    """The estimated half spread in basis points, from the opening bar's price and volume and the ATR."""
+    """The estimated half spread in basis points, from the opening bar's close and volume and the ATR over the previous close."""
     base, price, volume, atr = COST_MODEL
-    return exp(base + price * log(c.close) + volume * log(c.volume * c.close) + atr * log(c.atr / c.close) + COST_MODEL_HALF_VARIANCE)
+    return exp(base + price * log(c.close) + volume * log(c.volume * c.close) + atr * log(c.atr / c.previous_close) + COST_MODEL_HALF_VARIANCE)
 
 
 def side_of(c: Candidate) -> PositionSide | None:
