@@ -1,6 +1,6 @@
 # earnings_open: trade the opening move of stocks that just reported earnings
 
-Status: waiting for the user's approval. No code before it.
+Status: approved by the user on 2027-01-01.
 
 ## 1. Why
 
