@@ -1,4 +1,4 @@
-"""The entries of the order desk that are not stops: a market order, and a limit order that ends at the deadline."""
+"""The entries of the order desk that are not stops: market and limit orders, which end at the deadline."""
 
 from __future__ import annotations
 
@@ -98,11 +98,41 @@ def test_a_lost_market_entry_that_was_accepted_gets_its_stop(rig: LiveRig, shows
     assert rig.trade("AAA").entry_price == D(100)
 
 
-def test_a_market_entry_is_not_cancelled_at_the_deadline(rig: LiveRig) -> None:
+def test_a_market_entry_without_a_fill_is_cancelled_at_the_deadline(rig: LiveRig) -> None:
     rig.broker.fills_markets = False
     rig.desk.enter([MARKET_PICK])
-    _check_at(rig, 40)
+    _check_at(rig, 39)
     assert rig.broker.canceled == []
+    _check_at(rig, 40)
+    assert _entry(rig).status is CANCELED and rig.desk.trades == {}
+
+
+def test_a_lost_market_entry_that_shows_after_the_deadline_without_a_fill_is_cancelled(rig: LiveRig) -> None:
+    _lose_answer(rig)
+    show = _hide_orders(rig)
+    rig.desk.enter([MARKET_PICK])
+    for minute in range(36, 41):
+        _check_at(rig, minute)
+    show()
+    _check_at(rig, 41)
+    assert rig.broker.canceled == [_entry(rig)] and rig.stops() == []
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_an_exit_closes_the_positions_before_it_looks_for_a_lost_entry_for_a_bounded_time(rig: LiveRig, stopped: bool) -> None:
+    rig.desk.enter([replace(MARKET_PICK, symbol="BBB")])
+    _lose_answer(rig)
+    _hide_orders(rig)
+    rig.desk.enter([MARKET_PICK])
+    _check_at(rig, 37)
+    closed_at = []
+    rig.clock.on_wait = lambda: closed_at.append(rig.clock.now()) if not rig.broker.positions else None
+    if stopped:
+        rig.strategy.stop()
+    rig.desk.flatten(CLOSE)
+    assert rig.broker.positions == [] and rig.desk.trades == {}
+    assert closed_at[0] == et(2026, 9, 1, 9, 37)
+    assert rig.clock.now() == et(2026, 9, 1, 9, 45)
 
 
 # --- limit entries -------------------------------------------------------------------------

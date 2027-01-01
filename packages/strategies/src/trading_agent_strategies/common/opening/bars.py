@@ -55,7 +55,7 @@ class Pick:
     quantity: Decimal
     relative_volume: float
     atr: float
-    entry_type: OrderType = OrderType.STOP  # or MARKET, or LIMIT, which is cancelled at the entry deadline
+    entry_type: OrderType = OrderType.STOP  # a MARKET or LIMIT entry without a fill is cancelled at the entry deadline
 
 
 def split_ratios(daily: pd.DataFrame) -> pd.Series:

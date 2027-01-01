@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 # a position can lag its fill.
 SETTLE_TIME = timedelta(seconds=20)
 # How long a market or limit entry without an answer is looked for: a market order fills unseen and leaves a position
-# without a stop, and a limit that shows after the entry deadline must still be cancelled.
+# without a stop, and one that shows unfilled after the entry deadline must still be cancelled.
 ENTRY_SEARCH_TIME = timedelta(minutes=10)
 
 

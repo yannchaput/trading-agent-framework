@@ -196,7 +196,7 @@ class OpeningStrategy(OrderLoggingStrategy):
         try:
             picks = self._backtest_picks()
             self.desk.enter(picks)
-            if any(pick.entry_type is OrderType.LIMIT for pick in picks):  # no check of every minute here to cancel it
+            if any(pick.entry_type is OrderType.LIMIT for pick in picks):  # no check of every minute here to cancel it; a market entry fills on the next bar
                 self.sleep((self._entry_deadline() - self.clock.now()).total_seconds())
                 self.desk.cancel_late_entries()
         except FatalStrategyError:
@@ -266,7 +266,7 @@ class OpeningStrategy(OrderLoggingStrategy):
         return session.close - timedelta(minutes=self.minutes_before_closing)
 
     def _entry_deadline(self) -> datetime:
-        """From when on no entry is sent today, and no limit entry may work."""
+        """From when on no entry is sent today, and no market or limit entry may work."""
         return datetime.combine(market_day(self.clock.now()), self.settings.entry_deadline, MARKET_TZ)
 
     def _save_state(self) -> bool:
@@ -287,7 +287,7 @@ class OpeningStrategy(OrderLoggingStrategy):
         return self._can_save
 
     def _check_and_enter(self) -> None:
-        """Every minute: check the trades, cancel the limit entries past the deadline, and before it send the day's entries once."""
+        """Every minute: check the trades, cancel the late entries past the deadline, and before it send the day's entries once."""
         session = self._open_session()
         if session is None:
             return
