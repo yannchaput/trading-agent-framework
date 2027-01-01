@@ -25,6 +25,7 @@ from trading_agent_framework.brokers.alpaca.market_data import AlpacaStockDataCl
 from trading_agent_framework.brokers.base import Broker
 from trading_agent_framework.config.env import AlpacaCredentials, TradingMode
 from trading_agent_framework.entities.asset import Asset
+from trading_agent_framework.entities.enums import OrderType
 from trading_agent_framework.entities.order import Order
 from trading_agent_framework.entities.position import Position
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
@@ -193,7 +194,11 @@ class OpeningStrategy(OrderLoggingStrategy):
             raise FatalStrategyError(f"positions held overnight, although {self.name} closes everything: {held}")
         self.clock.max_wait_slice = 60.0  # on this run's clock only, and before the first entry is sent
         try:
-            self.desk.enter(self._backtest_picks())
+            picks = self._backtest_picks()
+            self.desk.enter(picks)
+            if any(pick.entry_type is OrderType.LIMIT for pick in picks):  # no check of every minute here to cancel it
+                self.sleep((self._entry_deadline() - self.clock.now()).total_seconds())
+                self.desk.cancel_late_entries()
         except FatalStrategyError:
             raise
         except Exception as exc:  # the executor would log it and go on: a failed day would look like a quiet one
@@ -260,6 +265,10 @@ class OpeningStrategy(OrderLoggingStrategy):
         """When the session's exit begins."""
         return session.close - timedelta(minutes=self.minutes_before_closing)
 
+    def _entry_deadline(self) -> datetime:
+        """From when on no entry is sent today, and no limit entry may work."""
+        return datetime.combine(market_day(self.clock.now()), self.settings.entry_deadline, MARKET_TZ)
+
     def _save_state(self) -> bool:
         """Write the state file; False when it could not be written."""
         if self.is_backtesting:
@@ -278,15 +287,17 @@ class OpeningStrategy(OrderLoggingStrategy):
         return self._can_save
 
     def _check_and_enter(self) -> None:
-        """Every minute: check the trades, and send the day's entries once, before the deadline."""
+        """Every minute: check the trades, cancel the limit entries past the deadline, and before it send the day's entries once."""
         session = self._open_session()
         if session is None:
             return
         self.desk.reconcile(self._exit_time(session))
+        deadline = self._entry_deadline()
+        if self.clock.now() >= deadline:
+            self.desk.cancel_late_entries()
         today = market_day(self.clock.now())
         if self._state.day == today or not self._may_enter(today):
             return
-        deadline = datetime.combine(today, self.settings.entry_deadline, MARKET_TZ)
         picks = self._live_picks() if self.clock.now() < deadline else []  # a failure is tried again the next minute
         if self.executor.stopped:
             return

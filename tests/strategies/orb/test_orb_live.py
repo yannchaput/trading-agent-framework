@@ -785,12 +785,19 @@ def _full_state() -> OpeningState:
         skip_passes=1,
         day=DAY,
     )
-    waiting = OpeningTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", day=DAY)
+    waiting = OpeningTrade(symbol="CCC", side=PositionSide.SHORT, entry_level=D(9), stop_price=D("9.1"), quantity=D(5), entry_order_id="e3", entry_type=OrderType.LIMIT, day=DAY)
     entry = Order("orb", Asset("BBB"), OrderSide.SELL, order_type=OrderType.STOP, quantity=D(24), stop_price=D(49), intent=OPEN, client_order_id="orb:b1", identifier="b1")
     close = Order("orb", Asset("DDD"), OrderSide.SELL, quantity=D(2), intent=CLOSED, client_order_id="orb:d1", identifier="d1")
     pick = Pick("BBB", PositionSide.SHORT, D(49), D("49.80"), D(24), 2.5, 8.0)
+    limit = Order("orb", Asset("EEE"), OrderSide.SELL, order_type=OrderType.LIMIT, quantity=D(7), limit_price=D("20.01"), intent=OPEN, client_order_id="orb:l1", identifier="l1")
+    limit_pick = Pick("EEE", PositionSide.SHORT, D("20.01"), D("20.50"), D(7), 6.0, 3.0, OrderType.LIMIT)
     return OpeningState(
-        day=DAY, month="2016-03", month_list=["BBB", "AAA"], trades={"AAA": trade, "CCC": waiting}, sent=[SentOrder(entry, now, pick), SentOrder(close, now, None)], cancelled_at={"s1": now}
+        day=DAY,
+        month="2016-03",
+        month_list=["BBB", "AAA"],
+        trades={"AAA": trade, "CCC": waiting},
+        sent=[SentOrder(entry, now, pick), SentOrder(close, now, None), SentOrder(limit, now, limit_pick)],
+        cancelled_at={"s1": now},
     )
 
 
@@ -820,12 +827,13 @@ def _without(field: str) -> Callable[[str], str]:
         lambda text: "",
         lambda text: text[:50],
         lambda text: "[]",
-        lambda text: text.replace('"version": 1', '"version": 99'),
+        lambda text: text.replace('"version": 2', '"version": 99'),
+        lambda text: text.replace('"version": 2', '"version": 1'),
         lambda text: text.replace("100.80", "a lot"),
         _without("day"),
         _without("quantity"),
     ],
-    ids=["empty", "cut", "not an object", "another version", "not a number", "no day", "no quantity"],
+    ids=["empty", "cut", "not an object", "another version", "the version before", "not a number", "no day", "no quantity"],
 )
 def test_an_unreadable_state_stops_the_start_and_is_left_as_it_is(day: LiveDay, damage: Callable[[str], str]) -> None:
     day.start(_at(DAY, "08:00"))
@@ -1059,6 +1067,49 @@ def test_a_full_disk_is_told_once_until_saving_works_again(day: LiveDay, caplog:
     assert len([message for message in _logged(caplog, logging.WARNING) if "could not be saved" in message]) == 2
     assert len([message for message in _logged(caplog, logging.INFO) if "can be saved again" in message]) == 1
     assert len([order for _, order in day.sent if order.intent is CLOSED]) == 4 and day.broker.positions == []
+
+
+# --- limit entries ------------------------------------------------------------------------
+
+
+def _short_bbb_at_a_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The day's only trade is a short of BBB at 50.01 or above."""
+    pick = Pick("BBB", PositionSide.SHORT, D("50.01"), D("50.50"), D(24), 2.5, 8.0, OrderType.LIMIT)
+    monkeypatch.setattr(agent_orb, "select", lambda *args: [pick])
+
+
+def test_a_limit_entry_works_until_the_check_of_0940(any_day: LiveDay, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = any_day
+    _short_bbb_at_a_limit(monkeypatch)
+    day.start(_at(DAY, "08:00"))
+    cancelled: list[str] = []
+    cancel = day.broker.cancel_order
+
+    def note(order: Order) -> None:
+        cancelled.append(f"{day.clock.now():%H:%M:%S}")
+        cancel(order)
+
+    day.broker.cancel_order = note
+    day.strategy.executor.run()
+    assert day.orders() == [("09:35", "BBB", OrderSide.SELL, OrderType.LIMIT)]
+    assert cancelled == ["09:40:00"] and day.strategy.desk.trades == {}
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_limit_entry_found_by_a_restart_after_the_deadline_is_cancelled_at_once(any_day: LiveDay, monkeypatch: pytest.MonkeyPatch, answered: bool) -> None:
+    day = any_day
+    _short_bbb_at_a_limit(monkeypatch)
+    day.start(_at(DAY, "08:00"))
+    if answered:
+        day.clock.at(_at(DAY, "09:37"), day.kill)
+    else:
+        day.die_on_next_submit()
+    day.dies()
+    day.start(_at(DAY, "11:00"))
+    day.clock.at(_at(DAY, "11:01"), day.kill)
+    day.dies()
+    assert [order.asset.symbol for order in day.broker.canceled] == ["BBB"]
+    assert day.entries() == ["BBB"] and day.strategy.desk.trades == {}
 
 
 # --- crash and restart -------------------------------------------------------------------

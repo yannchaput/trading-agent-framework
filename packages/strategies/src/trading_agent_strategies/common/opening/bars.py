@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from trading_agent_framework.entities.asset import Asset
-from trading_agent_framework.entities.enums import PositionSide
+from trading_agent_framework.entities.enums import OrderType, PositionSide
 from trading_agent_framework.utils.clock import MARKET_TZ, MarketSession
 from trading_agent_strategies.common.indicators import true_range
 from trading_agent_strategies.common.opening.parameters import OpeningParameters
@@ -42,7 +42,11 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class Pick:
-    """One trade to send: a stop entry at `entry`, then a protective stop at `stop`, for `quantity` whole shares."""
+    """One trade to send: an entry, then a protective stop at `stop`, for `quantity` whole shares.
+
+    `entry` is the price of a stop or limit entry. A market entry has none: it is the level the size and the stop are
+    counted from.
+    """
 
     symbol: str
     side: PositionSide
@@ -51,6 +55,7 @@ class Pick:
     quantity: Decimal
     relative_volume: float
     atr: float
+    entry_type: OrderType = OrderType.STOP  # or MARKET, or LIMIT, which is cancelled at the entry deadline
 
 
 def split_ratios(daily: pd.DataFrame) -> pd.Series:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from trading_agent_framework.entities.enums import OrderSide, PositionSide
+from trading_agent_framework.entities.enums import OrderSide, OrderType, PositionSide
 
 
 @dataclass(kw_only=True)
@@ -23,6 +23,7 @@ class OpeningTrade:
     stop_price: Decimal
     quantity: Decimal  # planned shares
     entry_order_id: str
+    entry_type: OrderType = OrderType.STOP
     stop_order_id: str | None = None
     exit_order_id: str | None = None
     entered: Decimal = Decimal(0)  # shares the entry filled

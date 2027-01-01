@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 # How long the broker's reads are not trusted: a new order may not show yet, Alpaca's `pending_cancel` reads as cancelled,
 # a position can lag its fill.
 SETTLE_TIME = timedelta(seconds=20)
+# How long a market or limit entry without an answer is looked for: a market order fills unseen and leaves a position
+# without a stop, and a limit that shows after the entry deadline must still be cancelled.
+ENTRY_SEARCH_TIME = timedelta(minutes=10)
 
 
 class SentOrder(NamedTuple):
@@ -84,9 +87,9 @@ class UnansweredOrders:
     def find(self) -> list[SentOrder]:
         """The orders that the broker has after all, no longer remembered here.
 
-        Those it still ignores 20 seconds after they were sent are forgotten. Until then a stop blocks its stock: it may
-        have filled unseen, and another order would reverse the position. A close does not, as the session is ending: it can
-        show after another was sent. A broker that judges its lost orders itself (Tastytrade) counts them as open until
+        Those it still ignores 20 seconds after they were sent are forgotten, a market or limit entry after 10
+        minutes. During these 20 seconds a stop blocks its stock: it may have filled unseen, and another order would
+        reverse the position. A close does not, as the session is ending: it can show after another was sent. A broker that judges its lost orders itself (Tastytrade) counts them as open until
         then: they are kept, and block their stock, as long as it does.
 
         Raises:
@@ -100,7 +103,7 @@ class UnansweredOrders:
         taken = [sent for sent in self.orders if any(sent.order is order for order in found)]
         missing = [sent for sent in self.orders if sent not in taken]
         undecided = [sent for sent in missing if self._broker_undecided(sent.order) or (_is_sent_stop(sent.order) and now - sent.at < SETTLE_TIME)]
-        self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < SETTLE_TIME]
+        self._absent = [sent for sent in missing if sent not in undecided and now - sent.at < _search_time(sent.order)]
         self.orders = undecided + self._absent
         return taken
 
@@ -113,3 +116,9 @@ class UnansweredOrders:
 def _is_sent_stop(order: Order) -> bool:
     """Whether it is a stop that left, or may have."""
     return order.order_type is OrderType.STOP and order.status is not OrderStatus.UNPROCESSED
+
+
+def _search_time(order: Order) -> timedelta:
+    """How long the broker may ignore the order before it is forgotten."""
+    left = order.status is not OrderStatus.UNPROCESSED
+    return ENTRY_SEARCH_TIME if left and order.intent is OrderIntent.OPEN and order.order_type is not OrderType.STOP else SETTLE_TIME

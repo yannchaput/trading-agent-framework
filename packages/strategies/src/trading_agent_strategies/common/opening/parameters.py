@@ -20,7 +20,7 @@ class OpeningParameters:
     min_atr: float = 0.50  # dollars; must be above
 
     # --- the day ---
-    entry_deadline: time = time(9, 40)  # market time; no entry is sent from then on
+    entry_deadline: time = time(9, 40)  # market time; from then on no entry is sent, and a limit entry without a fill is cancelled
     exit_minutes_before_close: int = 5  # a refused close needs time to be tried again
 
     # --- data and order handling ---

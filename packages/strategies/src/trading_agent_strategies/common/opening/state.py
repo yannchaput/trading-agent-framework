@@ -18,7 +18,7 @@ from trading_agent_strategies.common.opening.bars import Pick
 from trading_agent_strategies.common.opening.lost_orders import SentOrder
 from trading_agent_strategies.common.opening.trades import OpeningTrade
 
-VERSION = 1
+VERSION = 2
 
 
 @dataclass(kw_only=True)
@@ -101,7 +101,7 @@ def encode_state(state: OpeningState) -> dict[str, Any]:
 
 def _encode_order(order: Order) -> dict[str, Any]:
     """What is needed to find the order again and to take it over."""
-    names = ("strategy_name", "side", "order_type", "quantity", "stop_price", "intent", "client_order_id", "identifier")
+    names = ("strategy_name", "side", "order_type", "quantity", "limit_price", "stop_price", "intent", "client_order_id", "identifier")
     return {"symbol": order.asset.symbol, **{name: getattr(order, name) for name in names}}
 
 
@@ -121,6 +121,7 @@ def _decode_trade(saved: dict[str, Any]) -> OpeningTrade:
     """One trade."""
     values = {
         "side": PositionSide(saved["side"]),
+        "entry_type": OrderType(saved["entry_type"]),
         "day": date.fromisoformat(saved["day"]),
         "entry_price": None if saved["entry_price"] is None else Decimal(saved["entry_price"]),
         "exits": {identifier: (Decimal(shares), Decimal(dollars)) for identifier, (shares, dollars) in saved["exits"].items()},
@@ -137,6 +138,7 @@ def _decode_sent(saved: dict[str, Any]) -> SentOrder:
         OrderSide(saved["side"]),
         order_type=OrderType(saved["order_type"]),
         quantity=Decimal(saved["quantity"]),
+        limit_price=None if saved["limit_price"] is None else Decimal(saved["limit_price"]),
         stop_price=None if saved["stop_price"] is None else Decimal(saved["stop_price"]),
         intent=OrderIntent(saved["intent"]),
         client_order_id=saved["client_order_id"],
@@ -145,5 +147,5 @@ def _decode_sent(saved: dict[str, Any]) -> SentOrder:
     pick = saved["pick"]
     if pick is not None:
         amounts = {name: Decimal(pick[name]) for name in ("entry", "stop", "quantity")}
-        pick = Pick(**{**pick, "side": PositionSide(pick["side"]), **amounts})
+        pick = Pick(**{**pick, "side": PositionSide(pick["side"]), "entry_type": OrderType(pick["entry_type"]), **amounts})
     return SentOrder(order, datetime.fromisoformat(saved["at"]), pick)

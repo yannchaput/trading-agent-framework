@@ -1,8 +1,9 @@
-"""Every order an opening strategy sends: stop entries, protective stops, market closes.
+"""Every order an opening strategy sends: entries, protective stops, market closes.
 
-The life of a trade: `enter` sends a stop entry; once it has filled a stop on the other side protects it; the stop
-fills, or `flatten` cancels it and closes at market. At any moment a trade has at most one stop or close working, so two
-orders can never close the same shares. Its entry can work beside the stop: one whose cancel is rejected works again.
+The life of a trade: `enter` sends its entry, a stop, market or limit order; once it has filled a stop on the other side
+protects it; the stop fills, or `flatten` cancels it and closes at market. A limit entry ends at the entry deadline
+(`cancel_late_entries`). At any moment a trade has at most one stop or close working, so two orders can never close the
+same shares. Its entry can work beside the stop: one whose cancel is rejected works again.
 
 Everything goes through `_advance`: it books what the ended orders filled, then sends the next order if none is
 working. The order hooks, the check of every minute (`reconcile`, paper and live) and `flatten` all call it, so a step
@@ -113,7 +114,7 @@ class Desk:
     # --- entries -------------------------------------------------------------------------
 
     def enter(self, picks: Sequence[Pick], until: datetime | None = None) -> None:
-        """Send a stop entry for each pick; one that is refused or cannot be borrowed is skipped, not replaced.
+        """Send the entry of each pick; one that is refused or cannot be borrowed is skipped, not replaced.
 
         Args:
             picks: The day's trades.
@@ -133,11 +134,16 @@ class Desk:
                 if pick.side is PositionSide.SHORT and not self._strategy.broker.is_shortable(pick.symbol):
                     self._strategy.log_info(f"[{self._strategy.name}] {pick.symbol}: cannot be borrowed, no entry")
                     continue
-                side = OrderSide.BUY if pick.side is PositionSide.LONG else OrderSide.SELL
-                order = self._strategy.create_order(pick.symbol, pick.quantity, side, stop_price=pick.entry, intent=OrderIntent.OPEN)
-                self._add_trade(pick, self._unanswered.submit(order, pick), self._today())
+                self._add_trade(pick, self._unanswered.submit(self._entry_order(pick), pick), self._today())
             if not self._strategy.is_backtesting:
                 self._strategy.sleep(0)  # runs the order hooks: a fill gets its stop now, not after the last entry
+
+    def _entry_order(self, pick: Pick) -> Order:
+        """The order that enters this trade."""
+        side = OrderSide.BUY if pick.side is PositionSide.LONG else OrderSide.SELL
+        limit = pick.entry if pick.entry_type is OrderType.LIMIT else None
+        stop = pick.entry if pick.entry_type is OrderType.STOP else None
+        return self._strategy.create_order(pick.symbol, pick.quantity, side, limit_price=limit, stop_price=stop, intent=OrderIntent.OPEN)
 
     def _add_trade(self, pick: Pick, entry: Order, day: date) -> None:
         """Follow the trade of an accepted entry."""
@@ -148,6 +154,7 @@ class Desk:
             stop_price=pick.stop,
             quantity=pick.quantity,
             entry_order_id=entry.identifier,
+            entry_type=pick.entry_type,
             exit_reason=None if day == self._today() else "leftover",
             day=day,
         )
@@ -240,6 +247,22 @@ class Desk:
                 # Shares while the entry still works: Alpaca refuses a stop until the rest of the entry is cancelled.
                 if (trade.entered > 0 and self._entry_is_open(trade)) or self._stop_is_to_cancel(trade):
                     self._cancel_and_advance(trade)
+
+    def cancel_late_entries(self) -> None:
+        """Cancel the limit entries that still work, and protect what they filled. To be called from the entry deadline on.
+
+        In paper and live it comes after `reconcile`, which takes over an entry whose submit got no answer.
+        """
+        late = []
+        for trade in [trade for trade in self.trades.values() if trade.entry_type is OrderType.LIMIT]:
+            with self._one_stock(trade.symbol):
+                if self._entry_needs_cancel(trade):
+                    late.append(trade)
+        self._cancel(late, self._params.cancel_wait_seconds)
+        for trade in late:
+            if trade.symbol in self.trades:  # a hook may have finished it during the wait
+                with self._one_stock(trade.symbol):
+                    self._advance(trade)
 
     def flatten(self, deadline: datetime, *, interrupted: bool = False) -> None:
         """Cancel every entry and stop, then close every position at market.
@@ -552,6 +575,13 @@ class Desk:
     def _entry_is_open(self, trade: OpeningTrade) -> bool:
         """Whether the entry is still to be cancelled: not booked yet, or working again after a cancel nobody confirmed."""
         return trade.entry_price is None or (trade.entry_order_id in self._cancelled_at and self._works(trade.entry_order_id))
+
+    def _entry_needs_cancel(self, trade: OpeningTrade) -> bool:
+        """Whether the entry may work and no cancel is already on its way."""
+        identifier = trade.entry_order_id
+        if identifier in self._cancelled_at:
+            return not self._just_cancelled(identifier) and self._works(identifier)
+        return trade.entry_price is None
 
     def _works(self, identifier: str) -> bool:
         """Whether the broker shows the order as working."""
