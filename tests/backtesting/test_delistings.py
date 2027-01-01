@@ -8,6 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 from tests.fakes import FakeCorporateActionsClient
+from tests.fundamentals.sec_pages import CIK as MOVED_CIK
+from tests.fundamentals.sec_pages import PAGE_2, moved
 
 from trading_agent_framework.backtesting.delistings import Ending, EndingLookup, judge_ending
 from trading_agent_framework.brokers.alpaca.market_data import EndedSymbol
@@ -76,6 +78,14 @@ def test_a_bankruptcy_is_found_in_the_sec_filings(tmp_path: Path) -> None:
     lookup = EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=_edgar(tmp_path, filed_on="2024-09-10"))
 
     assert lookup("BIG", LAST, CIK) == BANKRUPTCY
+
+
+def test_a_bankruptcy_that_moved_past_the_last_page_is_found(tmp_path: Path) -> None:
+    sec = moved(tmp_path / "sec", items="7.01")
+    sec.answers[PAGE_2]["items"][0] = "1.03"  # 2023-04-14
+    sec.save(PAGE_2, sec.answers[PAGE_2], minutes_ago=60)
+
+    assert EndingLookup(tmp_path, corporate_actions=FakeCorporateActionsClient(), edgar=sec.client)("X", date(2023, 5, 5), MOVED_CIK) == BANKRUPTCY
 
 
 def test_a_buyout_alpaca_does_not_know_is_found_in_the_sec_filings(tmp_path: Path) -> None:

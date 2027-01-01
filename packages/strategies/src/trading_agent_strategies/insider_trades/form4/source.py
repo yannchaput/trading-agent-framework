@@ -9,7 +9,7 @@ request) fails the ticker, which is then absent from the result and named in `fa
 `known` is a cheap filter of the last `load`, safe to call every simulated day: a filing is known strictly after its filing date,
 the market date of `as_of` being the first day it can be acted on. Every payload goes through `SecEdgarClient`'s cache; the
 submissions block is refreshed against the load's `as_of` (`max_age_days=0`, as earnings_drift does), the XML never
-changes and is cached for good, an older page is fetched again only when the SEC added filings to it.
+changes and is cached for good, the older pages are kept in step with the list by `submission_pages`.
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient
-from trading_agent_framework.fundamentals.sec import older_pages, raw_form4_document
+from trading_agent_framework.fundamentals.edgar_client import SecEdgarClient, submission_pages
+from trading_agent_framework.fundamentals.sec import raw_form4_document
 from trading_agent_framework.utils.clock import MARKET_TZ
 from trading_agent_framework.utils.errors import FundamentalsError, InsiderDataError
 from trading_agent_strategies.common.form4 import Form4Filing, parse_form4
@@ -129,20 +129,19 @@ class Form4Source:
         """A ticker's parsed filings since `since`, with the counts of filings fetched and skipped."""
         cik = self._client.ticker_to_cik(ticker)
         recent = self._client.get_submissions_payload(cik, as_of=as_of, max_age_days=0)
-        payloads = [recent, *(self._client.get_submissions_page(name) for name in older_pages(recent, since))]
         filings: list[Form4Filing] = []
         seen: set[str] = set()
         ignored = other = 0
-        for payload in payloads:
+        for payload in submission_pages(self._client, cik, recent, since):
             for row in _rows(payload):
                 if row.filed < since or row.accession in seen:
                     continue
+                seen.add(row.accession)  # a filing can come twice
                 if row.form in _IGNORED_FORMS:
                     ignored += 1
                     continue
                 if row.form != "4":
                     continue
-                seen.add(row.accession)
                 xml = self._client.get_filing_text(cik, row.accession, raw_form4_document(row.primary_document))
                 filing = parse_form4(xml, accession=row.accession, filed=row.filed, ticker=ticker)
                 if _same_cik(filing.issuer_cik, cik):

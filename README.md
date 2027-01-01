@@ -316,7 +316,7 @@ job: a file is checked when a strategy reads it, and only for the company being 
 | --- | --- |
 | A company's recent filings list (`submissions/CIK….json`) and its financial figures (`companyfacts/`) | the copy is more than 1 day older than the strategy's date |
 | The same list, read for earnings releases (`diamonds`, `earnings_drift`, `earnings_open`, `release_rank`) or by `insider_trades` | the copy is older than the strategy's current time |
-| The older pages of that list (`…-submissions-001.json`) | the list is newer than the page and gives it another number of filings |
+| The older pages of that list (`…-submissions-001.json`) | a page does not hold the number of filings the list gives it: the list and the needed pages are downloaded again together |
 | Filing texts, press releases, daily indexes, quarterly company tables | never: once published, they do not change |
 | The list of tickers (`company_tickers.json`) | when a stock universe is built, if the copy is more than 1 day old; each day before the open by `earnings_open` in paper and live |
 

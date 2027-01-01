@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 from tests.fakes import et
+from tests.fundamentals.sec_pages import LIST, MONTH, PAGE_1, moved
 
 from trading_agent_framework.utils.errors import FundamentalsError, FundamentalsNotFoundError
 from trading_agent_strategies.insider_trades.form4.source import Form4Source, KnownInsiderData, LoadReport
@@ -210,3 +211,18 @@ def test_a_malformed_submissions_body_fails_that_ticker_only():
         client = FakeClient({"320193": _recent([("4", "2025-10-03", "a1", "f1.xml")]), "19617": bad_recent}, pages=pages)
         report = Form4Source(client, ["JPM", "AAPL"]).load(as_of=AS_OF, since=SINCE)  # type: ignore[arg-type]
         assert report.loaded == ("AAPL",) and list(report.failed) == ["JPM"]
+
+
+def test_a_filing_that_moved_past_the_last_page_is_read_and_counted_once(tmp_path: Path):
+    """The amendment of 2023-06-01 is on the old list, and on page 1 of the new one: read before and after the refresh."""
+    sec = moved(tmp_path, form="4")
+    sec.answers |= {"company_tickers.json": {"0": {"cik_str": 320193, "ticker": "AAPL"}}, "a.xml": SALE}
+    old_list = sec.read(LIST)
+    old_list["filings"]["recent"]["form"][0] = sec.answers[PAGE_1]["form"][0] = "4/A"
+    sec.save(LIST, old_list, minutes_ago=MONTH)
+    source = Form4Source(sec.client, ["AAPL"])
+
+    report = source.load(as_of=et(2023, 6, 5, 10), since=date(2023, 4, 10))
+
+    assert report == LoadReport(loaded=("AAPL",), failed={}, ignored_forms=1, other_issuer=0)
+    assert [f.accession for f in source.known(et(2023, 6, 5, 10)).filings["AAPL"]] == ["2023-04-14", "2023-05-10", "2023-05-20"]
